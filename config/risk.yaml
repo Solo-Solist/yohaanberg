@@ -1,0 +1,64 @@
+# Risk limits and alarm thresholds. Source: spec 07 s6.1 (limits), s4 (sizing), s8 (kill ladder).
+# README R7: pre-trade checks read this file. README R21: kill levels are alerts with
+# prescribed manual actions; nothing here triggers an order.
+# All fractions are of NAV unless the name says otherwise. soft = alert and optimiser
+# constraint, hard = tickets blocked.
+book_mode: neutral                  # neutral | long_only. OPEN USER DECISION; spec default is neutral.
+
+limits:
+  ex_ante_vol_annual:        {soft: 0.08,  hard: 0.10}
+  net_exposure_abs:          {soft: 0.05,  hard: 0.08}
+  predicted_beta_abs:        {soft: 0.05,  hard: 0.10}
+  gross:                     {soft: 1.60,  hard: 1.80}
+  single_name_long:          {soft: 0.03,  hard: 0.04}
+  single_name_short:         {soft: 0.02,  hard: 0.03}
+  top10_gross:               {soft: 0.25,  hard: 0.30}
+  sector_net_abs:            {soft: 0.04,  hard: 0.06}
+  sector_gross:              {soft: 0.30,  hard: 0.35}
+  style_exposure_abs_std:    {soft: 0.15,  hard: 0.25}
+  business_group_net_abs:    {soft: 0.05,  hard: 0.07}
+  business_group_gross:      {soft: 0.12,  hard: 0.15}
+  non_fno_gross:             {soft: 0.25,  hard: 0.35}
+  var_1d_99:                 {soft: 0.013, hard: 0.016}
+  cvar_1d_975:               {soft: 0.016, hard: 0.020}
+  worst_historical_stress:   {soft: 0.06,  hard: 0.08}
+  worst_hypothetical_stress: {soft: 0.08,  hard: 0.10}
+  margin_utilisation:        {soft: 0.60,  hard: 0.75}
+  days_to_liquidate_name:    {soft: 3,     hard: 5}
+  liquidation:
+    adv_participation: 0.10         # days-to-liquidate assume trading 10% of ADV
+    book_fraction: 0.90             # 90% of the book ...
+    book_max_days: 2                # ... must liquidate within 2 days (soft)
+  ssf_mwpl_no_increase_above: 0.85  # no SSF increase when FutEq OI / MWPL exceeds this
+
+# Bracketed long-only values from the same table. Used only when book_mode = long_only.
+long_only:
+  tracking_error_annual:     {soft: 0.06,  hard: 0.08}
+  active_beta_abs_hard: 0.10
+  gross_hard: 1.00
+  overlay_gross_hard: 0.20
+  single_name_active_abs:    {soft: 0.02,  hard: 0.03}
+
+sizing:                             # spec 07 D4, D5, s4
+  kelly_fraction_ceiling: 0.30
+  drawdown_floor_fraction_of_hwm: 0.80
+
+kill_ladder:                        # spec 07 s8; manual actions per README R21
+  k0_ticket:
+    max_price_deviation: 0.03       # ticket reference price vs last price
+    max_signal_age_minutes: 15
+  k1_sleeve_intraday:
+    pnl_sigma_multiple: 2.5         # sleeve P&L below -2.5 x sleeve daily sigma budget
+    position_mismatch_seconds: 60
+    stale_quote_seconds: 5
+    stale_quote_held_fraction: 0.10
+  k2_book_intraday:
+    loss_nav: 0.015
+    loss_daily_vol_multiple: 2.5
+    india_vix_intraday_jump: 0.40
+  k3_drawdown:
+    drawdown_from_hwm: 0.10
+    gross_multiplier: 0.50
+  k4_drawdown:
+    drawdown_from_hwm: 0.15
+    var_red_day_loss_nav: 0.03
