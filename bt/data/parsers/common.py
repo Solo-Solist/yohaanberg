@@ -52,7 +52,9 @@ class Reason(enum.StrEnum):
     DATE_MISMATCH = "DATE_MISMATCH"  # a row dated differently from the rest of the file
     BAD_ISIN = "BAD_ISIN"
     WRONG_SEGMENT = "WRONG_SEGMENT"  # UDiFF row of another segment or exchange
-    DUPLICATE_CONFLICT = "DUPLICATE_CONFLICT"  # same (symbol, series), different content
+    DUPLICATE_CONFLICT = "DUPLICATE_CONFLICT"  # same key, different content
+    UNKNOWN_INSTRUMENT = "UNKNOWN_INSTRUMENT"  # F&O instrument code not in the mapping
+    BAD_CONTRACT = "BAD_CONTRACT"  # strike/option type inconsistent with the instrument
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +180,17 @@ def parse_price(value: str, name: str) -> Decimal:
 def parse_integer(value: str, name: str) -> int:
     number = parse_decimal(value, name)
     if number != number.to_integral_value():
+        raise RowError(Reason.BAD_NUMBER, f"{name}={value!r} is not a whole number")
+    return int(number)
+
+
+def parse_signed_integer(value: str, name: str) -> int:
+    """A whole number that may be negative (change in open interest)."""
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        raise RowError(Reason.BAD_NUMBER, f"{name}={value!r}") from None
+    if not number.is_finite() or number != number.to_integral_value():
         raise RowError(Reason.BAD_NUMBER, f"{name}={value!r} is not a whole number")
     return int(number)
 

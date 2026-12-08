@@ -70,7 +70,35 @@ sources:
     # UNVERIFIED start: a third party saw 404 for 2019-06-03 and 200 for 2020-01-02.
     available_from: null
     available_to: null
+  NSE_FO_LEGACY:                  # F&O bhavcopy, legacy layout (P1-07)
+    host: nse_archives
+    path: "/content/historical/DERIVATIVES/{yyyy}/{MON}/fo{dd}{MON}{yyyy}bhav.csv.zip"
+    ext: csv.zip
+    available_from: null
+    available_to: 2024-07-05
+  NSE_FO_UDIFF:
+    host: nse_archives
+    path: "/content/fo/BhavCopy_NSE_FO_0_0_0_{yyyymmdd}_F_0000.csv.zip"
+    ext: csv.zip
+    available_from: 2024-07-08
+    available_to: null
+
+# File-format facts that could not be checked against a primary source. They are config
+# so that a different finding on real files is a one-line change (spec 02 open question 3).
+formats:
+  fo_udiff:
+    # UNVERIFIED code list. A code that is not listed quarantines the row and shows up in
+    # the parser stats, so a wrong or incomplete list cannot pass unnoticed.
+    instrument_types:
+      IDF: FUTIDX
+      STF: FUTSTK
+      IDO: OPTIDX
+      STO: OPTSTK
+    # UNVERIFIED: is TtlTradgVol a quantity (units of the underlying) or a number of
+    # contracts? The common UDiFF annexure calls it "Total Traded Qty".
+    volume_unit: quantity
 
 routing:
   # CM bhavcopy: trade_date < this date -> legacy parser, else UDiFF (spec 02 s6.1).
   cm_udiff_switch_date: 2024-07-08
+  fo_udiff_switch_date: 2024-07-08

@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import string
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
@@ -121,6 +121,19 @@ class SourceSpec(ConfigModel):
 
 class Routing(ConfigModel):
     cm_udiff_switch_date: dt.date
+    fo_udiff_switch_date: dt.date
+
+
+FoInstrument = Literal["FUTIDX", "FUTSTK", "OPTIDX", "OPTSTK", "FUTIVX"]
+
+
+class FoUdiffFormat(ConfigModel):
+    instrument_types: Annotated[dict[str, FoInstrument], Field(min_length=1)]
+    volume_unit: Literal["quantity", "contracts"]
+
+
+class Formats(ConfigModel):
+    fo_udiff: FoUdiffFormat
 
 
 class SourcesConfig(ConfigModel):
@@ -129,6 +142,7 @@ class SourcesConfig(ConfigModel):
     circuit_breaker: CircuitBreakerConfig
     hosts: dict[str, HostConfig]
     sources: dict[str, SourceSpec]
+    formats: Formats
     routing: Routing
 
     @model_validator(mode="after")
