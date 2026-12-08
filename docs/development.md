@@ -67,6 +67,8 @@ uv run python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to
 - An answer is a `Ruling` (`.value`, `.rule_id`, `.status`, `.approximate`). Refuse or flag an approximate answer where it matters. `RuleNotCovered` means nobody researched that date or venue: add the row, do not catch the error.
 - A run should record `rules.config_hash` and the output of `rules.not_verified(start, end)`.
 - Costs: `bt/costs/`. Every cost anywhere (optimiser, backtest, ticket, TCA) comes from `CostModel`: `explicit(day, exchange, segment, side, value)` for rupees, `implicit(participation=, sigma=, half_spread=)` for spread and impact, `trade_cost(...)` for both, `explicit_rate(...)` for a linear coefficient. Broker terms and impact parameters: `config/costs/costs.yaml`. Statutory rates are never written there. Spread without quotes: `abdi_ranaldo_spread(high, low, close, window=, min_pairs=)`, then `CostModel.half_spread(spread, price=, tick=)`.
+- Data for a strategy or a backtest: only through `bt/data/portal.py`. `portal.at(decision_ts)` gives a view; `view.bars(ids, fields, lookback, adjusted)`, `view.universe(name)`, `view.option_chain(underlying)` return what was known at that time. Never read the lake or a table directly in research code, and never catch `LookaheadError` or `VaultAccessError`. A new dataset joins the portal with a knowledge time per row and a case in the future-poisoning test.
+- A row's knowledge time is `published_at`; leave it empty for archive files (the rule in `config/portal.yaml` then applies), never put a fetch time there.
 
 ## Maintaining the trading calendar
 

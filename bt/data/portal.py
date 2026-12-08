@@ -1,0 +1,349 @@
+"""Point-in-time data access for strategies and backtests (spec 08 D3, s3.3; P2-03).
+
+A strategy never reads the lake. It gets a ``PortalView`` bound to one decision time,
+and every row the view returns was known at that time: ``knowledge_ts <= decision_ts``.
+Rows known later are left out, exactly as if they did not exist yet; asking for a date
+after the decision date raises ``LookaheadError``; a decision date inside the holdout
+vault of the hypothesis raises ``VaultAccessError`` until the vault is opened.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Literal, Self
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+from pydantic import BeforeValidator, model_validator
+
+from bt.common.calendars import TradingCalendar
+from bt.common.config import ConfigModel, load_yaml_model
+from bt.common.errors import DataNotAvailable, LookaheadError, VaultAccessError
+from bt.common.rules.models import Status
+from bt.common.timeutil import ist_date, to_utc
+from bt.data.adjust.config import AdjustmentConfig
+from bt.data.adjust.engine import EQ_ADJUSTED_SCHEMA, Event, Mode, adjust_table
+from bt.data.master.index_membership import Interval
+from bt.data.store.release import LakeReader
+
+Adjusted = Literal["none", "split", "total_return"]
+_MODES = {"split": Mode.SPLIT_ONLY, "total_return": Mode.SPLIT_DIV}
+_TS = pa.timestamp("us", tz="UTC")
+_PROVENANCE = ("source_format", "source_doc_id", "published_at", "ingested_at")
+KNOWLEDGE = "knowledge_ts"
+_KEY = ("trade_date", "security_id")
+_MICROS_PER_MINUTE = 60_000_000
+_IST_OFFSET_MINUTES = 330  # IST is UTC+05:30 all year, no daylight saving
+
+
+def _clock(value: object) -> dt.time:
+    if not isinstance(value, str):
+        raise ValueError('write the time as text, for example "19:00"')
+    return dt.time.fromisoformat(value)
+
+
+class PortalConfig(ConfigModel):
+    eod_known_at: dict[str, Annotated[dt.time, BeforeValidator(_clock)]]
+    status: Status
+
+    @model_validator(mode="after")
+    def _naive(self) -> Self:
+        if any(at.tzinfo is not None for at in self.eod_known_at.values()):
+            raise ValueError("eod_known_at times are IST wall-clock times without an offset")
+        return self
+
+
+def load_portal(config_dir: Path) -> PortalConfig:
+    return load_yaml_model(config_dir / "portal.yaml", PortalConfig)
+
+
+@dataclass(frozen=True, slots=True)
+class VaultWindow:
+    """Dates hidden from one hypothesis until its vault is opened, inclusive."""
+
+    start: dt.date
+    end: dt.date
+
+    def __post_init__(self) -> None:
+        if self.start > self.end:
+            raise ValueError("vault start must not be after its end")
+
+    def covers(self, day: dt.date) -> bool:
+        return self.start <= day <= self.end
+
+    @classmethod
+    def before(cls, registered_on: dt.date, months: int) -> VaultWindow:
+        """The last ``months`` calendar months of data at registration (spec 08 s5.2)."""
+        if months < 1:
+            raise ValueError("months must be at least 1")
+        index = registered_on.year * 12 + registered_on.month - 1 - months
+        year, month = divmod(index, 12)
+        first = dt.date(year, month + 1, 1)
+        next_month = dt.date(year + (month + 1) // 12, (month + 1) % 12 + 1, 1)
+        last_day = (next_month - dt.timedelta(days=1)).day
+        start = first.replace(day=min(registered_on.day, last_day)) + dt.timedelta(days=1)
+        return cls(start, registered_on)
+
+
+def knowledge_times(table: pa.Table, config: PortalConfig) -> pa.Array:
+    """When each daily row became known: ``published_at``, else the trade date at the
+    configured time. Raises if a row has neither."""
+    published = table.column("published_at").combine_chunks().cast(_TS)
+    days = table.column("trade_date").combine_chunks().cast(pa.timestamp("us"))
+    midnight = days.cast(pa.int64()).to_numpy(zero_copy_only=False)
+    encoded = table.column("exchange").combine_chunks().dictionary_encode()
+    names = encoded.dictionary.to_pylist()
+    offsets = np.zeros(len(names), dtype=np.int64)
+    ruled = np.zeros(len(names), dtype=bool)
+    for i, name in enumerate(names):
+        at = config.eod_known_at.get(name)
+        if at is not None:
+            minutes = at.hour * 60 + at.minute - _IST_OFFSET_MINUTES
+            offsets[i] = minutes * _MICROS_PER_MINUTE + at.second * 1_000_000
+            ruled[i] = True
+    index = encoded.indices.to_numpy(zero_copy_only=False)
+    missing = ~ruled[index] & published.is_null().to_numpy(zero_copy_only=False)
+    if missing.any():
+        bad = sorted({names[i] for i in index[missing]})
+        raise LookaheadError(
+            f"rows of {bad} have no published_at and no eod_known_at rule: "
+            "their knowledge time is unknown"
+        )
+    default = pa.array(midnight + offsets[index], type=pa.int64()).cast(_TS)
+    return pc.coalesce(published, default)
+
+
+def _with_knowledge(table: pa.Table, config: PortalConfig) -> pa.Table:
+    return table.append_column(KNOWLEDGE, knowledge_times(table, config))
+
+
+class DataPortal:
+    """Holds one release's daily tables and hands out views bound to a decision time."""
+
+    def __init__(
+        self,
+        *,
+        eq_eod: pa.Table,
+        calendar: TradingCalendar,
+        config: PortalConfig,
+        adjustment: AdjustmentConfig,
+        snapshot: str,
+        events: Sequence[Event] = (),
+        memberships: Mapping[str, Sequence[Interval]] | None = None,
+        fo_eod: pa.Table | None = None,
+        vault: VaultWindow | None = None,
+        vault_open: bool = False,
+    ) -> None:
+        self._eq = _with_knowledge(eq_eod, config)
+        self._fo = None if fo_eod is None else _with_knowledge(fo_eod, config)
+        self._calendar = calendar
+        self._adjustment = adjustment
+        self._snapshot = snapshot
+        self._events = tuple(events)
+        self._memberships = dict(memberships or {})
+        self._vault = vault
+        self._vault_open = vault_open
+
+    @classmethod
+    def from_release(
+        cls,
+        reader: LakeReader,
+        release_id: int,
+        *,
+        calendar: TradingCalendar,
+        config: PortalConfig,
+        adjustment: AdjustmentConfig,
+        start: dt.date | None = None,
+        end: dt.date | None = None,
+        events: Sequence[Event] = (),
+        memberships: Mapping[str, Sequence[Interval]] | None = None,
+        with_fo: bool = False,
+        vault: VaultWindow | None = None,
+        vault_open: bool = False,
+    ) -> DataPortal:
+        release = reader.release(release_id)
+        return cls(
+            eq_eod=reader.load("eq_eod", release_id, start=start, end=end),
+            fo_eod=reader.load("fo_eod", release_id, start=start, end=end) if with_fo else None,
+            calendar=calendar,
+            config=config,
+            adjustment=adjustment,
+            snapshot=f"release-{release_id:08d}:{release.manifest_sha256[:16]}",
+            events=events,
+            memberships=memberships,
+            vault=vault,
+            vault_open=vault_open,
+        )
+
+    def at(self, decision_ts: dt.datetime) -> PortalView:
+        """The data as known at ``decision_ts`` (timezone-aware)."""
+        decision = to_utc(decision_ts)
+        session = self._calendar.session_on_or_before(ist_date(decision))
+        self.check_vault(session)
+        return PortalView(self, decision, session)
+
+    def check_vault(self, day: dt.date) -> None:
+        if self._vault is not None and not self._vault_open and self._vault.covers(day):
+            raise VaultAccessError(
+                f"{day} is inside the holdout vault {self._vault.start}..{self._vault.end}, "
+                "which has not been opened"
+            )
+
+    # ------------------------------------------------------------ used by the view
+
+    def _known(self, table: pa.Table, decision: dt.datetime) -> pa.ChunkedArray:
+        return pc.less_equal(table.column(KNOWLEDGE), pa.scalar(decision, type=_TS))
+
+    def _select(
+        self, table: pa.Table, decision: dt.datetime, start: dt.date, end: dt.date
+    ) -> pa.Table:
+        """Rows dated ``start..end`` and known at ``decision``; proven before returning."""
+        days = table.column("trade_date")
+        in_range = pc.and_(pc.greater_equal(days, start), pc.less_equal(days, end))
+        rows = table.filter(pc.and_(in_range, self._known(table, decision)))
+        if rows.num_rows:
+            latest = pc.max(rows.column(KNOWLEDGE)).as_py()
+            if latest > decision:
+                raise LookaheadError(
+                    f"a row known only at {latest.isoformat()} reached a read at "
+                    f"{decision.isoformat()}"
+                )
+        return rows
+
+    def _primary(self, rows: pa.Table) -> pa.Table:
+        """One row per security and date: the configured price series, first exchange
+        in the configured priority."""
+        exchange_rank = {name: i for i, name in enumerate(self._adjustment.exchange_priority)}
+        allowed = self._adjustment.price_series
+        best: dict[tuple[dt.date, int], tuple[tuple[int, int], int]] = {}
+        columns = zip(
+            rows.column("trade_date").to_pylist(),
+            rows.column("security_id").to_pylist(),
+            rows.column("exchange").to_pylist(),
+            rows.column("series").to_pylist(),
+            strict=True,
+        )
+        for i, (day, security_id, exchange, series) in enumerate(columns):
+            listed = allowed.get(exchange)
+            if listed is not None and series not in listed:
+                continue
+            rank = (
+                exchange_rank.get(exchange, len(exchange_rank)),
+                listed.index(series) if listed is not None else 0,
+            )
+            key = (day, security_id)
+            if key not in best or rank < best[key][0]:
+                best[key] = (rank, i)
+        keep = sorted(i for _, i in best.values())
+        return rows.take(pa.array(keep, type=pa.int64()))
+
+
+class PortalView:
+    """Everything known at one decision time. Create with ``DataPortal.at``."""
+
+    def __init__(self, portal: DataPortal, decision_ts: dt.datetime, session: dt.date) -> None:
+        self._portal = portal
+        self.decision_ts = decision_ts
+        self.session = session
+
+    def snapshot_id(self) -> str:
+        return self._portal._snapshot
+
+    def bars(
+        self,
+        security_ids: Sequence[int],
+        fields: Sequence[str],
+        lookback: int,
+        adjusted: Adjusted = "total_return",
+        *,
+        end: dt.date | None = None,
+    ) -> pa.Table:
+        """Daily bars of the last ``lookback`` sessions up to ``end`` (default: the
+        decision date), one row per security and date, sorted by security then date.
+
+        ``adjusted`` prices are adjusted as of the decision date with the corporate
+        actions published by the decision time. Columns: ``trade_date``,
+        ``security_id`` and ``fields``.
+        """
+        portal = self._portal
+        if lookback < 1:
+            raise ValueError("lookback must be at least 1")
+        last = self.session if end is None else end
+        if last > self.session:
+            raise LookaheadError(f"bars up to {last} asked at the decision date {self.session}")
+        last = portal._calendar.session_on_or_before(last)
+        first = portal._calendar.shift(last, -(lookback - 1))
+        portal.check_vault(last)
+        wanted = pc.is_in(
+            portal._eq.column("security_id"), value_set=pa.array(security_ids, type=pa.int64())
+        )
+        rows = portal._select(portal._eq.filter(wanted), self.decision_ts, first, last)
+        rows = portal._primary(rows).sort_by(
+            [("security_id", "ascending"), ("trade_date", "ascending")]
+        )
+        if adjusted == "none":
+            available = [n for n in rows.schema.names if n not in (*_PROVENANCE, KNOWLEDGE)]
+            table = rows
+        else:
+            table = adjust_table(
+                rows.drop_columns([KNOWLEDGE]),
+                portal._events,
+                as_of=self.session,
+                knowledge_ts=self.decision_ts,
+                mode=_MODES[adjusted],
+            )
+            available = EQ_ADJUSTED_SCHEMA.names
+        unknown = [name for name in fields if name not in available or name in _KEY]
+        if unknown:
+            raise ValueError(f"unknown fields {unknown}; available: {available}")
+        return table.select([*_KEY, *fields]).replace_schema_metadata(None)
+
+    def universe(self, name: str) -> list[int]:
+        """Members of index ``name`` on the decision date, as announced by then.
+
+        An entry announced after the decision time is not seen yet, and an exit announced
+        after it has not happened yet: the security still counts as a member.
+        """
+        intervals = self._portal._memberships.get(name)
+        if intervals is None:
+            raise DataNotAvailable(f"no membership history loaded for {name!r}")
+        return sorted({i.security_id for i in intervals if not i.is_dummy and self._member(i)})
+
+    def _member(self, interval: Interval) -> bool:
+        if interval.start > self.session:
+            return False
+        if interval.announced_at is not None and to_utc(interval.announced_at) > self.decision_ts:
+            return False
+        if interval.end is None or self.session < interval.end:
+            return True
+        exit_at = interval.exit_announced_at
+        return exit_at is not None and to_utc(exit_at) > self.decision_ts
+
+    def option_chain(self, underlying: str, expiry: dt.date | None = None) -> pa.Table:
+        """Option rows of ``underlying`` on the latest session known at the decision time."""
+        portal = self._portal
+        if portal._fo is None:
+            raise DataNotAvailable("no fo_eod table was loaded into the portal")
+        fo = portal._fo
+        mask = pc.and_(
+            pc.equal(fo.column("underlying_symbol"), underlying),
+            pc.starts_with(fo.column("instrument_type"), "OPT"),
+        )
+        if expiry is not None:
+            mask = pc.and_(mask, pc.equal(fo.column("expiry_date"), expiry))
+        first = portal._calendar.shift(self.session, -5)
+        rows = portal._select(fo.filter(mask), self.decision_ts, first, self.session)
+        if rows.num_rows:
+            latest = pc.max(rows.column("trade_date"))
+            rows = rows.filter(pc.equal(rows.column("trade_date"), latest))
+        keep = [n for n in rows.schema.names if n not in (*_PROVENANCE, KNOWLEDGE)]
+        return rows.select(keep).sort_by(
+            [("expiry_date", "ascending"), ("strike", "ascending"), ("option_type", "ascending")]
+        )
+
+    def fundamentals(self, security_ids: Sequence[int], fields: Sequence[str]) -> pa.Table:
+        raise DataNotAvailable("fundamentals are not built yet (ticket P1-13)")

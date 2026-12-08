@@ -40,3 +40,17 @@ class RuleNotCovered(BTError, LookupError):
     The registry never extrapolates a rule to a date it does not cover and never
     answers zero for a charge it has no row for.
     """
+
+
+class LookaheadError(BTError):
+    """Data was asked for, or would have been returned, that was not known at the
+    decision time (spec 08 pitfalls P1 and P2)."""
+
+
+class VaultAccessError(BTError):
+    """A read touched the holdout vault of a hypothesis before the vault was opened
+    (spec 08 s5.2)."""
+
+
+class DataNotAvailable(BTError, LookupError):
+    """The dataset asked for is not in the release or is not built yet."""
