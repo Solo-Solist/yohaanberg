@@ -38,3 +38,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0031](0031-p2-market-rules-choices.md) | P2 research core choices (first batch: market rules registry) | Accepted |
 | [0032](0032-p2-cost-model-choices.md) | P2 research core choices (second batch: cost model) | Accepted |
 | [0033](0033-p2-data-portal-choices.md) | P2 research core choices (third batch: point-in-time data portal) | Accepted |
+| [0034](0034-p2-vectorised-engine-choices.md) | P2 research core choices (fourth batch: vectorised engine) | Accepted |

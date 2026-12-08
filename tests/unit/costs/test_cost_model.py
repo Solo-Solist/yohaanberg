@@ -430,3 +430,37 @@ def test_the_model_uses_the_rules_it_is_given() -> None:
     model = CostModel.from_config(CONFIG_DIR, rules)
     assert model.config.spread.estimator == "TWO_DAY"
     assert model.y("NIFTY100") == 0.8
+
+
+# ------------------------------------------------------------------ array form
+
+
+@pytest.mark.parametrize(
+    "day", [D(2012, 6, 1), D(2018, 3, 1), D(2024, 9, 30), D(2024, 10, 1), D(2026, 4, 1)]
+)
+@pytest.mark.parametrize(
+    "segment", [Segment.EQ_DELIVERY, Segment.EQ_INTRADAY, Segment.FUT, Segment.OPT]
+)
+@pytest.mark.parametrize("side", [Side.BUY, Side.SELL])
+def test_explicit_terms_agree_with_the_exact_cost_of_one_order(
+    model: CostModel, day: dt.date, segment: Segment, side: Side
+) -> None:
+    terms = model.explicit_terms(day, "NSE", segment, side)
+    # Values on both sides of the brokerage cap (Rs 20 at 0.03% is Rs 66,666.67).
+    values = ["137.50", "9999.95", "66666.00", "66667.00", "250000.00", "12345678.90"]
+    exact = [float(model.explicit(day, "NSE", segment, side, Decimal(v)).total) for v in values]
+    got = terms.cost([float(v) for v in values])
+    assert got == pytest.approx(exact, rel=1e-12, abs=1e-9)
+
+
+def test_explicit_terms_charge_nothing_where_nothing_trades(model: CostModel) -> None:
+    terms = model.explicit_terms(D(2026, 4, 1), "NSE", Segment.EQ_DELIVERY, Side.SELL)
+    assert terms.fixed == pytest.approx(13.0 * 1.18)
+    assert terms.cost([0.0, 1000.0])[0] == 0.0
+    assert terms.cost([0.0, 1000.0])[1] > terms.fixed
+    buy = model.explicit_terms(D(2026, 4, 1), "NSE", Segment.EQ_DELIVERY, Side.BUY)
+    assert buy.fixed == 0.0
+    with pytest.raises(ValueError, match="must not be negative"):
+        terms.cost([-1.0])
+    with pytest.raises(ValueError, match="intrinsic value"):
+        model.explicit_terms(D(2026, 4, 1), "NSE", Segment.OPT_EXERCISE, Side.BUY)

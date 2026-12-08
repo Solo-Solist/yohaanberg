@@ -100,6 +100,32 @@ class TradeCost:
         return float(self.total_inr / self.value) * 1e4
 
 
+@dataclass(frozen=True, slots=True)
+class ExplicitTerms:
+    """Explicit cost of one executed order as a function of its value, in floats.
+
+    The same charges as ``CostModel.explicit`` for one order (``orders=1``, default
+    depository debits, no charge on intrinsic value), for arrays of trades in the
+    vectorised engine. ``cost`` agrees with ``explicit(...).total`` to float precision.
+    """
+
+    rate: float  # charges proportional to value, with the tax on them; no brokerage
+    brokerage_rate: float
+    brokerage_cap: float  # per order; infinite when there is none
+    brokerage_flat: float  # per order
+    brokerage_tax: float
+    fixed: float  # depository charge of a sale that delivers shares, with tax
+
+    def cost(self, value: ArrayLike) -> NDArray[np.float64]:
+        """Rupees of explicit cost for each traded value; zero where nothing trades."""
+        v = np.asarray(value, dtype=np.float64)
+        if np.any(v < 0):
+            raise ValueError("traded values must not be negative")
+        brokerage = np.minimum(self.brokerage_rate * v, self.brokerage_cap) + self.brokerage_flat
+        cost = self.rate * v + brokerage * (1.0 + self.brokerage_tax) + self.fixed
+        return np.where(v > 0, cost, 0.0)
+
+
 def impact_fraction(
     participation: ArrayLike, sigma: ArrayLike, y: ArrayLike, cost_exponent: float
 ) -> NDArray[np.float64]:
@@ -214,6 +240,30 @@ class CostModel:
         if broker.rate is not None and broker.cap_per_order_inr is None:
             rate += broker.rate * (1 + schedule.tax_rate("BROKERAGE"))
         return rate
+
+    def explicit_terms(
+        self, day: dt.date, exchange: str, segment: Segment, side: Side
+    ) -> ExplicitTerms:
+        """``explicit`` for one order on ``day`` as a formula in the traded value."""
+        schedule = self._rules.charges_schedule(day)
+        rate = _ZERO
+        for line in schedule.lines(exchange, segment, side):
+            if line.base is Base.INTRINSIC_VALUE:
+                raise ValueError(f"{line.rule_id} is charged on intrinsic value, not on value")
+            rate += line.rate * (1 + schedule.tax_rate(line.component))
+        broker = self._config.brokerage.segments[segment]
+        service_tax = schedule.tax_rate("BROKERAGE")
+        delivers = side is Side.SELL and segment in (Segment.EQ_DELIVERY, Segment.DERIV_PHYSICAL)
+        dp = self._config.dp_charge
+        fixed = dp.per_scrip_per_day_inr * (1 + service_tax if dp.taxed else 1) if delivers else 0
+        return ExplicitTerms(
+            rate=float(rate),
+            brokerage_rate=float(broker.rate or 0),
+            brokerage_cap=float(broker.cap_per_order_inr or "inf"),
+            brokerage_flat=float(broker.flat_per_order_inr or 0),
+            brokerage_tax=float(service_tax),
+            fixed=float(fixed),
+        )
 
     # ------------------------------------------------------------------------ implicit
 
