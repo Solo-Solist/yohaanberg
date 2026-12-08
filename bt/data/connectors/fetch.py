@@ -18,6 +18,7 @@ from bt.data.store.raw import FetchOutcome, RawDocument, RawStore
 
 
 class FetchStatus(enum.StrEnum):
+    OUT_OF_RANGE = "OUT_OF_RANGE"  # date outside the source's configured range; no request
     CACHED = "CACHED"  # already in RAW for this date; no request sent
     STORED = "STORED"  # new bytes stored
     UNCHANGED = "UNCHANGED"  # refetch returned the bytes already stored for this date
@@ -55,6 +56,12 @@ def fetch_to_raw(
     spec = config.sources[source]
     host, path = config.url_for(source, business_date)
     url = config.hosts[host].base_url + path
+
+    if not spec.covers(business_date):
+        # Never ask a source for a date it does not publish: the archive can answer with
+        # another session's file, which would then be filed under the wrong date.
+        covered = f"{source} covers {spec.available_from or '...'} to {spec.available_to or '...'}"
+        return FetchResult(FetchStatus.OUT_OF_RANGE, source, business_date, url, detail=covered)
 
     if not refetch:
         cached = store.find_by_date(source, business_date)

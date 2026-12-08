@@ -152,3 +152,19 @@ def test_client_failure_is_logged_and_raised(tmp_path: Path) -> None:
     assert entry["outcome"] == "ERROR"
     assert entry["detail"].startswith("CircuitOpenError")
     assert entry["http_status"] is None
+
+
+def test_dates_outside_the_configured_range_are_never_requested(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, lambda r: httpx.Response(200, content=zipped("stale copy")))
+    before_udiff = rig.fetch(dt.date(2023, 12, 29))
+    assert before_udiff.status is FetchStatus.OUT_OF_RANGE
+    assert before_udiff.detail == "NSE_CM_UDIFF covers 2024-01-02 to ..."
+    assert before_udiff.document is None
+
+    after_legacy = fetch_to_raw(
+        rig.client, rig.store, CONFIG, source="NSE_CM_LEGACY", business_date=dt.date(2024, 7, 8)
+    )
+    assert after_legacy.status is FetchStatus.OUT_OF_RANGE
+    assert rig.requests == []
+    assert rig.outcomes() == []
+    assert not list(tmp_path.glob("NSE_CM_*/**/*"))
