@@ -1,0 +1,18 @@
+# Factor preprocessing (spec 04 s2.4; ticket P2-10). Applied per date and per factor.
+preprocess:
+  # Step 1: a factor is computed on a date only if this share of the tradable names it
+  # applies to has a value.
+  min_coverage: 0.70
+  # Step 2: clip at median +/- robust_z x 1.4826 x MAD. Where the MAD is zero, clip at
+  # these percentiles instead.
+  robust_z: 5.0
+  fallback_percentiles: [1.0, 99.0]
+  # Step 5: a sector with fewer valid names than this is merged into its macro-sector.
+  min_sector_names: 8
+  # Step 7: a stock missing more than this share of the factors of its group (FIN or
+  # non-FIN) is not scored on that date.
+  max_missing_share: 0.40
+  # ASSUMPTION, not in the spec: a group (the universe, or FIN and non-FIN apart for
+  # accounting factors) with fewer valid names than this is not transformed at all;
+  # ranks and a regression on a handful of names mean nothing.
+  min_group_names: 20

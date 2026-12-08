@@ -23,6 +23,8 @@
 
 ## Status of the 27 pitfalls
 
+As of this ticket. P2-10 moved P20 and P24 to enforced (ADR 0040); the current lists are in `tests/pitfalls/test_catalogue.py`.
+
 | Status | Pitfalls |
 |---|---|
 | Enforced, with a broken fixture caught (15) | P1, P2, P3, P4, P5, P11, P12, P16, P17, P18, P19, P21, P23, P25, P27 |

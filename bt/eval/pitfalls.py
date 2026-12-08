@@ -19,7 +19,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 from collections import defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal
@@ -204,9 +204,10 @@ PITFALLS: dict[str, Pitfall] = {
         Pitfall(
             "P20",
             "Normalisation leakage",
-            "waiting",
-            "nothing yet",
-            "factor preprocessing (P2-10)",
+            "enforced",
+            "factor preprocessing sees one date at a time; audit_cross_sectional poisons "
+            "the other dates; anything fitted through time carries a FitRecord that "
+            "check_fit holds to the end of the training data",
         ),
         Pitfall(
             "P21",
@@ -231,9 +232,9 @@ PITFALLS: dict[str, Pitfall] = {
         Pitfall(
             "P24",
             "Outliers",
-            "partial",
+            "enforced",
+            "winsorisation per date inside factor preprocessing (audit_cross_sectional); "
             "outlier_sensitivity reports a run with and without its extreme days",
-            "winsorisation per date or in-fold (P2-10)",
         ),
         Pitfall(
             "P25",
@@ -731,6 +732,44 @@ def audit_rebalance_offsets(
             )
         )
     return OffsetAudit(sharpe, excepted, tuple(found))
+
+
+# ------------------------------------------------------------------ normalisation leakage
+
+
+def audit_cross_sectional(
+    transform: Callable[[FloatArray], FloatArray],
+    panel: FloatArray,
+    *,
+    samples: int = 20,
+    seed: int = 0,
+) -> list[Violation]:
+    """P20 (and the winsorisation half of P24): a transform of a ``(dates, names)``
+    panel may use, for each date, that date's row only.
+
+    For ``samples`` dates, every other row is replaced by noise and the panel is
+    transformed again; the sampled row of the output must come out identical. A scaler
+    or winsoriser with thresholds pooled over dates fails.
+    """
+    if panel.ndim != 2 or len(panel) < 2:
+        raise ValueError("the panel needs at least two dates")
+    base = transform(panel)
+    if base.shape != panel.shape:
+        raise ValueError("the transform must keep the shape of the panel")
+    rng = np.random.default_rng(seed)
+    finite = panel[np.isfinite(panel)]
+    spread = float(finite.std()) if finite.size else 1.0
+    rows = sorted(rng.choice(len(panel), size=min(samples, len(panel)), replace=False).tolist())
+    found = []
+    for row in rows:
+        poisoned = rng.normal(0.0, 10.0 * (spread or 1.0), size=panel.shape)
+        poisoned[row] = panel[row]
+        again = transform(poisoned)
+        if not np.array_equal(again[row], base[row], equal_nan=True):
+            found.append(
+                Violation("P20", f"row {row}", "the output changes when other dates change")
+            )
+    return found
 
 
 # ------------------------------------------------------------------------------ outliers
