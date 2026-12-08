@@ -15,6 +15,8 @@ from pydantic import Field, PostgresDsn, RedisDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+# Docker mounts secrets here (tmpfs). Absent on a developer machine, where .env is used.
+_SECRETS_DIR = Path("/run/secrets")
 
 
 class Settings(BaseSettings):
@@ -22,7 +24,7 @@ class Settings(BaseSettings):
         env_prefix="BT_",
         env_file=".env",
         env_file_encoding="utf-8",
-        secrets_dir="/run/secrets",
+        secrets_dir=_SECRETS_DIR if _SECRETS_DIR.is_dir() else None,
         extra="forbid",
         frozen=True,
     )

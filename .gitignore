@@ -38,3 +38,4 @@ keys.txt
 
 # Node (ui/)
 node_modules/
+.secrets/

@@ -1,0 +1,256 @@
+# BharatTerminal stack (spec 11 s8.1, README R1, R2, R21).
+#
+#   core   postgres, redis, migrate, api, caddy, prometheus, alertmanager, grafana
+#   batch  prefect-server, prefect-worker
+#   live   notifier (market-data gateway, reconciler etc. arrive in P4)
+#
+# There is no broker order gateway: trading is manual (R21).
+# Secrets are files under BT_SECRETS_DIR, mounted at /run/secrets/<name>. On the ops host
+# that directory is tmpfs filled by scripts/secrets-decrypt.sh; locally `make dev-secrets`.
+# Nothing binds to a public interface: ports publish on BT_BIND_ADDR (default loopback).
+name: bharatterminal
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-app: &app
+  <<: *hardening
+  image: bharatterminal:${BT_IMAGE_TAG:-dev}
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+    args:
+      GIT_SHA: ${BT_GIT_SHA:-unknown}
+  read_only: true
+  tmpfs: [/tmp]
+  environment: &app-env
+    BT_ENV: ${BT_ENV:-dev}
+    BT_LOG_LEVEL: ${BT_LOG_LEVEL:-INFO}
+    BT_REDIS_URL: redis://redis:6379/0
+
+services:
+  postgres:
+    <<: *hardening
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    profiles: [core]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      POSTGRES_USER: bt
+      POSTGRES_DB: bt
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/01-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_POSTGRES_PORT:-5432}:5432"]
+    shm_size: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bt -d bt"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    <<: *hardening
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    profiles: [core]
+    # Run as the image's redis user from the start: the entrypoint's root-then-drop path
+    # needs capabilities that cap_drop removes, and fails on restart with existing data.
+    user: redis:redis
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    profiles: [core]
+    restart: "no"
+    command: ["sh", "-c", "alembic upgrade head && python -m bt.jobs.seed_calendar"]
+    secrets: [bt_postgres_dsn]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *app
+    profiles: [core]
+    secrets: [bt_postgres_dsn]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      # Readiness, not just liveness: also refreshes bt_dependency_up for Prometheus.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health/deps', timeout=4)"
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 5s
+
+  caddy:
+    <<: *hardening
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    profiles: [core]
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_HTTP_PORT:-8080}:8080"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    <<: *hardening
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    profiles: [core]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=90d
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - promdata:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  alertmanager:
+    <<: *hardening
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    profiles: [core]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./docker/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - amdata:/alertmanager
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    <<: *hardening
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    profiles: [core]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s:%(http_port)s/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    secrets: [grafana_admin_password]
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafanadata:/var/lib/grafana
+    depends_on:
+      prometheus: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # ---------------------------------------------------------------- batch (README R2)
+  prefect-server:
+    <<: *hardening
+    image: prefecthq/prefect:3.9.6-python3.12@sha256:816066a3b3820b208daf9709b7084b0164128b1231c0942ebd1ee5369fb05468
+    profiles: [batch]
+    # Prefect reads its database URL from the environment only, so load it from the
+    # secret file at start instead of putting it in the compose environment.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        export PREFECT_API_DATABASE_CONNECTION_URL="$$(cat /run/secrets/prefect_db_url)" &&
+        exec prefect server start --host 0.0.0.0 --port 4200
+    environment:
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+      PREFECT_HOME: /prefect
+    secrets: [prefect_db_url]
+    volumes: [prefectdata:/prefect]
+    ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_PREFECT_PORT:-4200}:4200"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:4200/api/health', timeout=4)"
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  prefect-worker:
+    <<: *hardening
+    # Stock image until the first flow exists; P4-03 switches this to the app image.
+    image: prefecthq/prefect:3.9.6-python3.12@sha256:816066a3b3820b208daf9709b7084b0164128b1231c0942ebd1ee5369fb05468
+    profiles: [batch]
+    command: ["prefect", "worker", "start", "--pool", "bt-batch", "--type", "process"]
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+      PREFECT_HOME: /prefect
+    volumes: [prefectworker:/prefect]
+    depends_on:
+      prefect-server: {condition: service_healthy}
+
+  # ----------------------------------------------------------------------------- live
+  notifier:
+    <<: *app
+    profiles: [live]
+    command: ["python", "-m", "bt.live.notifier"]
+    environment:
+      <<: *app-env
+      BT_TELEGRAM_DRY_RUN: ${BT_TELEGRAM_DRY_RUN:-true}
+      BT_TELEGRAM_CHAT_ID: ${BT_TELEGRAM_CHAT_ID:-}
+    secrets: [bt_telegram_bot_token]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8010/health', timeout=4)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+secrets:
+  postgres_password:
+    file: ${BT_SECRETS_DIR:-./.secrets}/postgres_password
+  bt_postgres_dsn:
+    file: ${BT_SECRETS_DIR:-./.secrets}/bt_postgres_dsn
+  prefect_db_url:
+    file: ${BT_SECRETS_DIR:-./.secrets}/prefect_db_url
+  grafana_admin_password:
+    file: ${BT_SECRETS_DIR:-./.secrets}/grafana_admin_password
+  bt_telegram_bot_token:
+    file: ${BT_SECRETS_DIR:-./.secrets}/bt_telegram_bot_token
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
+  promdata:
+  amdata:
+  grafanadata:
+  prefectdata:
+  prefectworker:
