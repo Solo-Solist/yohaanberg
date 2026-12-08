@@ -19,6 +19,12 @@ dependencies = [
     "redis>=5.2",
 ]
 
+[project.optional-dependencies]
+# S3 backend for the RAW store (P1-01). Needs AWS credentials from the standard chain.
+s3 = ["boto3>=1.35.16"]
+# Browser TLS fingerprint for hosts that set `impersonate` in sources.yaml (P1-02).
+impersonate = ["curl_cffi>=0.7"]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",

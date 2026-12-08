@@ -257,10 +257,13 @@ class LocalCatalog:
         if not folder.is_dir():
             return []
         found = (
-            RawDocument.from_meta(json.loads(p.read_bytes()))
-            for p in sorted(folder.glob("*.meta.json"))
+            RawDocument.from_meta(json.loads(p.read_bytes())) for p in folder.glob("*.meta.json")
         )
-        return [d for d in found if d.business_date == business_date]
+        # Oldest first, so the last element is the latest version the source served.
+        return sorted(
+            (d for d in found if d.business_date == business_date),
+            key=lambda d: (d.fetched_at, d.sha256),
+        )
 
     def register(self, document: RawDocument) -> RawDocument:
         existing = self.find(document.source, document.sha256)
