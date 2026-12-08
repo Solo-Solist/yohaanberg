@@ -1,4 +1,5 @@
-# Factor preprocessing (spec 04 s2.4; ticket P2-10). Applied per date and per factor.
+# Factor settings. preprocess: spec 04 s2.4 (ticket P2-10), applied per date and per
+# factor. price_volume: spec 04 s3.1 (ticket P2-11).
 preprocess:
   # Step 1: a factor is computed on a date only if this share of the tradable names it
   # applies to has a value.
@@ -16,3 +17,36 @@ preprocess:
   # accounting factors) with fewer valid names than this is not transformed at all;
   # ranks and a regression on a handful of names mean nothing.
   min_group_names: 20
+
+price_volume:
+  # ASSUMPTION, not in the spec: a rolling statistic needs this share of its window.
+  min_obs_share: 0.80
+  # ASSUMPTION, not in the spec: on days without a trade the last close is carried for
+  # at most this many sessions; the first return after a short gap spans the gap.
+  max_stale_sessions: 5
+  # F03, the NSE-style normalised momentum score. SECONDARY: the shape (return over
+  # one-year volatility of daily returns, equal weights on the 6 and 12 month z-scores,
+  # 1 + Z or 1 / (1 - Z)) is from a published summary of the index methodology.
+  # UNVERIFIED: the price dates (sessions here, the index may use calendar months and a
+  # cut-off date) and the cap on z; the methodology document could not be read.
+  momentum_score:
+    windows_sessions: [126, 252]
+    weights: [0.5, 0.5]
+    volatility_window_sessions: 252
+    z_cap: 3.0
+  # F11. VERIFIED in Frazzini and Pedersen, "Betting against beta", JFE 2014, equations
+  # 14 and 15: correlation over five years of overlapping 3-day log returns (at least
+  # 750 sessions), volatility over one year of daily log returns (at least 120), then
+  # 0.6 x beta + 0.4 x 1.
+  beta:
+    correlation_window_sessions: 1250
+    correlation_min_obs: 750
+    volatility_window_sessions: 252
+    volatility_min_obs: 120
+    overlap_sessions: 3
+    shrink_weight: 0.6
+    prior: 1.0
+  # F18: mean return of the same calendar month over this many past years.
+  seasonality:
+    years: 10
+    min_years: 5

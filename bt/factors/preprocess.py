@@ -24,17 +24,37 @@ import datetime as dt
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field, model_validator
 from scipy.special import ndtri
 from scipy.stats import rankdata
 
-from bt.common.config import ConfigModel, Fraction, PositiveInt, load_yaml_model
 from bt.common.errors import BTError
+from bt.factors.config import FactorsConfig, PreprocessConfig, load_factors
+
+__all__ = [
+    "CrossSection",
+    "DateFactors",
+    "FactorSpec",
+    "FactorsConfig",
+    "FitRecord",
+    "LeakageError",
+    "PreprocessConfig",
+    "Processed",
+    "TimeSeriesScaler",
+    "check_fit",
+    "load_factors",
+    "merged_sectors",
+    "neutralise",
+    "preprocess_date",
+    "preprocess_factor",
+    "preprocess_panel",
+    "rank_gauss",
+    "standardise",
+    "winsorise",
+]
 
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
@@ -45,33 +65,6 @@ UNKNOWN = "UNKNOWN"
 
 class LeakageError(BTError):
     """Something fitted through time saw data after the end of its training window."""
-
-
-# ------------------------------------------------------------------------------ config
-
-
-class PreprocessConfig(ConfigModel):
-    min_coverage: Fraction
-    robust_z: Annotated[float, Field(gt=0)]
-    fallback_percentiles: tuple[float, float]
-    min_sector_names: PositiveInt
-    max_missing_share: Annotated[float, Field(ge=0, lt=1)]
-    min_group_names: Annotated[int, Field(ge=3)]
-
-    @model_validator(mode="after")
-    def _ordered(self) -> Self:
-        low, high = self.fallback_percentiles
-        if not 0 <= low < high <= 100:
-            raise ValueError("fallback_percentiles must be two rising values within 0..100")
-        return self
-
-
-class FactorsConfig(ConfigModel):
-    preprocess: PreprocessConfig
-
-
-def load_factors(config_dir: Path) -> FactorsConfig:
-    return load_yaml_model(config_dir / "factors.yaml", FactorsConfig)
 
 
 # ------------------------------------------------------------------------------- inputs

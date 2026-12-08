@@ -76,7 +76,7 @@ PITFALLS: dict[str, Pitfall] = {
             "Lookahead in features",
             "enforced",
             "DataPortal serves only rows known at the decision time; future-poisoning test "
-            "on 50 decision dates",
+            "on 50 decision dates; audit_causal_features on the factor library",
         ),
         Pitfall(
             "P2",
@@ -804,6 +804,60 @@ def audit_cross_sectional(
             found.append(
                 Violation("P20", f"row {row}", "the output changes when other dates change")
             )
+    return found
+
+
+def audit_causal_features(
+    compute: Callable[[int], Mapping[str, FloatArray]],
+    rows: int,
+    *,
+    samples: int = 8,
+    seed: int = 0,
+    shortest: int = 2,
+    tolerance: float = 0.0,
+) -> list[Violation]:
+    """P1: a feature of row ``t`` may use rows up to ``t`` only.
+
+    ``compute(n)`` builds the features from the first ``n`` rows of the inputs and
+    returns arrays with one row per input row. For ``samples`` cut points, what the full
+    inputs give for the first ``n`` rows must equal what the inputs give when the later
+    rows do not exist. A feature that reads a later row, or a statistic of the whole
+    sample, fails. ``tolerance`` (relative and absolute) allows for arithmetic that
+    depends on the length of the input.
+    """
+    if rows <= shortest:
+        raise ValueError("the inputs need more rows than the shortest cut")
+    full = compute(rows)
+    for name, values in full.items():
+        if len(values) != rows:
+            raise ValueError(f"{name}: the feature must have one row per input row")
+    rng = np.random.default_rng(seed)
+    pool = np.arange(shortest, rows)
+    cuts = sorted(rng.choice(pool, size=min(samples, len(pool)), replace=False).tolist())
+    found = []
+    for cut in cuts:
+        early = compute(cut)
+        if set(early) != set(full):
+            raise ValueError("the features computed must not depend on the number of rows")
+        for name in sorted(full):
+            then, now = np.asarray(early[name]), np.asarray(full[name])[:cut]
+            if then.shape != now.shape:
+                raise ValueError(f"{name}: the feature must have one row per input row")
+            same = (
+                np.array_equal(then, now, equal_nan=True)
+                if tolerance == 0.0
+                else np.allclose(then, now, rtol=tolerance, atol=tolerance, equal_nan=True)
+            )
+            if not same:
+                changed = ~((then == now) | (np.isnan(then) & np.isnan(now)))
+                row = int(np.argwhere(changed.reshape(cut, -1).any(axis=1))[0, 0])
+                found.append(
+                    Violation(
+                        "P1",
+                        name,
+                        f"row {row} changes when the rows from {cut} on are added",
+                    )
+                )
     return found
 
 
