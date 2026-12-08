@@ -104,6 +104,21 @@ sources:
     available_from: null
     available_to: null
 
+# JSON endpoints queried for a date window.
+feeds:
+  NSE_CA_API:                     # corporate actions by ex-date (spec 02 s3.3; P1-09)
+    host: nse_api
+    path: "/corporates-corporateActions"
+    params:
+      index: equities
+    from_param: from_date
+    to_param: to_date
+    date_format: "%d-%m-%Y"
+    # UNVERIFIED limit: other NSE history endpoints are chunked at about 90 days.
+    max_window_days: 90
+  # The BSE corporate-actions endpoint is not listed: its URL and parameters are
+  # UNVERIFIED. The BSE record layout is known and parsed (see ADR 0025).
+
 # File-format facts that could not be checked against a primary source. They are config
 # so that a different finding on real files is a one-line change (spec 02 open question 3).
 formats:

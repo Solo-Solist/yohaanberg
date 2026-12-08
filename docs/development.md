@@ -51,6 +51,7 @@ uv run python -m bt.jobs.check_fo_bhavcopy --from 2024-11-19 --to 2024-12-27 --a
 uv run python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to 2024-07-19 --overlap
 ```
 
+- Corporate actions: `bt/data/corpactions/`. Feed ingest is `uv run python -m bt.jobs.ingest_corporate_actions --from 2023-07-01 --to 2023-10-31` (Indian IP, Postgres, populated security master). Records are versioned: change one through `CorporateActionStore.revise` or an override (`add_override` then `apply_override`), never with SQL. Read with `as_of(system_ts, knowledge_ts)`.
 - F&O contract master: `bt/data/master/fo_contract.py`. Ingest sessions in date order with `FoContractMaster.ingest_day`; it returns the `contract_id` of every row. Never key anything on the exchange token.
 - Unverified file-format facts (F&O instrument codes, volume unit, BSE switch date) are in `config/sources.yaml` under `formats` and `routing`; change them there when a real file says otherwise.
 

@@ -119,6 +119,29 @@ class SourceSpec(ConfigModel):
         )
 
 
+class FeedSpec(ConfigModel):
+    """A JSON endpoint queried for a date window (corporate actions and similar)."""
+
+    host: str
+    path: str
+    params: dict[str, str] = Field(default_factory=dict)
+    from_param: str
+    to_param: str
+    date_format: str  # strftime
+    max_window_days: int = Field(gt=0)
+
+    def query(self, start: dt.date, end: dt.date) -> dict[str, str]:
+        if end < start:
+            raise ValueError(f"window ends {end} before it starts {start}")
+        if (end - start).days + 1 > self.max_window_days:
+            raise ValueError(f"window {start}..{end} is longer than {self.max_window_days} days")
+        return {
+            **self.params,
+            self.from_param: start.strftime(self.date_format),
+            self.to_param: end.strftime(self.date_format),
+        }
+
+
 class Routing(ConfigModel):
     cm_udiff_switch_date: dt.date
     fo_udiff_switch_date: dt.date
@@ -143,6 +166,7 @@ class SourcesConfig(ConfigModel):
     circuit_breaker: CircuitBreakerConfig
     hosts: dict[str, HostConfig]
     sources: dict[str, SourceSpec]
+    feeds: dict[str, FeedSpec] = Field(default_factory=dict)
     formats: Formats
     routing: Routing
 
@@ -151,6 +175,9 @@ class SourcesConfig(ConfigModel):
         for name, host in self.hosts.items():
             if host.rate_limit not in self.rate_limits:
                 raise ValueError(f"hosts.{name}.rate_limit: unknown group {host.rate_limit!r}")
+        for name, feed in self.feeds.items():
+            if feed.host not in self.hosts:
+                raise ValueError(f"feeds.{name}.host: unknown host {feed.host!r}")
         for name, source in self.sources.items():
             if source.host not in self.hosts:
                 raise ValueError(f"sources.{name}.host: unknown host {source.host!r}")

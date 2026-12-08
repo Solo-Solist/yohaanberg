@@ -29,3 +29,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0022](0022-p0-implementation-choices.md) | P0 implementation choices | Accepted |
 | [0023](0023-p1-data-spine-choices.md) | P1 data spine choices (first batch) | Accepted |
 | [0024](0024-p1-delivery-fo-bse-choices.md) | P1 data spine choices (second batch: delivery, F&O, BSE) | Accepted |
+| [0025](0025-p1-corporate-actions-choices.md) | P1 data spine choices (third batch: corporate actions) | Accepted |
