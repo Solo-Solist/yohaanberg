@@ -12,6 +12,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from bt.common.errors import ConfigError, VaultAccessError
+from bt.common.settings import Settings
 from bt.eval import registry as reg
 from bt.eval.prices import PriceSet
 from bt.eval.registry.core import detect_provenance, summary_metrics
@@ -484,3 +485,23 @@ def test_use_registry_restores_the_previous_one(trial_registry: reg.InMemoryRegi
     with reg.use_registry(other) as inside:
         assert reg.active_registry() is other is inside
     assert reg.active_registry() is trial_registry
+
+
+# ------------------------------------------------------------------ from settings
+
+
+def test_the_registry_from_settings(mlflow_uri: tuple[str, str]) -> None:
+    def settings(**values: str) -> Settings:
+        return Settings(_env_file=None, **values)  # type: ignore[call-arg, arg-type]
+
+    with pytest.raises(ConfigError, match="BT_MLFLOW_TRACKING_URI is not set"):
+        reg.registry_from_settings(settings(researcher="asha"))
+    with pytest.raises(ConfigError, match="BT_RESEARCHER is not set"):
+        reg.registry_from_settings(settings(mlflow_tracking_uri=mlflow_uri[0], researcher=" "))
+    ready = settings(mlflow_tracking_uri=mlflow_uri[0], researcher="asha")
+    built = reg.registry_from_settings(ready)
+    assert isinstance(built, MlflowRegistry)
+    assert built.provenance.researcher == "asha"
+    reg.set_registry(None)
+    active = reg.activate_registry(ready)
+    assert reg.active_registry() is active

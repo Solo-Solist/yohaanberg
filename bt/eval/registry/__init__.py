@@ -21,6 +21,7 @@ from bt.eval.registry.core import (
     summary_metrics,
     use_registry,
 )
+from bt.eval.registry.factory import activate_registry, registry_from_settings
 from bt.eval.registry.hypothesis import DataPeriod, Hypothesis, load_hypothesis
 
 __all__ = [
@@ -41,8 +42,10 @@ __all__ = [
     "TrialRegistry",
     "UnknownHypothesis",
     "VaultAlreadyOpen",
+    "activate_registry",
     "active_registry",
     "load_hypothesis",
+    "registry_from_settings",
     "set_registry",
     "summary_metrics",
     "use_registry",

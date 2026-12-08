@@ -1,7 +1,7 @@
 # ADR 0038: P2 research core implementation choices (trial registry)
 
 - Status: Accepted (2026-12-08)
-- Scope: choices made while building the library part of P2-08 (`bt/eval/registry/`: `hypothesis.py`, `core.py`, `mlflow_store.py`; the engine entry points in `bt/eval/vector.py` and `bt/eval/event/engine.py`). Continues ADR 0037. Spec: 08 D5, s5.2 (vault), s5.4, s8.2, pitfall P25, tests A18, A19.
+- Scope: choices made while building P2-08: the library (`bt/eval/registry/`: `hypothesis.py`, `core.py`, `mlflow_store.py`, `factory.py`; the engine entry points in `bt/eval/vector.py` and `bt/eval/event/engine.py`) and the server in the stack (`docker/mlflow/Dockerfile`, service `mlflow` in `docker-compose.yml`). Continues ADR 0037. Spec: 08 D5, s5.2 (vault), s5.4, s8.2, pitfall P25, tests A18, A19.
 
 ## Decisions
 
@@ -19,10 +19,15 @@
 12. **MLflow mapping**: experiment `bt/<family>`; a trial is a run of kind `trial`; a hypothesis is a run of kind `hypothesis` with the frozen text as an artifact; a note is a run of kind `note`. Tags `stage`, `diagnostic`, `vault_touched` as the spec names them.
 13. **Client package `mlflow-skinny`** (3.18 at the time), not the full `mlflow`: the application only needs the tracking client and the database store.
 14. **The engine invocation counter** `bt_engine_invocations_total{engine}` is incremented on admission. P25 compares it with the runs on record.
+15. **The server is its own image** (`docker/mlflow/Dockerfile`: the application's pinned Python base, `mlflow` at the client's version, `psycopg2-binary`), service `mlflow` in the compose profile `research`, used together with `core`. It runs as an unprivileged user and publishes on the bind address only.
+16. **Metadata in Postgres, database `mlflow`** (created by the init script on a new data volume; on an older volume `CREATE DATABASE mlflow` once by hand). The URL is the secret file `mlflow_db_url`, read into the environment at start, so the password is neither in the compose file nor in the process arguments. The URL names the driver (`postgresql+psycopg2://`): with SQLAlchemy 2.1 a bare `postgresql://` selects psycopg 3, which the server image does not have.
+17. **Artifacts on the server's volume, served by the server** (`--artifacts-destination /mlartifacts`). A client sees `mlflow-artifacts:/...` and holds no storage credential.
+18. **Host-header check on**: `--allowed-hosts "mlflow:5000,localhost:*,127.0.0.1:*"`. Other containers reach the server by its service name; a foreign Host header is refused.
+19. **A research process builds its registry from settings**: `activate_registry()` reads `BT_MLFLOW_TRACKING_URI` and `BT_RESEARCHER`; either missing is a `ConfigError`.
 
 ## Deviation from the spec
 
-- **No MinIO.** Spec 08 s5.4 rule 5 names MinIO as the artifact store. MinIO's community edition stopped publishing images and binaries in October 2025 and its repository was archived in 2026 (https://dev.to/rosgluk/minio-ce-in-2026-retired-upstream-source-only-and-what-to-use-1k02, read 2026-12-08; one secondary source). Planned instead (stack part of P2-08): the MLflow server keeps artifacts on its own volume and serves them, so clients need no object-store credentials. An S3 bucket can replace the volume later without a change to this code.
+- **No MinIO.** Spec 08 s5.4 rule 5 names MinIO as the artifact store. MinIO's community edition stopped publishing images and binaries in October 2025 and its repository was archived in 2026 (https://dev.to/rosgluk/minio-ce-in-2026-retired-upstream-source-only-and-what-to-use-1k02, read 2026-12-08; one secondary source). Instead the MLflow server keeps artifacts on its own volume and serves them, so clients need no object-store credentials. An S3 bucket can replace the volume later without a change to this code.
 
 ## Limits
 
@@ -42,11 +47,14 @@
 | P25 | Five vectorised runs (a repeat, another configuration, a diagnostic, one that raises): counter = runs on record = 5, three distinct trials | same |
 | Event engine | Six runs: with `params` two configurations count as two, without `params` every run counts; the failed run is on record with its error | `tests/unit/eval/event/test_engine.py` |
 | Across processes | A second MLflow client reads what the first wrote, returns included | `test_registry.py` |
+| Live server | Stack service healthy on Postgres; three engine runs and a failed one logged through the server and read back by a second client, artifact address `mlflow-artifacts:/`, vault opened once, note stored; Host `mlflow:5000` accepted and `evil.example` refused; process runs as uid 10002 with no password in its arguments. Run here on 2026-12-08; in CI only after the branch is pushed | `tests/integration/test_trial_registry.py` |
 | To the statistics | Twelve engine runs come out as the 64 x 12 matrix that PBO and the effective trial count take | same |
 
 ## Not done
 
-- The MLflow server, its database and volume in the stack, and the setting that points the application at it (stack part of P2-08).
+- Backup of the `mlflow` database and the artifact volume (P4-15 covers backups).
+- Login on the MLflow server: it has none; the bind address and the VPN are the protection, as for Prefect.
+- A scan of the server image in CI (`scripts/scan-image.sh` expects the application's layout).
 - A command to register a hypothesis file and to open a vault.
 - Stage changes (S1 to S6) on the registry, the review record, the model registry for promoted models.
 - A check that a weekly strategy asked for a 24-month vault.

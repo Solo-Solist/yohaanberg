@@ -34,11 +34,11 @@ check: lint type gate cov  ## everything CI runs except integration
 dev-secrets:  ## generate throwaway local secrets into .secrets/ (never for the ops host)
 	./scripts/dev-secrets.sh
 
-up: dev-secrets  ## start the core profile and wait until healthy
-	docker compose --profile core up -d --build --wait
+up: dev-secrets  ## start the core and research profiles and wait until healthy
+	docker compose --profile core --profile research up -d --build --wait
 
 down:  ## stop everything (volumes are kept)
-	docker compose --profile core --profile batch --profile live down
+	docker compose --profile core --profile research --profile batch --profile live down
 
-integration:  ## integration tests against the running core profile
+integration:  ## integration tests against the running core and research profiles
 	uv run pytest -m integration

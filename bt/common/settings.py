@@ -35,6 +35,7 @@ COMPOSE_ONLY_VARS: frozenset[str] = frozenset(
         "BT_HTTP_PORT",
         "BT_POSTGRES_PORT",
         "BT_PREFECT_PORT",
+        "BT_MLFLOW_PORT",
         "BT_IMAGE_TAG",
         "BT_GIT_SHA",
         "BT_GIT_DIRTY",
@@ -82,6 +83,12 @@ class Settings(BaseSettings):
 
     postgres_dsn: PostgresDsn | None = None
     redis_url: RedisDsn | None = None
+
+    # Trial registry (P2-08): the MLflow tracking server and the id logged as the
+    # researcher of every trial. Both are needed before a research process can run
+    # a backtest.
+    mlflow_tracking_uri: str | None = None
+    researcher: str | None = None
 
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None

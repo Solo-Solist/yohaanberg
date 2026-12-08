@@ -63,19 +63,19 @@ jobs:
           enable-cache: true
       - name: Install (locked)
         run: uv sync --locked
-      - name: Start core profile and wait until healthy
+      - name: Start core and research profiles and wait until healthy
         env:
           BT_GIT_SHA: ${{ github.sha }}
         run: |
           ./scripts/dev-secrets.sh
-          docker compose --profile core up -d --build --wait --wait-timeout 300
+          docker compose --profile core --profile research up -d --build --wait --wait-timeout 600
       - name: Integration tests
         run: uv run pytest -m integration
       - name: Image scan (no secret in image filesystem or metadata)
         run: ./scripts/scan-image.sh bharatterminal:dev
       - name: Logs on failure
         if: failure()
-        run: docker compose --profile core logs --no-color --tail 200
+        run: docker compose --profile core --profile research logs --no-color --tail 200
       - name: Stop
         if: always()
-        run: docker compose --profile core down -v
+        run: docker compose --profile core --profile research down -v
