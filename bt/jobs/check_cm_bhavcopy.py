@@ -1,0 +1,149 @@
+"""Acceptance run for the CM bhavcopy parsers against real exchange files (P1-04, P1-05).
+
+Run from the Indian egress IP; the archive is not reachable from CI.
+
+    python -m bt.jobs.check_cm_bhavcopy --from 2010-01-04 --to 2024-07-05 --days 20
+    python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-05 --overlap
+
+The first form picks random regular sessions (seeded, so a run can be repeated), fetches
+each file into RAW through the polite client, parses it with the routed parser and checks
+that every source line is accounted for. ``--overlap`` parses both formats for each
+session in the range and compares them field by field. Exit status 1 if any day fails.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import random
+import sys
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+
+from bt.common.calendars import TradingCalendar
+from bt.common.errors import BTError
+from bt.common.logging import configure_logging, get_logger
+from bt.common.settings import Settings, get_settings
+from bt.data.connectors.config import SourcesConfig, load_sources
+from bt.data.connectors.fetch import FetchStatus, fetch_to_raw
+from bt.data.connectors.http import PoliteClient
+from bt.data.parsers.cm_bhavcopy import (
+    CmFormat,
+    ParseResult,
+    parse_cm_bhavcopy,
+    route_cm_format,
+)
+from bt.data.quality.reconcile import compare_formats
+from bt.data.store import open_raw_store
+from bt.data.store.raw import RawStore
+
+log = get_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class DayCheck:
+    trade_date: str
+    source: str
+    ok: bool
+    detail: str
+    source_rows: int = 0
+    rows: int = 0
+    quarantined: int = 0
+    duplicates_dropped: int = 0
+    sha256: str | None = None
+
+
+def sample_sessions(
+    calendar: TradingCalendar, start: dt.date, end: dt.date, count: int, seed: int
+) -> list[dt.date]:
+    """``count`` regular sessions in ``[start, end]``, chosen reproducibly from ``seed``."""
+    sessions = calendar.sessions_in_range(start, end, regular_only=True)
+    if len(sessions) <= count:
+        return list(sessions)
+    return sorted(random.Random(seed).sample(list(sessions), count))  # noqa: S311 - sampling
+
+
+def _load(
+    client: PoliteClient, store: RawStore, config: SourcesConfig, source: CmFormat, day: dt.date
+) -> tuple[ParseResult | None, DayCheck]:
+    try:
+        fetched = fetch_to_raw(client, store, config, source=source.value, business_date=day)
+        if fetched.document is None or fetched.status is FetchStatus.STALE_COPY:
+            detail = f"fetch {fetched.status.value}: {fetched.detail or fetched.http_status}"
+            return None, DayCheck(day.isoformat(), source.value, False, detail)
+        result = parse_cm_bhavcopy(store.read(fetched.document), day, source)
+    except BTError as exc:
+        return None, DayCheck(day.isoformat(), source.value, False, f"{type(exc).__name__}: {exc}")
+    check = DayCheck(
+        trade_date=day.isoformat(),
+        source=source.value,
+        ok=result.reconciles,
+        detail="reconciled" if result.reconciles else "source rows not accounted for",
+        source_rows=result.source_rows,
+        rows=len(result.rows),
+        quarantined=len(result.quarantined),
+        duplicates_dropped=result.duplicates_dropped,
+        sha256=fetched.document.sha256,
+    )
+    return result, check
+
+
+def run(
+    client: PoliteClient,
+    store: RawStore,
+    config: SourcesConfig,
+    sessions: Sequence[dt.date],
+    *,
+    overlap: bool,
+) -> list[DayCheck]:
+    checks: list[DayCheck] = []
+    for day in sessions:
+        if not overlap:
+            source = route_cm_format(day, config.routing.cm_udiff_switch_date)
+            checks.append(_load(client, store, config, source, day)[1])
+            continue
+        legacy, legacy_check = _load(client, store, config, CmFormat.LEGACY, day)
+        udiff, udiff_check = _load(client, store, config, CmFormat.UDIFF, day)
+        checks += [legacy_check, udiff_check]
+        if legacy is None or udiff is None:
+            continue
+        report = compare_formats(legacy, udiff)
+        detail = (
+            f"common={report.common} match_rate={report.match_rate:.6f} "
+            f"only_legacy={len(report.only_left)} only_udiff={len(report.only_right)} "
+            f"by_field={report.by_field}"
+        )
+        checks.append(DayCheck(day.isoformat(), "LEGACY_VS_UDIFF", report.identical, detail))
+    for check in checks:
+        log.info("cm_bhavcopy.check", **asdict(check))
+    return checks
+
+
+def main(argv: Sequence[str] | None = None, settings: Settings | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--from", dest="start", type=dt.date.fromisoformat, required=True)
+    parser.add_argument("--to", dest="end", type=dt.date.fromisoformat, required=True)
+    parser.add_argument("--days", type=int, default=20)
+    parser.add_argument("--seed", type=int, default=20240705)
+    parser.add_argument("--overlap", action="store_true")
+    args = parser.parse_args(argv)
+
+    settings = settings or get_settings()
+    configure_logging(level=settings.log_level, json=settings.log_json)
+    config = load_sources(settings.config_dir)
+    calendar = TradingCalendar.from_seed(settings.config_dir / "calendars", "NSE")
+    if args.overlap:
+        sessions = list(calendar.sessions_in_range(args.start, args.end, regular_only=True))
+    else:
+        sessions = sample_sessions(calendar, args.start, args.end, args.days, args.seed)
+    with PoliteClient(config) as client:
+        checks = run(client, open_raw_store(settings), config, sessions, overlap=args.overlap)
+    failed = [c for c in checks if not c.ok]
+    log.info(
+        "cm_bhavcopy.check.summary", days=len(sessions), checks=len(checks), failed=len(failed)
+    )
+    return 1 if failed or not checks else 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

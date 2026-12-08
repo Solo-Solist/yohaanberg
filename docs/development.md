@@ -35,6 +35,19 @@ Other profiles: `docker compose --profile core --profile batch --profile live up
 - Every run writes `run_manifest.json` (`bt/common/manifest.py`).
 - Building behind a TLS-inspecting proxy: pass the CA with `docker build --secret id=extra_ca,src=<ca.pem>`.
 
+## Data spine (P1)
+
+- RAW landing zone: `bt/data/store/raw.py`. Local disk under `BT_RAW_ROOT` by default; `BT_RAW_BACKEND=s3` needs `uv sync --extra s3`, a bucket and AWS credentials. Blobs are write-once and keyed by `(source, sha256)`.
+- External hosts, rate limits and URL patterns: `config/sources.yaml`. All outbound requests go through `bt.data.connectors.http.PoliteClient`; do not call `httpx2` directly for exchange data.
+- Browser TLS impersonation is off. To enable it for a host: `uv sync --extra impersonate` and set `impersonate` on that host in `sources.yaml`.
+- Security master: `bt/data/master/`. Write through `SecurityMaster.set_attr` / `change_isin`; never update or delete `ref.security_attr` rows by hand.
+- Parser acceptance on real files (needs the Indian IP):
+
+```bash
+uv run python -m bt.jobs.check_cm_bhavcopy --from 2010-01-04 --to 2024-07-05 --days 20
+uv run python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-05 --overlap
+```
+
 ## Maintaining the trading calendar
 
 - Yearly: when NSE publishes next year's holiday list, add the dates to `config/calendars/nse_holidays.csv`, add Muhurat and weekend sessions to `nse_special_sessions.csv`, and move `coverage_end` in `calendar.yaml`.

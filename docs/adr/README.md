@@ -27,3 +27,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0020](0020-timestamps.md) | Timestamps | Accepted |
 | [0021](0021-execution-mode.md) | Execution mode | Accepted |
 | [0022](0022-p0-implementation-choices.md) | P0 implementation choices | Accepted |
+| [0023](0023-p1-data-spine-choices.md) | P1 data spine choices (first batch) | Accepted |

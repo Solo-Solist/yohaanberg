@@ -1,6 +1,6 @@
-"""NSE cash-market bhavcopy parser: legacy format (spec 02 s3.1, s6.1, s7; P1-04).
+"""NSE cash-market bhavcopy parsers: legacy and UDiFF (spec 02 s3.1, s6.1, s7; P1-04, P1-05).
 
-The parser turns one exchange file into canonical rows, in INR:
+Both parsers turn one exchange file into the same canonical rows, in INR:
 
 - Every source line ends up in exactly one place: a canonical row, the quarantine (with a
   reason), or the count of exact duplicates dropped. ``ParseResult.reconciles`` checks it.
@@ -442,3 +442,128 @@ def parse_cm_legacy(content: bytes, trade_date: dt.date) -> ParseResult:
         return parse_row, {"has_isin": has_isin, "has_trades": has_trades}
 
     return _parse(content, trade_date, CmFormat.LEGACY, prepare, rounded)
+
+
+# --- UDiFF (from 2024-07-08) -----------------------------------------------------------
+
+UDIFF_COLUMNS = (
+    "TradDt",
+    "BizDt",
+    "Sgmt",
+    "Src",
+    "FinInstrmTp",
+    "FinInstrmId",
+    "ISIN",
+    "TckrSymb",
+    "SctySrs",
+    "XpryDt",
+    "FininstrmActlXpryDt",
+    "StrkPric",
+    "OptnTp",
+    "FinInstrmNm",
+    "OpnPric",
+    "HghPric",
+    "LwPric",
+    "ClsPric",
+    "LastPric",
+    "PrvsClsgPric",
+    "UndrlygPric",
+    "SttlmPric",
+    "OpnIntrst",
+    "ChngInOpnIntrst",
+    "TtlTradgVol",
+    "TtlTrfVal",
+    "TtlNbOfTxsExctd",
+    "SsnId",
+    "NewBrdLotQty",
+    "Rmks",
+)
+UDIFF_RESERVED = 4  # Rsvd1..Rsvd4 (spelled Rsvd01..Rsvd04 in the common UDiFF annexure)
+
+
+def parse_cm_udiff(
+    content: bytes, trade_date: dt.date, *, turnover_multiplier: Decimal = Decimal(1)
+) -> ParseResult:
+    """Parse ``BhavCopy_NSE_CM_0_0_0_YYYYMMDD_F_0000.csv[.zip]`` (34 columns).
+
+    ``TtlTrfVal`` is taken as INR: the common UDiFF format states amounts in rupees.
+    Acceptance test AT-02 confirms it against ``TURNOVER_LACS`` once real files are loaded;
+    ``turnover_multiplier`` exists so that a different finding is a config change.
+    """
+    rounded = [0]
+
+    def prepare(header: list[str]) -> tuple[_RowParser, dict[str, object]]:
+        columns = _columns(header, UDIFF_COLUMNS, (), lambda name: name.startswith("Rsvd"))
+        reserved = sum(1 for name in header if name.startswith("Rsvd"))
+        if reserved != UDIFF_RESERVED or len(header) != len(UDIFF_COLUMNS) + UDIFF_RESERVED:
+            raise BhavcopyFormatError(
+                f"expected {len(UDIFF_COLUMNS) + UDIFF_RESERVED} columns, header is {header}"
+            )
+        instrument_types: Counter[str] = Counter()
+        sessions: Counter[str] = Counter()
+
+        def parse_row(record: Sequence[str], line: int) -> EqEodRow:
+            segment, source = _text(record, columns, "Sgmt"), _text(record, columns, "Src")
+            if (segment, source) != ("CM", "NSE"):
+                raise _RowError(Reason.WRONG_SEGMENT, f"Sgmt={segment!r} Src={source!r}")
+            last = _text(record, columns, "LastPric")
+            trades = _text(record, columns, "TtlNbOfTxsExctd")
+            row = EqEodRow(
+                trade_date=_iso_date(_required(record, columns, "TradDt")),
+                exchange="NSE",
+                symbol=_required(record, columns, "TckrSymb"),
+                series=_required(record, columns, "SctySrs"),
+                isin=_isin(_text(record, columns, "ISIN")),
+                open=_price(_required(record, columns, "OpnPric"), "OpnPric"),
+                high=_price(_required(record, columns, "HghPric"), "HghPric"),
+                low=_price(_required(record, columns, "LwPric"), "LwPric"),
+                close=_price(_required(record, columns, "ClsPric"), "ClsPric"),
+                last=_price(last, "LastPric") if last else None,
+                prev_close=_price(_required(record, columns, "PrvsClsgPric"), "PrvsClsgPric"),
+                volume=_integer(_required(record, columns, "TtlTradgVol"), "TtlTradgVol"),
+                turnover_inr=_turnover(
+                    _required(record, columns, "TtlTrfVal"),
+                    "TtlTrfVal",
+                    turnover_multiplier,
+                    rounded,
+                ),
+                trades=_integer(trades, "TtlNbOfTxsExctd") if trades else None,
+                line=line,
+            )
+            instrument_types[_text(record, columns, "FinInstrmTp")] += 1
+            sessions[_text(record, columns, "SsnId")] += 1
+            return row
+
+        # The counters fill while rows parse; the driver reads them afterwards. The code
+        # lists for FinInstrmTp and SsnId are UNVERIFIED, so they are reported, not enforced.
+        return parse_row, {"fin_instrm_tp": instrument_types, "ssn_id": sessions}
+
+    result = _parse(content, trade_date, CmFormat.UDIFF, prepare, rounded)
+    stats = dict(result.stats)
+    for name in ("fin_instrm_tp", "ssn_id"):
+        counter = stats[name]
+        assert isinstance(counter, Counter)
+        stats[name] = dict(sorted(counter.items()))
+    return ParseResult(
+        result.source_format,
+        result.trade_date,
+        result.rows,
+        result.quarantined,
+        result.source_rows,
+        result.duplicates_dropped,
+        stats,
+    )
+
+
+# --- router ----------------------------------------------------------------------------
+
+
+def route_cm_format(trade_date: dt.date, switch_date: dt.date) -> CmFormat:
+    """Spec 02 s6.1: before the switch date the legacy file, from it on UDiFF."""
+    return CmFormat.LEGACY if trade_date < switch_date else CmFormat.UDIFF
+
+
+def parse_cm_bhavcopy(content: bytes, trade_date: dt.date, source_format: CmFormat) -> ParseResult:
+    if source_format is CmFormat.LEGACY:
+        return parse_cm_legacy(content, trade_date)
+    return parse_cm_udiff(content, trade_date)

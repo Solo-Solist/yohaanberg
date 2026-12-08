@@ -16,12 +16,27 @@ Plan: `docs/spec/14-build-plan.md`. Decisions: `docs/spec/00-README.md` and `doc
 | P0-08 Observability base | Done in dry run | Stopping Redis produced a P1 alert through Prometheus, Alertmanager and the notifier. "Test alert reaches Telegram" needs a bot token from the user |
 | P0-09 ADRs | Done | `docs/adr/0001` to `0021`, one per register row, plus `0022` |
 
+## P1 Data spine
+
+| Ticket | Status | Acceptance evidence |
+|---|---|---|
+| P1-01 Raw landing zone | Done; S3 backend not run against a real bucket | `tests/unit/data/test_raw_store.py`: re-fetch dedupes, manifest lists hashes; `tests/integration/test_raw_catalog.py` |
+| P1-02 HTTP client | Done | `tests/unit/data/test_http_client.py`: AT-15 burst and breaker, 403/429/5xx, redirect to `.in`; `test_fetch.py` |
+| P1-03 Security master | Done | `tests/integration/test_security_master.py`: Kotak ISIN change 2026-01-14 and Zomato to Eternal rename each keep one `security_id`; exclusion constraints enforced |
+| P1-04 CM bhavcopy parser, legacy | Code done; real-file check pending | Synthetic: 20 random days reconcile to source row counts. Real files: run `python -m bt.jobs.check_cm_bhavcopy --from 2010-01-04 --to 2024-07-05 --days 20` from the Indian IP |
+| P1-05 CM bhavcopy parser, UDiFF | Code done; real-file check pending | Synthetic: overlap week identical in both formats, AT-01 continuity across the switch. Real files: `python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-05 --overlap` |
+| P1-06 to P1-21 | Not started | |
+
+Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md`.
+
 ## Needs the user
 
 - Telegram bot token and chat id (finishes P0-08).
 - Running `scripts/secrets-init.sh` on the machine that will hold the age key (finishes P0-07).
+- An Indian egress IP to run the two `check_cm_bhavcopy` commands above and, later, the backfill (P1-20).
+- A bucket and AWS credentials if RAW should live on S3 (optional; local disk is the default).
 - Open decisions from the spec: long-short or long-only, target capital, legal entity, licensed NSE feed timing, PIT fundamentals vendor, options in year one.
 
-## Next: P1 Data spine
+## Next
 
-Starts with P1-01 raw landing zone, P1-02 HTTP client and P1-03 security master. The full backfill (P1-20) must run from an Indian IP.
+P1-06 delivery data, P1-07 F&O bhavcopy, P1-08 BSE bhavcopy, then P1-09 corporate actions, which also unlocks populating the security master from history.
