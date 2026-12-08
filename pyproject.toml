@@ -41,7 +41,7 @@ packages = ["bt"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["notebooks", "ui"]
+extend-exclude = ["notebooks", "ui", "docs"]
 
 [tool.ruff.lint]
 select = [
