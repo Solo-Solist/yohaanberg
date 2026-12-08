@@ -47,3 +47,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0040](0040-p2-factor-preprocessing-choices.md) | P2 research core choices (tenth batch: factor preprocessing) | Accepted |
 | [0041](0041-p2-baseline-portfolios-choices.md) | P2 research core choices (eleventh batch: baseline portfolios) | Accepted |
 | [0042](0042-p2-price-volume-factor-choices.md) | P2 research core choices (twelfth batch: price and volume factors) | Accepted |
+| [0043](0043-p2-single-factor-validation-choices.md) | P2 research core choices (thirteenth batch: single-factor validation, Stage A) | Accepted |

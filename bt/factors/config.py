@@ -1,8 +1,9 @@
-"""Schemas of ``config/factors.yaml``: preprocessing (spec 04 s2.4) and the settings
-of the price and volume factors (spec 04 s3.1)."""
+"""Schemas of ``config/factors.yaml``: preprocessing (spec 04 s2.4), the settings of
+the price and volume factors (spec 04 s3.1) and single-factor validation (s4.3)."""
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 from pathlib import Path
 from typing import Annotated, Self
@@ -91,12 +92,57 @@ class PriceVolumeConfig(ConfigModel):
         return max(2, math.ceil(self.min_obs_share * window))
 
 
+# --------------------------------------------------------------- single-factor validation
+
+
+class SubPeriod(ConfigModel):
+    name: str
+    start: dt.date
+    end: dt.date | None  # None: up to the last session
+
+    @property
+    def last(self) -> dt.date:
+        return dt.date.max if self.end is None else self.end
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.end is not None and self.end < self.start:
+            raise ValueError(f"sub-period {self.name} ends before it starts")
+        return self
+
+
+class LiveRule(ConfigModel):
+    """Spec 04 s4.3. The bounds are the spec's numbers: the config can ask for more,
+    never for less."""
+
+    min_t: Annotated[float, Field(ge=3.0)]
+    recent_from: dt.date
+    min_recent_t: Annotated[float, Field(ge=1.5)]
+    min_monotonicity: Annotated[float, Field(ge=0.7, le=1.0)]
+
+
+class StageAConfig(ConfigModel):
+    min_names: Annotated[int, Field(ge=10)]
+    deciles: Annotated[int, Field(ge=2)]
+    cap_weight_percentile: Annotated[float, Field(gt=0, le=100)]
+    decay_lags_sessions: Annotated[tuple[PositiveInt, ...], Field(min_length=1)]
+    sub_periods: Annotated[tuple[SubPeriod, ...], Field(min_length=1)]
+    live: LiveRule
+
+    @model_validator(mode="after")
+    def _enough_names(self) -> Self:
+        if self.min_names < self.deciles:
+            raise ValueError("min_names is smaller than the number of deciles")
+        return self
+
+
 # ---------------------------------------------------------------------------------- file
 
 
 class FactorsConfig(ConfigModel):
     preprocess: PreprocessConfig
     price_volume: PriceVolumeConfig
+    stage_a: StageAConfig
 
 
 def load_factors(config_dir: Path) -> FactorsConfig:

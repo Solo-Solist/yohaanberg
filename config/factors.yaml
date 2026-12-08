@@ -1,5 +1,5 @@
 # Factor settings. preprocess: spec 04 s2.4 (ticket P2-10), applied per date and per
-# factor. price_volume: spec 04 s3.1 (ticket P2-11).
+# factor. price_volume: spec 04 s3.1 (ticket P2-11). stage_a: spec 04 s4.3 (P2-14).
 preprocess:
   # Step 1: a factor is computed on a date only if this share of the tradable names it
   # applies to has a value.
@@ -50,3 +50,24 @@ price_volume:
   seasonality:
     years: 10
     min_years: 5
+
+stage_a:
+  # ASSUMPTION, not in the spec: a date gives an IC and deciles only if this many names
+  # of the universe have both the factor and the forward return.
+  min_names: 30
+  deciles: 10
+  # Cap-weighted deciles: market caps are cut at this percentile of the date.
+  cap_weight_percentile: 80.0
+  decay_lags_sessions: [1, 5, 21, 63, 126]
+  sub_periods:
+    - {name: "2008-12", start: 2008-01-01, end: 2012-12-31}
+    - {name: "2013-17", start: 2013-01-01, end: 2017-12-31}
+    - {name: "2018-22", start: 2018-01-01, end: 2022-12-31}
+    - {name: "2023-now", start: 2023-01-01, end: null}
+  # A factor is live if all three hold. These are the spec's numbers and the schema
+  # refuses anything lower.
+  live:
+    min_t: 3.0
+    recent_from: 2018-01-01
+    min_recent_t: 1.5
+    min_monotonicity: 0.7
