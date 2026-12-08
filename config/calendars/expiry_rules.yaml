@@ -1,0 +1,76 @@
+# Dated expiry-weekday rules. Source: spec 10 s1.1.
+# These rules only PROJECT expiries where no contract master is loaded (future dates,
+# tests, pre-backfill). History must come from actual expiry dates in the F&O bhavcopy
+# (spec 02 s3.2, spec 10 s1.1; ticket P1-07), which override rules via ExpiryCalendar.
+# valid_from / valid_to apply to the nominal (unshifted) expiry date, inclusive.
+# Holiday rule: if the nominal day is not a regular session, expiry moves to the previous
+# regular session (spec 10 s1.1, UNVERIFIED there; long-standing practice).
+index_underlyings: [NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50, SENSEX, BANKEX, SENSEX50]
+
+rules:
+  - id: NSE-NIFTY-M-THU
+    exchange: NSE
+    underlyings: [NIFTY]
+    cycle: MONTHLY
+    weekday: THU
+    valid_from: 2010-01-01
+    valid_to: 2025-08-31
+    status: UNVERIFIED
+  - id: NSE-NIFTY-W-THU
+    exchange: NSE
+    underlyings: [NIFTY]
+    cycle: WEEKLY
+    weekday: THU
+    valid_from: 2019-02-11          # UNVERIFIED launch date of Nifty weekly options
+    valid_to: 2025-08-31
+    status: UNVERIFIED
+  - id: NSE-STOCK-M-THU
+    exchange: NSE
+    underlyings: ["*STOCK"]
+    cycle: MONTHLY
+    weekday: THU
+    valid_from: 2010-01-01
+    valid_to: 2025-08-31
+    status: UNVERIFIED
+  # SEBI/HO/MRD/TPD-1/P/CIR/2025/76 (26-May-2025): NSE expiries on Tuesday for contracts
+  # expiring on or after 2025-09-01; all NSE monthly contracts expire on the last Tuesday.
+  - id: NSE-NIFTY-W-TUE
+    exchange: NSE
+    underlyings: [NIFTY]
+    cycle: WEEKLY
+    weekday: TUE
+    valid_from: 2025-09-01
+    valid_to: null
+    status: VERIFIED
+  - id: NSE-INDEX-M-TUE
+    exchange: NSE
+    underlyings: [NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50]
+    cycle: MONTHLY
+    weekday: TUE
+    valid_from: 2025-09-01
+    valid_to: null
+    status: VERIFIED
+  - id: NSE-STOCK-M-TUE
+    exchange: NSE
+    underlyings: ["*STOCK"]
+    cycle: MONTHLY
+    weekday: TUE
+    valid_from: 2025-09-01
+    valid_to: null
+    status: VERIFIED
+  - id: BSE-SENSEX-W-THU
+    exchange: BSE
+    underlyings: [SENSEX]
+    cycle: WEEKLY
+    weekday: THU
+    valid_from: 2025-09-01
+    valid_to: null
+    status: VERIFIED
+  - id: BSE-INDEX-M-THU
+    exchange: BSE
+    underlyings: [SENSEX, BANKEX, SENSEX50]
+    cycle: MONTHLY
+    weekday: THU
+    valid_from: 2025-09-01
+    valid_to: null
+    status: VERIFIED

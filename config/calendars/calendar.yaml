@@ -1,0 +1,11 @@
+# Trading-calendar seed metadata. The holiday and special-session CSVs in this folder
+# are evidence class HOLIDAY_MASTER / CIRCULAR. Bhavcopy presence overrides them once the
+# backfill exists (spec 02 edge case 12, AT-14; ticket P1-20).
+exchange: NSE
+coverage_start: 2010-01-01
+coverage_end: 2026-12-31            # extend when the exchange publishes the next year's list
+holidays_file: nse_holidays.csv
+special_sessions_file: nse_special_sessions.csv
+# ASSUMPTION: BSE equity and F&O trade the same days as NSE. True for every date checked;
+# P1-08 verifies it against BSE bhavcopy.
+aliases: [BSE]
