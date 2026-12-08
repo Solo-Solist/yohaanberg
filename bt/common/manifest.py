@@ -23,7 +23,7 @@ from bt.common.errors import BTError
 from bt.common.hashing import canonical_json, hash_object, sha256_file
 
 MANIFEST_NAME = "run_manifest.json"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: added `inputs` (P1-01)
 _MAX_SEED = 2**32 - 1
 
 
@@ -45,6 +45,8 @@ class RunManifest(BaseModel):
     python: str
     platform: str
     packages: dict[str, str]
+    # Content-addressed inputs read by the run, e.g. RAW documents: storage key -> sha256.
+    inputs: dict[str, str] = Field(default_factory=dict)
     outputs: dict[str, str]  # relative posix path -> sha256
 
     @property
@@ -135,6 +137,7 @@ def build_manifest(
     params: dict[str, Any],
     run_dir: Path,
     output_files: list[Path],
+    inputs: dict[str, str] | None = None,
 ) -> RunManifest:
     sha, dirty = git_state(repo)
     canonical_json(params)  # fail early if params cannot be hashed deterministically
@@ -149,6 +152,7 @@ def build_manifest(
         python=platform.python_version(),
         platform=f"{platform.system()}-{platform.machine()}",
         packages=package_versions(),
+        inputs=dict(sorted((inputs or {}).items())),
         outputs=hash_outputs(run_dir, output_files),
     )
 

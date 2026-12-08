@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     raw_root: Path = _REPO_ROOT / "raw"
     runs_root: Path = _REPO_ROOT / "runs"
 
+    # RAW landing zone (P1-01). "s3" needs the bucket, the `s3` extra (boto3) and AWS
+    # credentials from the standard provider chain; nothing here holds a key.
+    raw_backend: Literal["local", "s3"] = "local"
+    raw_s3_bucket: str | None = None
+    raw_s3_prefix: str = "raw"
+
     postgres_dsn: PostgresDsn | None = None
     redis_url: RedisDsn | None = None
 
