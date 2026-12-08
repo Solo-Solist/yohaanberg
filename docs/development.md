@@ -46,7 +46,13 @@ Other profiles: `docker compose --profile core --profile batch --profile live up
 ```bash
 uv run python -m bt.jobs.check_cm_bhavcopy --from 2010-01-04 --to 2024-07-05 --days 20
 uv run python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-05 --overlap
+uv run python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-12 --delivery
+uv run python -m bt.jobs.check_fo_bhavcopy --from 2024-11-19 --to 2024-12-27 --all
+uv run python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to 2024-07-19 --overlap
 ```
+
+- F&O contract master: `bt/data/master/fo_contract.py`. Ingest sessions in date order with `FoContractMaster.ingest_day`; it returns the `contract_id` of every row. Never key anything on the exchange token.
+- Unverified file-format facts (F&O instrument codes, volume unit, BSE switch date) are in `config/sources.yaml` under `formats` and `routing`; change them there when a real file says otherwise.
 
 ## Maintaining the trading calendar
 

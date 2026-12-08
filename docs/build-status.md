@@ -25,18 +25,21 @@ Plan: `docs/spec/14-build-plan.md`. Decisions: `docs/spec/00-README.md` and `doc
 | P1-03 Security master | Done | `tests/integration/test_security_master.py`: Kotak ISIN change 2026-01-14 and Zomato to Eternal rename each keep one `security_id`; exclusion constraints enforced |
 | P1-04 CM bhavcopy parser, legacy | Code done; real-file check pending | Synthetic: 20 random days reconcile to source row counts. Real files: run `python -m bt.jobs.check_cm_bhavcopy --from 2010-01-04 --to 2024-07-05 --days 20` from the Indian IP |
 | P1-05 CM bhavcopy parser, UDiFF | Code done; real-file check pending | Synthetic: overlap week identical in both formats, AT-01 continuity across the switch. Real files: `python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-05 --overlap` |
-| P1-06 to P1-21 | Not started | |
+| P1-06 Delivery data | Code done; real-file check pending | Synthetic: delivery quantity and percent parsed, cross-check against the routed bhavcopy, stale copy caught. Real files: `python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-12 --delivery` (also settles AT-02) |
+| P1-07 F&O bhavcopy, legacy and UDiFF | Code done; real-file check pending | Fixtures follow the Nifty revision of November 2024 (NSE circular 143/2024): lots 25/75 and expiries per contract in `tests/unit/data/test_fo_bhavcopy.py`, lot history and AT-13 in `tests/integration/test_fo_contract_master.py`. Real files: `python -m bt.jobs.check_fo_bhavcopy --from 2024-11-19 --to 2024-12-27 --all` and `--from 2010-01-04 --to 2024-07-05 --days 20` |
+| P1-08 BSE bhavcopy | Code done; real-file check pending | Synthetic: BSE-only names appear in the session's universe (`test_bse_only_names_are_in_the_days_universe`), attach by ISIN or scrip code, `tests/integration/test_security_master.py`. Real files: `python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to 2024-07-19 --overlap` |
+| P1-09 to P1-21 | Not started | |
 
-Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md`.
+Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md` (P1-01 to P1-05) and `docs/adr/0024-p1-delivery-fo-bse-choices.md` (P1-06 to P1-08).
 
 ## Needs the user
 
 - Telegram bot token and chat id (finishes P0-08).
 - Running `scripts/secrets-init.sh` on the machine that will hold the age key (finishes P0-07).
-- An Indian egress IP to run the two `check_cm_bhavcopy` commands above and, later, the backfill (P1-20).
+- An Indian egress IP to run the `check_cm_bhavcopy` and `check_fo_bhavcopy` commands above and, later, the backfill (P1-20). Until then no real exchange file has been parsed.
 - A bucket and AWS credentials if RAW should live on S3 (optional; local disk is the default).
 - Open decisions from the spec: long-short or long-only, target capital, legal entity, licensed NSE feed timing, PIT fundamentals vendor, options in year one.
 
 ## Next
 
-P1-06 delivery data, P1-07 F&O bhavcopy, P1-08 BSE bhavcopy, then P1-09 corporate actions, which also unlocks populating the security master from history.
+P1-09 corporate actions, which also unlocks populating the security master from history and keying F&O contracts by `underlying_security_id`. Then P1-10 onwards.
