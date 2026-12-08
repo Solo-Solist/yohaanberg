@@ -34,3 +34,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0027](0027-p1-delisting-returns-choices.md) | P1 data spine choices (fifth batch: delisting returns) | Accepted |
 | [0028](0028-p1-index-membership-choices.md) | P1 data spine choices (sixth batch: index membership) | Accepted |
 | [0029](0029-p1-releases-choices.md) | P1 data spine choices (seventh batch: releases and the lake reader) | Accepted |
+| [0030](0030-p1-data-quality-choices.md) | P1 data spine choices (eighth batch: data-quality framework) | Accepted |

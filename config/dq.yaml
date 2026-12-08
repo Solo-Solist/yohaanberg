@@ -1,0 +1,59 @@
+# Data-quality checks (spec 02 s8; ticket P1-18). Rule ids Q01 to Q21 are the spec's.
+
+eq_eod:
+  # Q01: a few bad price rows are a warning; more than this share of the day blocks it.
+  ohlc_block_fraction: 0.001
+  # Q03: today's row count against the median of the trailing sessions.
+  row_count:
+    window_sessions: 20
+    min_history_sessions: 5       # fewer sessions than this: not judged
+    tolerance: 0.20
+  # Q06: a close-to-close move above this, with no corporate action, goes to review.
+  jump:
+    threshold: 0.30
+    series:                       # an exchange not listed here uses every series
+      NSE: [EQ]
+  # Q08: unmapped rows are quarantined; the rest is published only below this share.
+  unmapped_publish_fraction: 0.0005
+  # Q09: close on the two exchanges for a security listed on both.
+  cross_exchange:
+    pair: [NSE, BSE]
+    tolerance: 0.02
+    series:
+      NSE: [EQ]
+
+fo_eod:
+  # Q12: futures close against the underlying close.
+  basis:
+    index: 0.05
+    stock: 0.10
+  # Q13: put-call parity at the money, near month. The rate only discounts (F - K), which
+  # is small at the money. ASSUMPTION: 6.5% a year; replace with the T-bill yield (P1-16).
+  parity:
+    tolerance: 0.01
+    annual_rate: 0.065
+
+corporate_action:
+  max_factor: 50                  # Q15
+
+fundamentals:
+  balance_tolerance: 0.005        # Q19: assets against equity plus liabilities
+
+raw_audit:
+  weekly_fraction: 0.01           # Q21: share of stored files re-hashed each week
+  monthly_refetch_fraction: 0.02  # share of historical dates downloaded again each month
+
+# Q20. Times are IST. `session` feeds arrive once after each trading session: a feed not
+# published by `sla` is STALE, by `escalate` it pages. `poll` feeds are asked on a schedule:
+# stale when the last successful poll is older than `max_age_minutes` inside the active
+# hours. Feed names are the RAW source names of `sources.yaml`; PARTICIPANT_OI and FILINGS
+# have no connector yet. Publication times for F&O and participant OI are UNVERIFIED.
+freshness:
+  session:
+    NSE_CM_UDIFF:      {expected: "17:45", sla: "19:30", escalate: "20:30"}
+    NSE_SEC_BHAVDATA:  {expected: "17:45", sla: "19:30", escalate: "20:30"}
+    NSE_FO_UDIFF:      {expected: "18:00", sla: "20:00", escalate: "21:00"}
+    PARTICIPANT_OI:    {expected: "19:00", sla: "22:00", escalate: "08:30", escalate_next_day: true}
+  poll:
+    NSE_CA_API:        {max_age_minutes: 690, active_from: "00:00", active_to: "24:00"}
+    FILINGS:           {max_age_minutes: 60,  active_from: "08:00", active_to: "24:00"}

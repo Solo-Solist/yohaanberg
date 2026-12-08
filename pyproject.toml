@@ -18,6 +18,7 @@ dependencies = [
     "alembic>=1.14",
     "redis>=5.2",
     "pyarrow>=18.0",
+    "duckdb>=1.1",
 ]
 
 [project.optional-dependencies]
@@ -71,6 +72,8 @@ ignore = ["S101"]    # assert is fine in tests and for invariants
 "tests/**" = ["S", "T20"]
 "tools/**" = ["T20"]
 "migrations/**" = ["S608"]
+# Rule queries are assembled from module constants; every value is a bound parameter.
+"bt/data/quality/*_checks.py" = ["S608"]
 
 [tool.mypy]
 python_version = "3.12"
