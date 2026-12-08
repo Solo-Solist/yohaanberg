@@ -1,0 +1,13 @@
+# Alertmanager groups and routes; the notifier owns dedupe, rate limiting and Telegram.
+route:
+  receiver: bt-notifier
+  group_by: [alertname, dependency]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+receivers:
+  - name: bt-notifier
+    webhook_configs:
+      - url: http://notifier:8010/alertmanager
+        send_resolved: true
