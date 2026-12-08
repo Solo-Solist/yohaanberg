@@ -20,6 +20,8 @@ dependencies = [
     "pyarrow>=18.0",
     "duckdb>=1.1",
     "numpy>=2.1",
+    "scipy>=1.14",
+    "arch>=7.2",
 ]
 
 [project.optional-dependencies]
@@ -87,6 +89,11 @@ files = ["bt", "tools"]
 [[tool.mypy.overrides]]
 # Run with `uv run --with ...`; its two calendar libraries are not project dependencies.
 module = ["exchange_calendars", "pandas_market_calendars", "pandas"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# scipy ships no type information (used for Ward linkage in bt/eval/validation/overfit.py).
+module = ["scipy", "scipy.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
