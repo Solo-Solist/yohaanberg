@@ -253,3 +253,42 @@ def test_rejected_facts(master: SecurityMaster) -> None:
     assert not confirmed.is_noop
     issuer = master.create_issuer(isin_issuer_code="ZZ9Z", cin="L00000MH0000PLC000000")
     assert issuer in master.issuers_with_code("ZZ9Z")
+
+
+def test_bse_only_security_resolves_by_isin_and_by_scrip_code(master: SecurityMaster) -> None:
+    # P1-08: a name listed only on BSE has no NSE attributes at all (synthetic identifiers).
+    listed = dt.datetime(2016, 4, 1, 4, 0, tzinfo=UTC)
+    sid = master.create_security(asset_class="EQUITY", first_trade_date=d("2016-04-01"))
+    for attr, value in (
+        (Attr.ISIN, "INE0BSE01012"),
+        (Attr.BSE_SCRIP, "539999"),
+        (Attr.BSE_SYMBOL, "BSEONLY"),
+    ):
+        master.set_attr(sid, attr, value, valid_from=d("2016-04-01"), published_at=listed)
+    kotak = _kotak(master)
+    master.set_attr(
+        kotak, Attr.BSE_SCRIP, "500247", valid_from=d("2011-01-03"), published_at=LISTED
+    )
+
+    by_isin = master.resolve_bse(
+        trade_date=d("2024-07-08"), isin="INE0BSE01012", scrip_code="539999"
+    )
+    assert (by_isin.security_id, by_isin.method, by_isin.symbol_agrees) == (sid, Method.ISIN, True)
+    by_scrip = master.resolve_bse(trade_date=d("2024-07-08"), scrip_code="539999")
+    assert (by_scrip.security_id, by_scrip.method) == (sid, Method.BSE_SCRIP)
+    assert master.resolve_bse(trade_date=d("2016-03-31"), scrip_code="539999").miss is (
+        Miss.SCRIP_UNKNOWN
+    )
+    # The dual-listed name resolves to one security from either exchange's file.
+    from_bse = master.resolve_bse(trade_date=d("2024-07-08"), scrip_code="500247")
+    from_nse = master.resolve_nse(trade_date=d("2024-07-08"), symbol="KOTAKBANK", series="EQ")
+    assert from_bse.security_id == from_nse.security_id == kotak
+    # The BSE-only name is unknown to an NSE file.
+    assert master.resolve_nse(trade_date=d("2024-07-08"), symbol="BSEONLY", series="EQ").miss is (
+        Miss.SYMBOL_UNKNOWN
+    )
+    # A scrip code cannot point to two securities at once.
+    with pytest.raises(IdentifierConflictError):
+        master.set_attr(
+            kotak, Attr.BSE_SCRIP, "539999", valid_from=d("2020-01-01"), published_at=listed
+        )

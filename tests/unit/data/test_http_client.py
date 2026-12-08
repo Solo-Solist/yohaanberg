@@ -473,7 +473,7 @@ def test_default_transport_and_curl_cffi(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_real_sources_file_loads_and_renders_urls() -> None:
     config = load_sources(CONFIG_DIR)
-    assert config.rate_limits == {"nse_api": 1.0, "nse_static": 3.0}
+    assert config.rate_limits == {"nse_api": 1.0, "nse_static": 3.0, "bse_static": 1.0}
     assert (config.circuit_breaker.consecutive_403, config.circuit_breaker.pause_s) == (5, 1800)
     assert config.routing.cm_udiff_switch_date == dt.date(2024, 7, 8)
     assert config.url_for("NSE_CM_LEGACY", dt.date(2024, 7, 5)) == (

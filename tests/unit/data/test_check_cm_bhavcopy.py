@@ -16,6 +16,8 @@ from bt.jobs import check_cm_bhavcopy as job
 from tests.conftest import CONFIG_DIR
 from tests.unit.data.bhavcopy_fixtures import (
     Truth,
+    bse_legacy_csv,
+    bse_udiff_csv,
     delivery_csv,
     legacy_csv,
     synthetic_day,
@@ -45,8 +47,17 @@ def archive(request: httpx.Request) -> httpx.Response:
             return httpx.Response(404)
         truths = _day(day)
         return httpx.Response(200, content=zipped(name[:-4], legacy_csv(day, truths)))
+    if name.startswith("EQ_ISINCODE_"):  # EQ_ISINCODE_050724.zip
+        day = dt.datetime.strptime(name[12:18], "%d%m%y").date()  # noqa: DTZ007
+        if day >= dt.date(2024, 7, 8):  # retired: BSE answers with its home page
+            return httpx.Response(200, content=b"<!DOCTYPE html><html></html>")
+        return httpx.Response(200, content=zipped(name[:-4], bse_legacy_csv(day, _day(day))))
     day = dt.datetime.strptime(name.split("_")[6], "%Y%m%d").date()  # noqa: DTZ007
     truths = _day(day)
+    if name.startswith("BhavCopy_BSE_CM"):  # a plain CSV, not a zip
+        if day < dt.date(2024, 7, 4):
+            return httpx.Response(404)
+        return httpx.Response(200, content=bse_udiff_csv(day, truths).encode())
     if day == dt.date(2024, 7, 2):
         truths = truths[:-1]  # UDiFF file misses one row that day
     if day == dt.date(2024, 7, 4):
@@ -129,3 +140,30 @@ def test_delivery_run_checks_units_and_catches_a_stale_copy(tmp_path: Path) -> N
     assert not stale.ok
     assert stale.detail == "fetch STALE_COPY: same bytes as 2024-07-09"
     assert ("2024-07-10", "BHAVCOPY_VS_DELIVERY") not in by
+
+
+def test_bse_routed_run_reads_both_formats(tmp_path: Path) -> None:
+    days = [dt.date(2024, 7, 5), dt.date(2024, 7, 8)]
+    checks = job.run(client(), store(tmp_path), CONFIG, days, exchange="BSE")
+    assert [(c.source, c.ok, c.source_rows, c.rows) for c in checks] == [
+        ("BSE_CM_LEGACY", True, 25, 25),
+        ("BSE_CM_UDIFF", True, 25, 25),
+    ]
+
+
+def test_bse_overlap_shows_where_each_format_exists(tmp_path: Path) -> None:
+    days = [dt.date(2024, 7, d) for d in (3, 4, 5, 8)]
+    checks = job.run(client(), store(tmp_path), CONFIG, days, overlap=True, exchange="BSE")
+    by = {(c.trade_date, c.source): c for c in checks}
+    assert by[("2024-07-03", "BSE_CM_LEGACY")].ok
+    assert by[("2024-07-03", "BSE_CM_UDIFF")].detail == "fetch NOT_FOUND: 404"
+    assert by[("2024-07-04", "LEGACY_VS_UDIFF")].ok  # both exist and agree
+    assert by[("2024-07-05", "LEGACY_VS_UDIFF")].ok
+    # After the switch the legacy name returns a web page, which is refused, not parsed.
+    assert by[("2024-07-08", "BSE_CM_LEGACY")].detail.startswith("fetch REJECTED")
+    assert by[("2024-07-08", "BSE_CM_UDIFF")].ok
+
+
+def test_bse_has_no_delivery_mode(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="NSE files"):
+        job.run(client(), store(tmp_path), CONFIG, [], delivery=True, exchange="BSE")

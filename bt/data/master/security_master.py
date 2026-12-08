@@ -21,7 +21,7 @@ from psycopg import errors as pg_errors
 from bt.common.errors import BTError
 from bt.common.timeutil import ensure_aware
 from bt.data.master.identifiers import (
-    NSE_ATTACH_ATTRS,
+    ATTACH_ATTRS,
     Attr,
     IdentifierIndex,
     Resolution,
@@ -236,7 +236,7 @@ class SecurityMaster:
     ) -> IdentifierIndex:
         """Snapshot for attaching many rows without a query per row."""
         return IdentifierIndex(
-            self.rows_as_of(NSE_ATTACH_ATTRS, system_ts=system_ts, knowledge_ts=knowledge_ts)
+            self.rows_as_of(ATTACH_ATTRS, system_ts=system_ts, knowledge_ts=knowledge_ts)
         )
 
     def resolve_nse(
@@ -249,6 +249,13 @@ class SecurityMaster:
     ) -> Resolution:
         return self.identifier_index().resolve_nse(
             trade_date=trade_date, isin=isin, symbol=symbol, series=series
+        )
+
+    def resolve_bse(
+        self, *, trade_date: dt.date, isin: str | None = None, scrip_code: str | None = None
+    ) -> Resolution:
+        return self.identifier_index().resolve_bse(
+            trade_date=trade_date, isin=isin, scrip_code=scrip_code
         )
 
     # -- internals ------------------------------------------------------------------

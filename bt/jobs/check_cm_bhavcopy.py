@@ -5,13 +5,17 @@ Run from the Indian egress IP; the archive is not reachable from CI.
     python -m bt.jobs.check_cm_bhavcopy --from 2010-01-04 --to 2024-07-05 --days 20
     python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-05 --overlap
     python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-12 --delivery
+    python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2017-07-03 --to 2024-12-31
+    python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to 2024-07-19 --overlap
 
 The first form picks random regular sessions (seeded, so a run can be repeated), fetches
 each file into RAW through the polite client, parses it with the routed parser and checks
 that every source line is accounted for. ``--overlap`` parses both formats for each
 session in the range and compares them field by field. ``--delivery`` checks the full
 bhavcopy with delivery against the routed bhavcopy for each session, which also settles
-the UDiFF turnover unit (AT-02). Exit status 1 if any day fails.
+the UDiFF turnover unit (AT-02). ``--exchange BSE`` runs the first two forms on BSE files
+(P1-08); its ``--overlap`` over the weeks around the switch shows on which sessions each
+BSE format exists. Exit status 1 if any day fails.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from bt.data.connectors.config import SourcesConfig, load_sources
 from bt.data.connectors.fetch import FetchStatus, fetch_to_raw
 from bt.data.connectors.http import PoliteClient
 from bt.data.parsers import cm_delivery
+from bt.data.parsers.bse_bhavcopy import parse_bse_bhavcopy, route_bse_format
 from bt.data.parsers.cm_bhavcopy import (
     CmFormat,
     ParseResult,
@@ -43,6 +48,8 @@ from bt.data.store import open_raw_store
 from bt.data.store.raw import RawStore
 
 log = get_logger(__name__)
+
+_BSE_FORMATS = (CmFormat.BSE_LEGACY, CmFormat.BSE_UDIFF)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +83,8 @@ def _load(
         if fetched.document is None or fetched.status is FetchStatus.STALE_COPY:
             detail = f"fetch {fetched.status.value}: {fetched.detail or fetched.http_status}"
             return None, DayCheck(day.isoformat(), source.value, False, detail)
-        result = parse_cm_bhavcopy(store.read(fetched.document), day, source)
+        parse = parse_bse_bhavcopy if source in _BSE_FORMATS else parse_cm_bhavcopy
+        result = parse(store.read(fetched.document), day, source)
     except BTError as exc:
         return None, DayCheck(day.isoformat(), source.value, False, f"{type(exc).__name__}: {exc}")
     check = DayCheck(
@@ -141,10 +149,19 @@ def run(
     *,
     overlap: bool = False,
     delivery: bool = False,
+    exchange: str = "NSE",
 ) -> list[DayCheck]:
+    if exchange == "BSE" and delivery:
+        raise ValueError("the delivery check is for NSE files")
+    legacy_format, udiff_format = (
+        _BSE_FORMATS if exchange == "BSE" else (CmFormat.LEGACY, CmFormat.UDIFF)
+    )
     checks: list[DayCheck] = []
     for day in sessions:
-        routed = route_cm_format(day, config.routing.cm_udiff_switch_date)
+        if exchange == "BSE":
+            routed = route_bse_format(day, config.routing.bse_udiff_switch_date)
+        else:
+            routed = route_cm_format(day, config.routing.cm_udiff_switch_date)
         if delivery:
             bhavcopy, bhavcopy_check = _load(client, store, config, routed, day)
             full, full_check = _load_delivery(client, store, config, day)
@@ -160,8 +177,8 @@ def run(
         if not overlap:
             checks.append(_load(client, store, config, routed, day)[1])
             continue
-        legacy, legacy_check = _load(client, store, config, CmFormat.LEGACY, day)
-        udiff, udiff_check = _load(client, store, config, CmFormat.UDIFF, day)
+        legacy, legacy_check = _load(client, store, config, legacy_format, day)
+        udiff, udiff_check = _load(client, store, config, udiff_format, day)
         checks += [legacy_check, udiff_check]
         if legacy is not None and udiff is not None:
             report = compare_formats(legacy, udiff)
@@ -180,12 +197,15 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--overlap", action="store_true")
     mode.add_argument("--delivery", action="store_true")
+    parser.add_argument("--exchange", choices=("NSE", "BSE"), default="NSE")
     args = parser.parse_args(argv)
+    if args.exchange == "BSE" and args.delivery:
+        parser.error("--delivery is for NSE files")
 
     settings = settings or get_settings()
     configure_logging(level=settings.log_level, json=settings.log_json)
     config = load_sources(settings.config_dir)
-    calendar = TradingCalendar.from_seed(settings.config_dir / "calendars", "NSE")
+    calendar = TradingCalendar.from_seed(settings.config_dir / "calendars", args.exchange)
     if args.overlap or args.delivery:
         sessions = list(calendar.sessions_in_range(args.start, args.end, regular_only=True))
     else:
@@ -198,6 +218,7 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
             sessions,
             overlap=args.overlap,
             delivery=args.delivery,
+            exchange=args.exchange,
         )
     failed = [c for c in checks if not c.ok]
     log.info(

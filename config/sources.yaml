@@ -18,6 +18,7 @@ http:
 rate_limits:
   nse_api: 1.0
   nse_static: 3.0
+  bse_static: 1.0                 # no published limit; kept at the cautious end
 
 circuit_breaker:
   consecutive_403: 5              # this many 403s in a row from one host opens the circuit
@@ -44,6 +45,12 @@ hosts:
     # Browser TLS impersonation is off by default. To enable: `uv sync --extra impersonate`
     # and set e.g. `impersonate: chrome`.
     impersonate: null
+
+  bse_www:
+    base_url: https://www.bseindia.com
+    rate_limit: bse_static
+    headers:
+      Referer: https://www.bseindia.com/markets/MarketInfo/BhavCopy.aspx
 
 # Path tokens: {yyyy} {yy} {mm} {dd} {MON} (JAN..DEC) {Mon} (Jan..Dec) {yyyymmdd}
 # {ddmmyyyy} {ddmmyy}. available_from/available_to bound what a backfill asks for;
@@ -82,6 +89,20 @@ sources:
     ext: csv.zip
     available_from: 2024-07-08
     available_to: null
+  BSE_CM_LEGACY:                  # BSE equity bhavcopy with ISIN, legacy layout (P1-08)
+    host: bse_www
+    # UNVERIFIED path. The file name EQ_ISINCODE_ddmmyy.zip is confirmed by third parties.
+    path: "/download/BhavCopy/Equity/EQ_ISINCODE_{ddmmyy}.zip"
+    ext: csv.zip
+    available_from: null
+    available_to: null
+  BSE_CM_UDIFF:
+    host: bse_www
+    # Path and name as used by two independent third-party downloaders. A plain CSV.
+    path: "/download/BhavCopy/Equity/BhavCopy_BSE_CM_0_0_0_{yyyymmdd}_F_0000.CSV"
+    ext: csv
+    available_from: null
+    available_to: null
 
 # File-format facts that could not be checked against a primary source. They are config
 # so that a different finding on real files is a one-line change (spec 02 open question 3).
@@ -102,3 +123,6 @@ routing:
   # CM bhavcopy: trade_date < this date -> legacy parser, else UDiFF (spec 02 s6.1).
   cm_udiff_switch_date: 2024-07-08
   fo_udiff_switch_date: 2024-07-08
+  # UNVERIFIED: BSE retired the EQ_ISINCODE file for UDiFF "in 2024"; the exact session
+  # is assumed to be NSE's. `check_cm_bhavcopy --exchange BSE --overlap` measures it.
+  bse_udiff_switch_date: 2024-07-08

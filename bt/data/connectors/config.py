@@ -122,6 +122,7 @@ class SourceSpec(ConfigModel):
 class Routing(ConfigModel):
     cm_udiff_switch_date: dt.date
     fo_udiff_switch_date: dt.date
+    bse_udiff_switch_date: dt.date
 
 
 FoInstrument = Literal["FUTIDX", "FUTSTK", "OPTIDX", "OPTSTK", "FUTIVX"]

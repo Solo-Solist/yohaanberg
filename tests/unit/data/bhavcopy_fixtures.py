@@ -192,3 +192,68 @@ def delivery_line(day: dt.date, t: Truth) -> str:
 
 def delivery_csv(day: dt.date, truths: list[Truth]) -> str:
     return "\n".join([DELIVERY_HEADER, *(delivery_line(day, t) for t in truths)]) + "\n"
+
+
+# --- BSE (P1-08) -----------------------------------------------------------------------
+
+BSE_LEGACY_HEADER = (
+    "SC_CODE,SC_NAME,SC_GROUP,SC_TYPE,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,NO_TRADES,"
+    "NO_OF_SHRS,NET_TURNOV,TDCLOINDI,ISIN_CODE,TRADING_DATE,FILLER2,FILLER3"
+)
+_BSE_GROUPS = {"EQ": "A", "BE": "T", "BZ": "Z", "SM": "M"}
+
+
+def bse_group(t: Truth) -> str:
+    return _BSE_GROUPS[t.series]
+
+
+def bse_scrip_code(index: int) -> str:
+    return str(500001 + index)
+
+
+def bse_udiff_line(day: dt.date, t: Truth, *, scrip_code: str, source: str = "BSE") -> str:
+    """The NSE line with BSE's exchange code, scrip code and group."""
+    fields = udiff_line(day, t).split(",")
+    fields[3], fields[5], fields[8] = source, scrip_code, bse_group(t)
+    return ",".join(fields)
+
+
+def bse_udiff_csv(day: dt.date, truths: list[Truth]) -> str:
+    lines = [
+        UDIFF_HEADER,
+        *(bse_udiff_line(day, t, scrip_code=bse_scrip_code(i)) for i, t in enumerate(truths)),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def bse_legacy_line(
+    day: dt.date, t: Truth, *, scrip_code: str, isin: bool = True, date: bool = True
+) -> str:
+    fields = [
+        scrip_code, f"{t.symbol} LTD.", bse_group(t), "Q", f"{t.open:.2f}", f"{t.high:.2f}",
+        f"{t.low:.2f}", f"{t.close:.2f}", f"{t.last:.2f}", f"{t.prev_close:.2f}", str(t.trades),
+        str(t.volume), f"{t.turnover:.2f}", "",
+    ]  # fmt: skip
+    if isin:
+        fields.append(t.isin)
+    if date:
+        fields.append(f"{day.day:02d}-{_MONTHS[day.month - 1].capitalize()}-{day:%y}")
+    return ",".join([*fields, "", ""])
+
+
+def bse_legacy_csv(
+    day: dt.date, truths: list[Truth], *, isin: bool = True, date: bool = True
+) -> str:
+    header = BSE_LEGACY_HEADER
+    if not isin:
+        header = header.replace("ISIN_CODE,", "")
+    if not date:
+        header = header.replace("TRADING_DATE,", "")
+    lines = [
+        header,
+        *(
+            bse_legacy_line(day, t, scrip_code=bse_scrip_code(i), isin=isin, date=date)
+            for i, t in enumerate(truths)
+        ),
+    ]
+    return "\n".join(lines) + "\n"

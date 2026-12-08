@@ -54,6 +54,7 @@ __all__ = [
     "parse_cm_bhavcopy",
     "parse_cm_legacy",
     "parse_cm_udiff",
+    "parse_udiff_cm",
     "read_csv_payload",
     "route_cm_format",
 ]
@@ -64,6 +65,8 @@ PARSER_VERSION = "cm_bhavcopy/1"
 class CmFormat(enum.StrEnum):
     LEGACY = "NSE_CM_LEGACY"
     UDIFF = "NSE_CM_UDIFF"
+    BSE_LEGACY = "BSE_CM_LEGACY"  # parsers in bt.data.parsers.bse_bhavcopy (P1-08)
+    BSE_UDIFF = "BSE_CM_UDIFF"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,10 +88,14 @@ class EqEodRow:
     turnover_inr: Decimal
     trades: int | None
     line: int  # 1-based line in the source file, header = 1
+    # BSE only: the scrip code, which is the exchange's stable identifier. On BSE rows
+    # ``series`` holds the group (A, B, T, X, ...).
+    scrip_code: str | None = None
 
     @property
     def key(self) -> tuple[str, str]:
-        return (self.symbol, self.series)
+        """Identity within one file: ``(symbol, series)``, or the scrip code on BSE rows."""
+        return (self.scrip_code or self.symbol, self.series)
 
     def content(self) -> tuple[object, ...]:
         """Everything except the line number: what "identical" means for duplicates."""
@@ -106,6 +113,7 @@ class EqEodRow:
             self.volume,
             self.turnover_inr,
             self.trades,
+            self.scrip_code,
         )
 
 
@@ -131,19 +139,19 @@ class ParseResult:
 
 # --- shared driver ---------------------------------------------------------------------
 
-_RowParser = Callable[[Sequence[str], int], EqEodRow]
+RowParser = Callable[[Sequence[str], int], EqEodRow]
 
 
-def _parse(
+def parse_rows(
     content: bytes,
     trade_date: dt.date,
     source_format: CmFormat,
-    prepare: Callable[[list[str]], tuple[_RowParser, dict[str, object]]],
+    prepare: Callable[[list[str]], tuple[RowParser, dict[str, object]]],
     turnover_rounded: list[int],
 ) -> ParseResult:
     stats: dict[str, object] = {}
 
-    def prepare_rows(header: list[str]) -> _RowParser:
+    def prepare_rows(header: list[str]) -> RowParser:
         parse_row, extra = prepare(header)
         stats.update(extra)
         return parse_row
@@ -188,7 +196,7 @@ def parse_cm_legacy(content: bytes, trade_date: dt.date) -> ParseResult:
     """Parse ``cmDDMONYYYYbhav.csv[.zip]``. ``TOTTRDVAL`` is already in INR."""
     rounded = [0]
 
-    def prepare(header: list[str]) -> tuple[_RowParser, dict[str, object]]:
+    def prepare(header: list[str]) -> tuple[RowParser, dict[str, object]]:
         # Legacy lines end with a comma, which yields one unnamed trailing column.
         columns = map_columns(header, LEGACY_REQUIRED, LEGACY_OPTIONAL, lambda name: name == "")
         has_trades, has_isin = "TOTALTRADES" in columns, "ISIN" in columns
@@ -217,7 +225,7 @@ def parse_cm_legacy(content: bytes, trade_date: dt.date) -> ParseResult:
 
         return parse_row, {"has_isin": has_isin, "has_trades": has_trades}
 
-    return _parse(content, trade_date, CmFormat.LEGACY, prepare, rounded)
+    return parse_rows(content, trade_date, CmFormat.LEGACY, prepare, rounded)
 
 
 # --- UDiFF (from 2024-07-08) -----------------------------------------------------------
@@ -266,9 +274,32 @@ def parse_cm_udiff(
     Acceptance test AT-02 confirms it against ``TURNOVER_LACS`` once real files are loaded;
     ``turnover_multiplier`` exists so that a different finding is a config change.
     """
-    rounded = [0]
+    return parse_udiff_cm(
+        content,
+        trade_date,
+        exchange="NSE",
+        source_format=CmFormat.UDIFF,
+        turnover_multiplier=turnover_multiplier,
+    )
 
-    def prepare(header: list[str]) -> tuple[_RowParser, dict[str, object]]:
+
+def parse_udiff_cm(
+    content: bytes,
+    trade_date: dt.date,
+    *,
+    exchange: str,
+    source_format: CmFormat,
+    turnover_multiplier: Decimal = Decimal(1),
+) -> ParseResult:
+    """The cash-market UDiFF layout, shared by NSE and BSE (``Src`` names the exchange).
+
+    On BSE rows ``FinInstrmId`` is the scrip code and is required; on NSE rows it is a
+    token that is not kept.
+    """
+    rounded = [0]
+    with_scrip_code = exchange == "BSE"
+
+    def prepare(header: list[str]) -> tuple[RowParser, dict[str, object]]:
         columns = map_columns(header, UDIFF_COLUMNS, (), lambda name: name.startswith("Rsvd"))
         reserved = sum(1 for name in header if name.startswith("Rsvd"))
         if reserved != UDIFF_RESERVED or len(header) != len(UDIFF_COLUMNS) + UDIFF_RESERVED:
@@ -283,13 +314,18 @@ def parse_cm_udiff(
                 field_text(record, columns, "Sgmt"),
                 field_text(record, columns, "Src"),
             )
-            if (segment, source) != ("CM", "NSE"):
+            if (segment, source) != ("CM", exchange):
                 raise RowError(Reason.WRONG_SEGMENT, f"Sgmt={segment!r} Src={source!r}")
             last = field_text(record, columns, "LastPric")
             trades = field_text(record, columns, "TtlNbOfTxsExctd")
+            scrip_code: str | None = None
+            if with_scrip_code:
+                scrip_code = str(
+                    parse_integer(field_required(record, columns, "FinInstrmId"), "FinInstrmId")
+                )
             row = EqEodRow(
                 trade_date=parse_iso_date(field_required(record, columns, "TradDt")),
-                exchange="NSE",
+                exchange=exchange,
                 symbol=field_required(record, columns, "TckrSymb"),
                 series=field_required(record, columns, "SctySrs"),
                 isin=parse_isin(field_text(record, columns, "ISIN")),
@@ -310,6 +346,7 @@ def parse_cm_udiff(
                 ),
                 trades=parse_integer(trades, "TtlNbOfTxsExctd") if trades else None,
                 line=line,
+                scrip_code=scrip_code,
             )
             instrument_types[field_text(record, columns, "FinInstrmTp")] += 1
             sessions[field_text(record, columns, "SsnId")] += 1
@@ -319,7 +356,7 @@ def parse_cm_udiff(
         # lists for FinInstrmTp and SsnId are UNVERIFIED, so they are reported, not enforced.
         return parse_row, {"fin_instrm_tp": instrument_types, "ssn_id": sessions}
 
-    result = _parse(content, trade_date, CmFormat.UDIFF, prepare, rounded)
+    result = parse_rows(content, trade_date, source_format, prepare, rounded)
     stats = dict(result.stats)
     for name in ("fin_instrm_tp", "ssn_id"):
         counter = stats[name]
@@ -345,6 +382,9 @@ def route_cm_format(trade_date: dt.date, switch_date: dt.date) -> CmFormat:
 
 
 def parse_cm_bhavcopy(content: bytes, trade_date: dt.date, source_format: CmFormat) -> ParseResult:
+    """NSE files only; BSE files go through ``bse_bhavcopy.parse_bse_bhavcopy``."""
     if source_format is CmFormat.LEGACY:
         return parse_cm_legacy(content, trade_date)
-    return parse_cm_udiff(content, trade_date)
+    if source_format is CmFormat.UDIFF:
+        return parse_cm_udiff(content, trade_date)
+    raise ValueError(f"not an NSE cash-market format: {source_format}")

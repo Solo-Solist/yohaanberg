@@ -25,7 +25,7 @@ class UnattachedRow:
 class AttachReport:
     attached: tuple[AttachedRow, ...]
     unattached: tuple[UnattachedRow, ...]  # quarantine: never guessed, never dropped silently
-    # ISIN matched but the file's symbol is not the master's symbol on that date.
+    # ISIN matched but the file's symbol (BSE: scrip code) is not the master's on that date.
     symbol_disagreements: tuple[AttachedRow, ...]
 
     @property
@@ -38,9 +38,14 @@ def attach_security_ids(result: ParseResult, index: IdentifierIndex) -> AttachRe
     unattached: list[UnattachedRow] = []
     disagreements: list[AttachedRow] = []
     for row in result.rows:
-        resolution = index.resolve_nse(
-            trade_date=row.trade_date, isin=row.isin, symbol=row.symbol, series=row.series
-        )
+        if row.exchange == "BSE":
+            resolution = index.resolve_bse(
+                trade_date=row.trade_date, isin=row.isin, scrip_code=row.scrip_code
+            )
+        else:
+            resolution = index.resolve_nse(
+                trade_date=row.trade_date, isin=row.isin, symbol=row.symbol, series=row.series
+            )
         if resolution.security_id is None:
             assert resolution.miss is not None
             unattached.append(UnattachedRow(row, resolution.miss))
@@ -50,3 +55,16 @@ def attach_security_ids(result: ParseResult, index: IdentifierIndex) -> AttachRe
         if resolution.symbol_agrees is False:
             disagreements.append(pair)
     return AttachReport(tuple(attached), tuple(unattached), tuple(disagreements))
+
+
+def listing_venues(*reports: AttachReport) -> dict[int, frozenset[str]]:
+    """Exchanges each security traded on, from one session's attach reports.
+
+    A security that appears only under ``BSE`` is a BSE-only name that day: it belongs to
+    the point-in-time universe although no NSE file mentions it (spec 02 s3.5).
+    """
+    venues: dict[int, set[str]] = {}
+    for report in reports:
+        for attached in report.attached:
+            venues.setdefault(attached.security_id, set()).add(attached.row.exchange)
+    return {security_id: frozenset(found) for security_id, found in sorted(venues.items())}

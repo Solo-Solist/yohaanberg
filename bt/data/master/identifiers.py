@@ -37,8 +37,8 @@ class Attr(enum.StrEnum):
 
 # Values that may belong to one security at a time (constraint symbol_unique_in_time).
 UNIQUE_IDENTIFIERS = frozenset({Attr.ISIN, Attr.NSE_SYMBOL, Attr.BSE_SCRIP})
-# What the index needs to attach NSE rows.
-NSE_ATTACH_ATTRS = (Attr.ISIN, Attr.NSE_SYMBOL, Attr.NSE_SERIES)
+# What the index needs to attach NSE and BSE bhavcopy rows.
+ATTACH_ATTRS = (Attr.ISIN, Attr.NSE_SYMBOL, Attr.NSE_SERIES, Attr.BSE_SCRIP)
 
 _ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
 
@@ -73,6 +73,7 @@ def isin_issuer_code(isin: str) -> str | None:
 class Method(enum.StrEnum):
     ISIN = "ISIN"
     SYMBOL_SERIES = "SYMBOL_SERIES"
+    BSE_SCRIP = "BSE_SCRIP"
 
 
 class Miss(enum.StrEnum):
@@ -80,6 +81,7 @@ class Miss(enum.StrEnum):
     ISIN_UNKNOWN = "ISIN_UNKNOWN"  # ISIN not valid for any security on the trade date
     SYMBOL_UNKNOWN = "SYMBOL_UNKNOWN"  # no ISIN on the row and the symbol is not known
     SERIES_MISMATCH = "SERIES_MISMATCH"  # symbol known, but it traded in another series
+    SCRIP_UNKNOWN = "SCRIP_UNKNOWN"  # no ISIN on the row and the BSE scrip code is not known
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,8 +89,9 @@ class Resolution:
     security_id: int | None
     method: Method | None = None
     miss: Miss | None = None
-    # ISIN matches only: does the master's symbol on that date equal the row's symbol?
-    # False is a data-quality signal (rename not yet recorded, or a wrong ISIN in the file).
+    # ISIN matches only: does the master's exchange identifier on that date (NSE symbol,
+    # BSE scrip code) equal the row's? False is a data-quality signal (rename not yet
+    # recorded, or a wrong ISIN in the file).
     symbol_agrees: bool | None = None
 
     @property
@@ -153,3 +156,27 @@ class IdentifierIndex:
         if self.value_of(security_id, Attr.NSE_SERIES, trade_date) != series:
             return Resolution(None, miss=Miss.SERIES_MISMATCH)
         return Resolution(security_id, Method.SYMBOL_SERIES)
+
+    def resolve_bse(
+        self, *, trade_date: dt.date, isin: str | None = None, scrip_code: str | None = None
+    ) -> Resolution:
+        """ISIN first, as for NSE; else the scrip code, which BSE never reuses lightly.
+
+        There is no series check: a BSE group (A, B, T, ...) is a trading category that
+        changes with surveillance, not part of the security's identity.
+        """
+        if isin:
+            security_id = self.lookup(Attr.ISIN, isin, trade_date)
+            if security_id is None:
+                return Resolution(None, miss=Miss.ISIN_UNKNOWN)
+            agrees: bool | None = None
+            if scrip_code:
+                known = self.value_of(security_id, Attr.BSE_SCRIP, trade_date)
+                agrees = None if known is None else known == scrip_code
+            return Resolution(security_id, Method.ISIN, symbol_agrees=agrees)
+        if not scrip_code:
+            return Resolution(None, miss=Miss.NO_IDENTIFIER)
+        security_id = self.lookup(Attr.BSE_SCRIP, scrip_code, trade_date)
+        if security_id is None:
+            return Resolution(None, miss=Miss.SCRIP_UNKNOWN)
+        return Resolution(security_id, Method.BSE_SCRIP)
