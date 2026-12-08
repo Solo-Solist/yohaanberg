@@ -60,6 +60,14 @@ Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spi
 
 Choices, verified facts and what is still UNVERIFIED: `docs/adr/0031-p2-market-rules-choices.md` (P2-01), `docs/adr/0032-p2-cost-model-choices.md` (P2-02), `docs/adr/0033-p2-data-portal-choices.md` (P2-03), `docs/adr/0034-p2-vectorised-engine-choices.md` (P2-04), `docs/adr/0035-p2-event-engine-choices.md` (P2-05, cash equities), `docs/adr/0036-p2-metrics-choices.md` (P2-06), `docs/adr/0037-p2-validation-library-choices.md` (P2-07) and `docs/adr/0038-p2-trial-registry-choices.md` (P2-08), `docs/adr/0039-p2-pitfall-suite-choices.md` (P2-09), `docs/adr/0040-p2-factor-preprocessing-choices.md` (P2-10), `docs/adr/0041-p2-baseline-portfolios-choices.md` (P2-15), `docs/adr/0042-p2-price-volume-factor-choices.md` (P2-11), `docs/adr/0043-p2-single-factor-validation-choices.md` (P2-14), `docs/adr/0044-p2-research-ui-choices.md` (P2-16).
 
+## P3 Signals, risk, portfolio
+
+| Ticket | Status | Evidence |
+|---|---|---|
+| P3-01 Targets | Done on synthetic panels; the inputs of a real label (F11 betas from real prices, sector classification, free-float market cap, the Nifty 500 series) do not exist yet | `bt/signals/targets.py`, section `targets` of `config/factors.yaml`: `residual_targets` / `build_targets` give, per horizon (5, 21, 63), the residual return from the close of t + 1 to the close of t + 1 + h (own return less beta x index, less the sector's return net of its own beta x index; sector, weights, membership and betas as of t), its rank-gauss over the universe of the date, the raw total return, and the row each label is known at (`t1`). `uniqueness_weights` (mean of 1 / labels in force) and `month_end_schedule` (month ends plus 3 offsets, weight 1/4 each) are the two overlap remedies. Acceptance: P21 with the true label intervals (`tests/unit/signals/test_targets.py`): purged and walk-forward splits built from `t0` / `t1` are clean, intervals that forget the skip day are caught, and with the data cut after n sessions exactly the labels with `t1 < n` exist. Also spec 04 T5 (the label as a feature gives IC 1; on a panel with a one-day bounce, short-term reversal has a mean rank IC of -0.003 with the skip day and 0.216 without). Assumptions in config: missing beta = 1.0, sector term only with 8 or more names. A name whose price stops inside the window has no label (the delisting return is not in the label). ADR 0045. |
+
+Choices: `docs/adr/0045-p3-targets-choices.md` (P3-01).
+
 ## Needs the user
 
 - Telegram bot token and chat id (finishes P0-08).
@@ -73,4 +81,4 @@ Choices, verified facts and what is still UNVERIFIED: `docs/adr/0031-p2-market-r
 
 ## Next
 
-Every remaining P1 ticket needs real source files: P1-13 to P1-17 (fundamentals, shareholding, deals, macro, FII/DII flows), P1-20 (backfill, with the end-to-end daily job) and P1-21 (licensed feed), as do populating the security master from history and keying F&O contracts by `underlying_security_id`. Phase P2 (research core) is being built on synthetic data in the meantime: Every P2 ticket that can be built without new data is built; P2-12 and P2-13 wait for fundamentals and ownership data. P3-01 (targets) is next. The second half of P2-05 (futures, options, expiry, margin) needs F&O contracts keyed by underlying and a margin source, so it follows the F&O data work.
+Every remaining P1 ticket needs real source files: P1-13 to P1-17 (fundamentals, shareholding, deals, macro, FII/DII flows), P1-20 (backfill, with the end-to-end daily job) and P1-21 (licensed feed), as do populating the security master from history and keying F&O contracts by `underlying_security_id`. Phase P2 (research core) is being built on synthetic data in the meantime: Every P2 ticket that can be built without new data is built; P2-12 and P2-13 wait for fundamentals and ownership data. Phase P3 has started on synthetic data: P3-01 (targets) is built; P3-02 (linear baseline) is next. The second half of P2-05 (futures, options, expiry, margin) needs F&O contracts keyed by underlying and a margin source, so it follows the F&O data work.

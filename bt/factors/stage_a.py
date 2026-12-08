@@ -13,8 +13,8 @@ For each factor and horizon, on the tradable universe:
 The factor panels are the output of ``bt.factors.preprocess`` (sign applied, so a working
 factor has a positive IC) with NaN where a name has no value. The target of row ``t`` is
 the return from the close of ``t + 1`` to the close of ``t + 1 + h``; any panel aligned
-that way can be passed. ``forward_returns`` builds the plain total-return label; the
-residual label of spec 04 s4.2 is ticket P3-01.
+that way can be passed. ``forward_returns`` builds the plain total-return label;
+``bt.signals.targets`` builds the residual label of spec 04 s4.2 (pass its ``residual``).
 
 The decile spreads are before costs and are not backtests: nothing here trades. The
 t-statistics treat the dates on which an IC exists as consecutive.

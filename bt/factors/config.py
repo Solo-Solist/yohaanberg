@@ -1,5 +1,6 @@
 """Schemas of ``config/factors.yaml``: preprocessing (spec 04 s2.4), the settings of
-the price and volume factors (spec 04 s3.1) and single-factor validation (s4.3)."""
+the price and volume factors (spec 04 s3.1), the targets (s4.2) and single-factor
+validation (s4.3)."""
 
 from __future__ import annotations
 
@@ -136,12 +137,32 @@ class StageAConfig(ConfigModel):
         return self
 
 
+# -------------------------------------------------------------------------------- targets
+
+
+class TargetsConfig(ConfigModel):
+    """Labels of spec 04 s4.2."""
+
+    horizons_sessions: Annotated[tuple[PositiveInt, ...], Field(min_length=1)]
+    skip_sessions: Annotated[int, Field(ge=1)]  # D2: every target skips a day; never 0
+    missing_beta: Annotated[float, Field(gt=0)]
+    min_sector_names: Annotated[int, Field(ge=2)]
+    subsample_phases: PositiveInt
+
+    @model_validator(mode="after")
+    def _rising(self) -> Self:
+        if list(self.horizons_sessions) != sorted(set(self.horizons_sessions)):
+            raise ValueError("horizons_sessions must be rising and without repeats")
+        return self
+
+
 # ---------------------------------------------------------------------------------- file
 
 
 class FactorsConfig(ConfigModel):
     preprocess: PreprocessConfig
     price_volume: PriceVolumeConfig
+    targets: TargetsConfig
     stage_a: StageAConfig
 
 

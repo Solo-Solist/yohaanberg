@@ -51,6 +51,21 @@ price_volume:
     years: 10
     min_years: 5
 
+# Labels (spec 04 s4.2): residual return from close(t + skip) to close(t + skip + h).
+targets:
+  horizons_sessions: [5, 21, 63]
+  # Decision D2: every target skips one session. The schema refuses 0.
+  skip_sessions: 1
+  # ASSUMPTION, not in the spec: a name without an F11 beta yet (short history) is
+  # hedged with this beta. 1.0 is also the prior F11 shrinks towards.
+  missing_beta: 1.0
+  # ASSUMPTION: the sector term is removed only where the sector has this many names
+  # with a return on the date (same number as preprocessing); otherwise market only.
+  min_sector_names: 8
+  # Month-end sampling: month ends plus (phases - 1) offsets of h // phases sessions,
+  # each with weight 1 / phases. Spec: 4 for h = 21.
+  subsample_phases: 4
+
 stage_a:
   # ASSUMPTION, not in the spec: a date gives an IC and deciles only if this many names
   # of the universe have both the factor and the forward return.

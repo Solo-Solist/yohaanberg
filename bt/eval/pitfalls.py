@@ -215,7 +215,8 @@ PITFALLS: dict[str, Pitfall] = {
             "P21",
             "Cross-validation leakage",
             "enforced",
-            "purged and embargoed splits; check_no_leak on every split",
+            "purged and embargoed splits; check_no_leak on every split; labels carry the "
+            "session they are known at (bt.signals.targets), skip day included",
         ),
         Pitfall(
             "P22",
