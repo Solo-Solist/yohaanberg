@@ -1,0 +1,81 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.11.32"
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1
+
+jobs:
+  quality:
+    name: lint, types, gates, unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks scans history
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install (locked)
+        run: uv sync --locked
+      - name: Format
+        run: uv run ruff format --check .
+      - name: Lint
+        run: uv run ruff check .
+      - name: Types (mypy --strict)
+        run: uv run mypy
+      - name: Grep gate (R17 no market orders, R21 no order code, no secrets)
+        run: uv run python tools/grep_gate.py
+      - name: Secret scan (gitleaks, full history)
+        run: docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git /repo --redact --no-banner
+      - name: Unit tests with coverage
+        run: uv run pytest --cov --cov-report=term --cov-report=xml
+      - name: Coverage gate (85% on bt/common, bt/eval, bt/costs)
+        run: uv run coverage report --include='bt/common/*,bt/eval/*,bt/costs/*' --fail-under=85
+      - name: Compose file is valid
+        run: |
+          ./scripts/dev-secrets.sh
+          docker compose --profile core --profile batch --profile live config -q
+
+  integration:
+    name: core stack, integration tests, image scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: quality
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install (locked)
+        run: uv sync --locked
+      - name: Start core profile and wait until healthy
+        env:
+          BT_GIT_SHA: ${{ github.sha }}
+        run: |
+          ./scripts/dev-secrets.sh
+          docker compose --profile core up -d --build --wait --wait-timeout 300
+      - name: Integration tests
+        run: uv run pytest -m integration
+      - name: Image scan (no secret in image filesystem or metadata)
+        run: ./scripts/scan-image.sh bharatterminal:dev
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile core logs --no-color --tail 200
+      - name: Stop
+        if: always()
+        run: docker compose --profile core down -v
