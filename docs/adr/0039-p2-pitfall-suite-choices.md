@@ -23,7 +23,7 @@
 
 ## Status of the 27 pitfalls
 
-As of this ticket. P2-10 moved P20 and P24 to enforced (ADR 0040); the current lists are in `tests/pitfalls/test_catalogue.py`.
+As of this ticket. P2-10 moved P20 and P24 to enforced (ADR 0040) and P2-15 moved P22 to partial (ADR 0041); the current lists are in `tests/pitfalls/test_catalogue.py`.
 
 | Status | Pitfalls |
 |---|---|

@@ -22,8 +22,8 @@ TESTS = Path(__file__).resolve().parents[1]
 IDS = [f"P{n}" for n in range(1, 28)]
 ENFORCED = ["P1", "P2", "P3", "P4", "P5", "P11", "P12", "P16", "P17", "P18", "P19", "P20"]
 ENFORCED += ["P21", "P23", "P24", "P25", "P27"]
-PARTIAL = ["P6", "P9", "P10", "P13", "P14", "P15", "P26"]
-WAITING = ["P7", "P8", "P22"]
+PARTIAL = ["P6", "P9", "P10", "P13", "P14", "P15", "P22", "P26"]
+WAITING = ["P7", "P8"]
 
 
 def marks() -> dict[str, dict[str, list[str]]]:

@@ -30,7 +30,9 @@ from numpy.typing import ArrayLike, NDArray
 from bt.common.calendars import SessionType, TradingCalendar
 from bt.common.errors import BTError
 from bt.common.rules import MarketRules, Side
+from bt.common.timeutil import ist_datetime
 from bt.data.adjust.delisting import TerminalEvent
+from bt.data.portal import DataPortal
 from bt.eval.event.engine import EventResult, MarketData
 from bt.eval.prices import PriceSet
 from bt.eval.registry import TrialRegistry
@@ -218,9 +220,11 @@ PITFALLS: dict[str, Pitfall] = {
         Pitfall(
             "P22",
             "Benchmark lookahead",
-            "waiting",
-            "nothing yet",
-            "benchmark series and baseline portfolios (P2-15), index history (P1-15)",
+            "partial",
+            "baselines take their constituents from the point-in-time membership "
+            "(audit_benchmark_universes); a benchmark series serves a decision only the "
+            "returns known by then",
+            "official index total-return history, which no connector fetches yet",
         ),
         Pitfall(
             "P23",
@@ -673,6 +677,37 @@ def survivorship_audit(
             ),
         )
     return SurvivorshipAudit(counts, gone, violations)
+
+
+# ------------------------------------------------------------------- benchmark lookahead
+
+
+def audit_benchmark_universes(
+    universes: Mapping[dt.date, Collection[int]],
+    portal: DataPortal,
+    index: str,
+    *,
+    decision_time: dt.time = dt.time(20, 0),
+) -> list[Violation]:
+    """P22: the constituents a benchmark or a baseline used on each date must be the
+    members of ``index`` as known at that date's decision. A benchmark built by
+    carrying today's constituents back through history fails on every date on which
+    the index looked different."""
+    found = []
+    for day in sorted(universes):
+        known = set(portal.at(ist_datetime(day, decision_time)).universe(index))
+        used = set(universes[day])
+        if used != known:
+            early, absent = sorted(used - known), sorted(known - used)
+            found.append(
+                Violation(
+                    "P22",
+                    f"{index} on {day}",
+                    f"{len(early)} names used that were not members as known then "
+                    f"{early[:5]}, {len(absent)} members left out {absent[:5]}",
+                )
+            )
+    return found
 
 
 # -------------------------------------------------------------------- rebalance offsets
