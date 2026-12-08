@@ -22,6 +22,7 @@ dependencies = [
     "numpy>=2.1",
     "scipy>=1.14",
     "arch>=7.2",
+    "mlflow-skinny>=3.1",
 ]
 
 [project.optional-dependencies]
@@ -108,7 +109,11 @@ markers = [
     "integration: needs running services (docker compose --profile core)",
     "contract: checks a live external source; never run in CI by default",
 ]
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # Raised inside MLflow's database store with SQLAlchemy 2.1; not our code.
+    "ignore:The ``noload`` loader strategy is deprecated:sqlalchemy.exc.SADeprecationWarning",
+]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 

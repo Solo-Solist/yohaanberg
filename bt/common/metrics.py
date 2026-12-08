@@ -24,6 +24,12 @@ HTTP_CIRCUIT_OPENED = Counter(
     "bt_http_circuit_opened_total", "Times the 403 circuit breaker opened", ["host"]
 )
 
+# Backtest engine runs admitted by the trial registry (P2-08); pitfall P25 compares this
+# with the number of runs on record.
+ENGINE_INVOCATIONS = Counter(
+    "bt_engine_invocations_total", "Backtest runs admitted by the trial registry", ["engine"]
+)
+
 
 def git_sha() -> str:
     """Code version baked into the image at build time; 'unknown' outside containers."""

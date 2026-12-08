@@ -1,0 +1,22 @@
+# Hypothesis registration (spec 08 s8.2). Copy to H-<YEAR>-<NNNN>.yaml, fill every
+# field, then register it. The file is frozen at registration: a changed idea needs a
+# new hypothesis_id. The holdout vault (the last vault_months of data at registration)
+# is assigned by the system and hidden until the vault is opened once.
+hypothesis_id: H-2026-0000
+title: "<short name of the idea>"
+family: example_family            # trials are counted over all hypotheses of a family
+author: "<user id>"
+economic_rationale: "<why should this be paid / who is on the other side>"
+universe: nifty500_pit_liquid
+signal_definition: "<precise formula, data fields, lags>"
+horizon_days: 21
+expected_sign: positive           # positive | negative
+primary_metric: net_IR_vs_nifty500
+benchmark: NIFTY500_TR
+execution: VWAP_NEXT
+planned_variants: {lookback: [5, 10, 21], neutralisation: [none, sector]}
+max_trials: 60                    # distinct configurations; the engine refuses the next one
+data_period: {dev_start: 2006-01-01, dev_end: auto, vault_months: 18}   # 24 for weekly strategies
+kill_criteria: "<what result would falsify the idea>"
+related_literature: []
+derived_from: null                # id of the hypothesis this one was derived from

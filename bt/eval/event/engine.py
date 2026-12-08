@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -36,6 +37,7 @@ import pyarrow as pa
 
 from bt.common.calendars import TradingCalendar
 from bt.common.hashing import hash_object
+from bt.common.metrics import ENGINE_INVOCATIONS
 from bt.common.rules import MarketRules, Side
 from bt.common.timeutil import IST
 from bt.costs.config import OTHER_BUCKET, ExecStyle
@@ -46,6 +48,7 @@ from bt.data.portal import DataPortal, PortalView
 from bt.eval.event.fills import PHASE_OF, Bar, Fill, FillModel, Liquidity, Order, Phase
 from bt.eval.event.ledger import ONE, ZERO, ActionResult, Ledger
 from bt.eval.prices import FloatArray, PriceSet
+from bt.eval.registry.core import TrialRegistry, active_registry, summary_metrics
 from bt.eval.vector import BacktestError
 
 _PHASES: tuple[Phase, ...] = ("AUCTION", "CONTINUOUS", "CLOSE")
@@ -207,6 +210,7 @@ class EventResult:
     actions: list[ActionResult]
     diagnostics: dict[str, Any] = field(default_factory=dict)
     result_hash: str = ""
+    trial_id: str = ""  # the run's id in the trial registry
 
     @property
     def sessions(self) -> tuple[dt.date, ...]:
@@ -259,9 +263,72 @@ class EventEngine:
         config: EventConfig,
         *,
         decide_on: Sequence[dt.date] | None = None,
+        universe_id: str = "",
+        parent_trial_id: str = "",
+        registry: TrialRegistry | None = None,
     ) -> EventResult:
-        """Step through every session of the market data. ``decide_on`` limits the
-        decision step to those sessions (default: every session)."""
+        """Step through every session of the market data and put the run on record.
+        ``decide_on`` limits the decision step to those sessions (default: every
+        session).
+
+        The run is admitted by the trial registry first (the active one unless
+        ``registry`` is given) and its result, or its failure, is logged before this
+        returns. A strategy that exposes ``params`` (a mapping of plain values) is one
+        trial per distinct ``params`` and settings; one that does not is a new trial on
+        every run, so that an unknown configuration is never counted as a repeat.
+        """
+        sessions = self._market.sessions
+        if not sessions:
+            raise BacktestError("the market data has no session")
+        book = registry if registry is not None else active_registry()
+        params = getattr(strategy, "params", None)
+        settings = config.settings()
+        parameters = {
+            "engine": "event",
+            "strategy": type(strategy).__qualname__,
+            "strategy_params": dict(params) if params is not None else uuid.uuid4().hex,
+            "settings": {
+                name: value
+                for name, value in settings.items()
+                if name not in ("hypothesis_id", "data_snapshot_id")
+            },
+            "decide_on": None if decide_on is None else [day.isoformat() for day in decide_on],
+        }
+        cfg = {**parameters, "data_snapshot_id": config.data_snapshot_id}
+        if params is None:
+            cfg["strategy_params"] = None
+        ticket = book.admit(
+            config.hypothesis_id,
+            engine="event",
+            param_hash=hash_object(parameters),
+            date_range=(sessions[0], sessions[-1]),
+        )
+        ENGINE_INVOCATIONS.labels(engine="event").inc()
+        try:
+            result = self._run(strategy, config, decide_on)
+        except Exception as error:
+            book.log_failure(ticket, cfg=cfg, error=error)
+            raise
+        record = book.log_trial(
+            ticket,
+            cfg=cfg,
+            metrics=summary_metrics(
+                result.returns(config.initial_cash), result.returns(config.initial_cash, gross=True)
+            ),
+            sessions=result.sessions,
+            returns_net=result.returns(config.initial_cash),
+            returns_gross=result.returns(config.initial_cash, gross=True),
+            result_hash=result.result_hash,
+            data_snapshot_id=config.data_snapshot_id,
+            universe_id=universe_id,
+            parent_trial_id=parent_trial_id,
+        )
+        result.trial_id = record.trial_id
+        return result
+
+    def _run(
+        self, strategy: Strategy, config: EventConfig, decide_on: Sequence[dt.date] | None
+    ) -> EventResult:
         sessions = self._market.sessions
         schedule = set(sessions if decide_on is None else decide_on)
         unknown = sorted(schedule - set(sessions))

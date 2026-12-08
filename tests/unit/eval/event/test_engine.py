@@ -25,6 +25,7 @@ from bt.eval.event.engine import (
 )
 from bt.eval.event.fills import Bar, Liquidity
 from bt.eval.prices import BAR_FIELDS, price_set_from_bars
+from bt.eval.registry import InMemoryRegistry
 from bt.eval.vector import BacktestError, VectorCosts, Weights, vector_backtest
 from tests.conftest import CONFIG_DIR
 from tests.unit.adjust.adjust_fixtures import event
@@ -353,6 +354,61 @@ def test_the_same_run_gives_the_same_hashes(
     doubled, _ = run(nse, rules, cost_model, data, script, cost_multiplier=2.0)
     assert len({first.result_hash, other.result_hash, doubled.result_hash}) == 3
     assert float(doubled.days[1].costs) == pytest.approx(2 * float(first.days[1].costs), rel=5e-3)
+
+
+class Tuned(Scripted):
+    """A scripted strategy that says what its parameters are."""
+
+    def __init__(self, data: MarketData, script: dict[int, TargetPortfolio], lookback: int) -> None:
+        super().__init__(data, script)
+        self.params = {"lookback": lookback}
+
+
+class Broken:
+    def on_decision(self, ctx: Context) -> TargetPortfolio | None:
+        raise RuntimeError("no data today")
+
+
+def test_every_run_is_a_trial_on_record(
+    nse: TradingCalendar,
+    rules: MarketRules,
+    cost_model: CostModel,
+    trial_registry: InMemoryRegistry,
+) -> None:
+    """Spec 08 D5. A strategy with ``params`` is one trial per configuration; one
+    without is a new trial on every run, so nothing unknown is counted as a repeat."""
+    data = market(nse, {1: ["100", "101", "103", "102"], 2: ["50", "50", "49", "51"]})
+    script = {0: TargetPortfolio(weights={1: 0.5, 2: 0.4})}
+    engine = EventEngine(data, calendar=nse, rules=rules, cost_model=cost_model)
+    config = EventConfig(hypothesis_id=H, initial_cash=CASH, data_snapshot_id="snap-3")
+    first = engine.run(Tuned(data, script, 5), config, universe_id="two_stocks")
+    engine.run(Tuned(data, script, 5), config)
+    engine.run(Tuned(data, script, 10), config)
+    assert trial_registry.n_raw(H) == 2
+    engine.run(Scripted(data, script), config)
+    engine.run(Scripted(data, script), config)
+    assert trial_registry.n_raw(H) == 4
+    with pytest.raises(RuntimeError, match="no data today"):
+        engine.run(Broken(), config)
+    runs = trial_registry.trials(H)
+    assert [run.status for run in runs] == ["finished"] * 5 + ["failed"]
+    assert runs[5].error == "RuntimeError: no data today"
+    record = runs[0]
+    assert (record.trial_id, record.engine, record.result_hash) == (
+        first.trial_id,
+        "event",
+        first.result_hash,
+    )
+    assert (record.universe_id, record.data_snapshot_id) == ("two_stocks", "snap-3")
+    assert record.date_range == (data.sessions[0], data.sessions[-1])
+    assert record.cfg["strategy"] == "Tuned"
+    assert record.cfg["strategy_params"] == {"lookback": 5}
+    assert runs[3].cfg["strategy_params"] is None
+    assert record.returns_net == pytest.approx(first.returns(CASH))
+    assert record.metrics["observations"] == 4.0
+    empty = EventEngine(MarketData((), {}, {}), calendar=nse, rules=rules, cost_model=cost_model)
+    with pytest.raises(BacktestError, match="no session"):
+        empty.run(Scripted(data, {}), config)
 
 
 def test_what_the_engine_must_not_do_is_refused(

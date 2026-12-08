@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 import numpy as np
@@ -31,10 +31,12 @@ import pyarrow as pa
 
 from bt.common.errors import BTError
 from bt.common.hashing import hash_object
+from bt.common.metrics import ENGINE_INVOCATIONS
 from bt.common.rules import Segment, Side
 from bt.costs.config import ExecStyle
 from bt.costs.model import CostModel, ExplicitTerms, impact_fraction
 from bt.eval.prices import BoolArray, FloatArray, PriceSet, forward_fill
+from bt.eval.registry.core import TrialRegistry, active_registry, summary_metrics
 
 ExecPx = Literal["vwap", "open", "close"]
 _STYLE: dict[str, ExecStyle] = {"vwap": "VWAP_NEXT", "open": "OPEN_NEXT", "close": "CLOSE_NEXT"}
@@ -112,6 +114,7 @@ class VectorResult:
     unfilled: FloatArray  # wanted trades that could not be done, over NAV at execution
     diagnostics: dict[str, Any] = field(default_factory=dict)
     result_hash: str = ""
+    trial_id: str = ""  # the run's id in the trial registry
 
     @property
     def promotable(self) -> bool:
@@ -251,8 +254,17 @@ def vector_backtest(
     cash_return: FloatArray | None = None,
     max_gross: float = 1.0,
     data_snapshot_id: str = "",
+    universe_id: str = "",
+    parent_trial_id: str = "",
+    registry: TrialRegistry | None = None,
 ) -> VectorResult:
-    """Run one trial. See the module text for the order of events in a session.
+    """Run one trial and put it on record. See the module text for the order of events
+    in a session.
+
+    The run is admitted by the trial registry first (the active one unless ``registry``
+    is given): the hypothesis must be registered, open, within its trial budget, and
+    the sessions outside its unopened vault. The result, or the failure, is logged
+    before this returns. There is no way to run off the record.
 
     ``delay_days = 0`` (trading at the close the decision was made on) is refused unless
     ``diagnostic`` is set, and such a run is never promotable; neither is a run without
@@ -260,6 +272,76 @@ def vector_backtest(
     """
     if not hypothesis_id.strip():
         raise BacktestError("a backtest needs a hypothesis_id: every run is a registered trial")
+    book = registry if registry is not None else active_registry()
+    digest = hashlib.sha256()
+    digest.update(hash_object([day.isoformat() for day in weights.decided_on]).encode())
+    digest.update(hash_object(list(weights.ids)).encode())
+    digest.update(np.ascontiguousarray(weights.values, dtype=np.float64).tobytes())
+    parameters = {
+        "engine": "vector",
+        "exec_px": exec_px,
+        "delay_days": delay_days,
+        "max_gross": max_gross,
+        "costs": None if costs is None else costs.settings(),
+        "cash_return": cash_return is not None,
+        "weights_sha256": digest.hexdigest(),
+    }
+    cfg = {**parameters, "securities": len(prices.ids), "data_snapshot_id": data_snapshot_id}
+    ticket = book.admit(
+        hypothesis_id,
+        engine="vector",
+        param_hash=hash_object(parameters),
+        date_range=(prices.sessions[0], prices.sessions[-1]),
+        diagnostic=diagnostic,
+    )
+    ENGINE_INVOCATIONS.labels(engine="vector").inc()
+    try:
+        result = _simulate(
+            weights,
+            prices,
+            hypothesis_id=hypothesis_id,
+            exec_px=exec_px,
+            delay_days=delay_days,
+            costs=costs,
+            diagnostic=diagnostic,
+            cash_return=cash_return,
+            max_gross=max_gross,
+            data_snapshot_id=data_snapshot_id,
+        )
+    except Exception as error:
+        book.log_failure(ticket, cfg=cfg, error=error)
+        raise
+    record = book.log_trial(
+        ticket,
+        cfg=cfg,
+        metrics={
+            **summary_metrics(result.returns_net, result.returns_gross),
+            "promotable": float(result.promotable),
+        },
+        sessions=result.sessions,
+        returns_net=result.returns_net,
+        returns_gross=result.returns_gross,
+        result_hash=result.result_hash,
+        data_snapshot_id=data_snapshot_id,
+        universe_id=universe_id,
+        parent_trial_id=parent_trial_id,
+    )
+    return replace(result, trial_id=record.trial_id)
+
+
+def _simulate(
+    weights: Weights,
+    prices: PriceSet,
+    *,
+    hypothesis_id: str,
+    exec_px: ExecPx,
+    delay_days: int,
+    costs: VectorCosts | None,
+    diagnostic: bool,
+    cash_return: FloatArray | None,
+    max_gross: float,
+    data_snapshot_id: str,
+) -> VectorResult:
     if exec_px not in _STYLE:
         raise ValueError(f"exec_px must be one of {sorted(_STYLE)}")
     if delay_days < 0:
