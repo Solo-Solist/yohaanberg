@@ -1,0 +1,108 @@
+"""Process settings from the environment and from Docker secrets files.
+
+Nothing secret has a default and nothing secret is ever logged: secret fields are
+``SecretStr`` and are read from ``/run/secrets/<name>`` (tmpfs) in containers, or from
+``BT_*`` environment variables / ``.env`` on a developer machine.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, PostgresDsn, RedisDsn, SecretStr
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+# Docker mounts secrets here (tmpfs). Absent on a developer machine, where .env is used.
+_SECRETS_DIR = Path("/run/secrets")
+
+# Variables that docker compose (or the image build) reads from the same .env file but
+# that are not process settings. They are skipped when Settings loads .env; any other
+# unknown BT_* key still fails, so typos are caught. tests/unit/test_settings.py keeps
+# this list in step with docker-compose.yml and .env.example.
+COMPOSE_ONLY_VARS: frozenset[str] = frozenset(
+    {
+        "BT_SECRETS_DIR",
+        "BT_BIND_ADDR",
+        "BT_HTTP_PORT",
+        "BT_POSTGRES_PORT",
+        "BT_PREFECT_PORT",
+        "BT_IMAGE_TAG",
+        "BT_GIT_SHA",
+        "BT_GIT_DIRTY",
+    }
+)
+_COMPOSE_ONLY_LOWER = frozenset(name.lower() for name in COMPOSE_ONLY_VARS)
+
+
+class _DotEnvWithoutComposeVars(DotEnvSettingsSource):
+    """Dotenv source that drops compose-only variables before validation.
+
+    Overrides a private pydantic-settings hook; tests/unit/test_settings.py fails if an
+    upgrade changes it.
+    """
+
+    def _read_env_file(self, file_path: Path) -> Mapping[str, str | None]:
+        values = super()._read_env_file(file_path)
+        return {k: v for k, v in values.items() if k.lower() not in _COMPOSE_ONLY_LOWER}
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="BT_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        secrets_dir=_SECRETS_DIR if _SECRETS_DIR.is_dir() else None,
+        extra="forbid",
+        frozen=True,
+    )
+
+    env: Literal["dev", "test", "paper", "live"] = "dev"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_json: bool = True
+
+    config_dir: Path = _REPO_ROOT / "config"
+    lake_root: Path = _REPO_ROOT / "lake"
+    raw_root: Path = _REPO_ROOT / "raw"
+    runs_root: Path = _REPO_ROOT / "runs"
+
+    postgres_dsn: PostgresDsn | None = None
+    redis_url: RedisDsn | None = None
+
+    telegram_bot_token: SecretStr | None = None
+    telegram_chat_id: str | None = None
+    # Dry run logs the alert instead of calling Telegram. Default on: sending needs opt-in.
+    telegram_dry_run: bool = True
+
+    api_host: str = "0.0.0.0"  # noqa: S104 - container-internal; Caddy and the VPN front it
+    api_port: int = Field(default=8000, ge=1, le=65535)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        if isinstance(dotenv_settings, DotEnvSettingsSource):
+            dotenv_settings = _DotEnvWithoutComposeVars(
+                settings_cls,
+                env_file=dotenv_settings.env_file,
+                env_file_encoding=dotenv_settings.env_file_encoding,
+            )
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

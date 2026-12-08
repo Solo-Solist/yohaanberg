@@ -1,0 +1,13 @@
+# Universe definition. Source: README R3, spec 04 D1, spec 02 s6.1 (series policy).
+# The risk-model coverage universe is broader and is defined in spec 07 s5.1 (ticket P3-08).
+research:
+  index_membership: NIFTY500        # point-in-time membership, never today's list
+  include_fno_eligible: true        # plus any F&O-eligible stock outside the index
+  series: [EQ, BE, BZ]              # NSE main-board equity series
+tradable:
+  traded_value_median_window_sessions: 63
+  min_median_traded_value_inr: 100000000   # Rs 10 crore
+  min_history_sessions: 240
+  circuit_hit_lookback_sessions: 252
+  max_circuit_hit_ratio: 0.20       # excluded when the ratio is >= this value
+  exclude_surveillance: [ASM, GSM]

@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from bt.common.settings import COMPOSE_ONLY_VARS, Settings
+from tests.conftest import REPO
+
+ENV_EXAMPLE = REPO / ".env.example"
+
+
+def _example_keys(*, include_commented: bool) -> set[str]:
+    pattern = r"^#?\s*(BT_[A-Z0-9_]+)=" if include_commented else r"^(BT_[A-Z0-9_]+)="
+    return set(re.findall(pattern, ENV_EXAMPLE.read_text(), flags=re.MULTILINE))
+
+
+def _field_vars() -> set[str]:
+    return {f"BT_{name.upper()}" for name in Settings.model_fields}
+
+
+def test_env_example_copied_to_dotenv_loads(tmp_path: Path) -> None:
+    """`cp .env.example .env` must give a working configuration."""
+    env = tmp_path / ".env"
+    env.write_text(ENV_EXAMPLE.read_text())
+    settings = Settings(_env_file=env)  # type: ignore[call-arg]
+    assert settings.env == "dev"
+    assert settings.log_level == "INFO"
+    assert settings.telegram_dry_run is True
+    assert settings.api_port == 8000
+
+
+def test_every_env_example_key_is_a_setting_or_a_compose_variable() -> None:
+    unknown = _example_keys(include_commented=True) - _field_vars() - COMPOSE_ONLY_VARS
+    assert unknown == set()
+    assert COMPOSE_ONLY_VARS.isdisjoint(_field_vars())
+
+
+def test_compose_variables_are_all_listed_in_env_example_and_allow_list() -> None:
+    compose = set(re.findall(r"\$\{(BT_[A-Z0-9_]+)", (REPO / "docker-compose.yml").read_text()))
+    assert compose - _field_vars() <= COMPOSE_ONLY_VARS
+    assert compose <= _example_keys(include_commented=True)
+
+
+def test_unknown_bt_key_in_dotenv_still_fails(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    env.write_text("BT_ENV=dev\nBT_LOG_LEVL=DEBUG\n")
+    with pytest.raises(ValidationError, match="bt_log_levl"):
+        Settings(_env_file=env)  # type: ignore[call-arg]
+
+
+def test_environment_overrides_dotenv_and_secrets_stay_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = tmp_path / ".env"
+    env.write_text("BT_ENV=dev\nBT_TELEGRAM_BOT_TOKEN=from-dotenv\nBT_SECRETS_DIR=/x\n")
+    monkeypatch.setenv("BT_ENV", "paper")
+    settings = Settings(_env_file=env)  # type: ignore[call-arg]
+    assert settings.env == "paper"
+    assert settings.telegram_bot_token is not None
+    assert settings.telegram_bot_token.get_secret_value() == "from-dotenv"
+    assert "from-dotenv" not in repr(settings)

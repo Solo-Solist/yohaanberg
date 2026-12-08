@@ -1,0 +1,54 @@
+date,expected,note,source
+2010-01-26,HOLIDAY_NO_TRADE,Republic Day,general knowledge
+2013-11-14,REGULAR,Muharram holiday moved off this day,https://www.businesstoday.in/markets/stocks/story/stock-markets-closed-for-muharram-on-november-15-not-14-43430-2013-11-13
+2013-11-15,HOLIDAY_NO_TRADE,Muharram (moved from 14-Nov),https://www.businesstoday.in/markets/stocks/story/stock-markets-closed-for-muharram-on-november-15-not-14-43430-2013-11-13
+2014-04-24,HOLIDAY_NO_TRADE,Lok Sabha polling in Mumbai,general knowledge
+2014-10-15,HOLIDAY_NO_TRADE,Maharashtra assembly election,general knowledge
+2015-02-28,SPECIAL,Union Budget Saturday,https://zerodha.com/marketintel/bulletin/52900/markets-to-remain-open-on-saturday-feb-28th-2015-presentation-of-union-budget
+2019-04-29,HOLIDAY_NO_TRADE,Lok Sabha polling in Mumbai,general knowledge
+2019-10-21,HOLIDAY_NO_TRADE,Maharashtra assembly election,general knowledge
+2020-02-01,SPECIAL,Union Budget Saturday,https://www.business-standard.com/article/pti-stories/stock-markets-to-be-open-on-budget-day-bse-120012200644_1.html
+2020-04-10,HOLIDAY_NO_TRADE,Good Friday,general knowledge
+2020-11-14,MUHURAT,Diwali Muhurat (Saturday),https://dhan.co/blog/news/muhurat-trading-historical-data-since-2006.md
+2023-06-28,REGULAR,Bakri Id holiday moved to 29-Jun,general knowledge
+2023-06-29,HOLIDAY_NO_TRADE,Bakri Id (moved from 28-Jun),general knowledge
+2024-01-20,SPECIAL,Saturday full session,https://zerodha.com/marketintel/bulletin/367702/live-trading-session-on-saturday-january-20-2024
+2024-01-22,HOLIDAY_NO_TRADE,Ram Mandir consecration holiday,https://zerodha.com/marketintel/bulletin/367702/live-trading-session-on-saturday-january-20-2024
+2024-03-02,SPECIAL,DR-site special session,https://zerodha.com/marketintel/bulletin/371327/live-trading-session-on-saturday-march-02-2024
+2024-05-18,SPECIAL,DR-site special session,https://zerodha.com/marketintel/bulletin/377895/live-trading-session-on-saturday-may-18-2024
+2024-05-20,HOLIDAY_NO_TRADE,Lok Sabha polling in Mumbai,general knowledge
+2024-11-01,MUHURAT,Diwali Muhurat,https://dhan.co/blog/news/muhurat-trading-historical-data-since-2006.md
+2024-11-20,HOLIDAY_NO_TRADE,Maharashtra assembly election,general knowledge
+2025-02-01,SPECIAL,Union Budget Saturday,https://www.business-standard.com/amp/markets/news/indian-stock-market-open-saturday-union-budget-2025-trading-hours-february1-125013100524_1.html
+2025-02-26,HOLIDAY_NO_TRADE,Mahashivratri,NSE 2025 holiday list
+2025-03-14,HOLIDAY_NO_TRADE,Holi,NSE 2025 holiday list
+2025-03-31,HOLIDAY_NO_TRADE,Id-Ul-Fitr,NSE 2025 holiday list
+2025-04-10,HOLIDAY_NO_TRADE,Mahavir Jayanti,NSE 2025 holiday list
+2025-04-14,HOLIDAY_NO_TRADE,Ambedkar Jayanti,NSE 2025 holiday list
+2025-04-18,HOLIDAY_NO_TRADE,Good Friday,NSE 2025 holiday list
+2025-05-01,HOLIDAY_NO_TRADE,Maharashtra Day,NSE 2025 holiday list
+2025-08-15,HOLIDAY_NO_TRADE,Independence Day,NSE 2025 holiday list
+2025-08-27,HOLIDAY_NO_TRADE,Ganesh Chaturthi,NSE 2025 holiday list
+2025-10-02,HOLIDAY_NO_TRADE,Gandhi Jayanti / Dussehra,NSE 2025 holiday list
+2025-10-21,MUHURAT,Diwali Laxmi Pujan (Muhurat session),NSE 2025 holiday list
+2025-10-22,HOLIDAY_NO_TRADE,Diwali Balipratipada,NSE 2025 holiday list
+2025-11-05,HOLIDAY_NO_TRADE,Guru Nanak Jayanti,NSE 2025 holiday list
+2025-12-25,HOLIDAY_NO_TRADE,Christmas,NSE 2025 holiday list
+2026-01-15,HOLIDAY_NO_TRADE,Maharashtra municipal elections,https://zerodha.com/z-connect/?p=2740
+2026-01-26,HOLIDAY_NO_TRADE,Republic Day,https://zerodha.com/z-connect/?p=2740
+2026-02-01,SPECIAL,Union Budget Sunday,https://zerodha.com/marketintel/bulletin/439957/special-live-trading-session-on-sunday-february-1-2026
+2026-03-03,HOLIDAY_NO_TRADE,Holi,https://zerodha.com/z-connect/?p=2740
+2026-03-26,HOLIDAY_NO_TRADE,Ram Navami,https://zerodha.com/z-connect/?p=2740
+2026-03-31,HOLIDAY_NO_TRADE,Mahavir Jayanti,https://zerodha.com/z-connect/?p=2740
+2026-04-03,HOLIDAY_NO_TRADE,Good Friday,https://zerodha.com/z-connect/?p=2740
+2026-04-14,HOLIDAY_NO_TRADE,Ambedkar Jayanti,https://zerodha.com/z-connect/?p=2740
+2026-05-01,HOLIDAY_NO_TRADE,Maharashtra Day,https://zerodha.com/z-connect/?p=2740
+2026-05-28,HOLIDAY_NO_TRADE,Bakri Eid,https://zerodha.com/z-connect/?p=2740
+2026-06-26,HOLIDAY_NO_TRADE,Moharram,https://zerodha.com/z-connect/?p=2740
+2026-09-14,HOLIDAY_NO_TRADE,Ganesh Chaturthi,https://zerodha.com/z-connect/?p=2740
+2026-10-02,HOLIDAY_NO_TRADE,Gandhi Jayanti,https://zerodha.com/z-connect/?p=2740
+2026-10-20,HOLIDAY_NO_TRADE,Dussehra,https://zerodha.com/z-connect/?p=2740
+2026-11-08,MUHURAT,Diwali Laxmi Pujan (Sunday Muhurat session),https://zerodha.com/z-connect/?p=2740
+2026-11-10,HOLIDAY_NO_TRADE,Diwali Balipratipada,https://zerodha.com/z-connect/?p=2740
+2026-11-24,HOLIDAY_NO_TRADE,Guru Nanak Jayanti,https://zerodha.com/z-connect/?p=2740
+2026-12-25,HOLIDAY_NO_TRADE,Christmas,https://zerodha.com/z-connect/?p=2740

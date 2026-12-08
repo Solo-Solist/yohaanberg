@@ -1,0 +1,16 @@
+# Signal horizons in trading sessions. Source: README R10, spec 04 D2, D6, s4.6.
+horizons_sessions: [5, 21, 63]
+primary_horizon_sessions: 21
+label_skip_sessions: 1              # label for features at t = return close(t+1) -> close(t+1+h)
+embargo_extra_sessions: 5           # embargo = h + 5
+signal_smoothing_half_life_sessions: 5
+blend_initial:                      # spec 04 s4.6 step 5
+  5: 0.2
+  21: 0.6
+  63: 0.2
+# README R21 sets the 5-day weight to 0.1 under manual trading.
+# ASSUMPTION: the freed 0.1 is spread pro-rata over 21d and 63d. Confirm before P3-05.
+blend_manual_mode:
+  5: 0.1
+  21: 0.675
+  63: 0.225

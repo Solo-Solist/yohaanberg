@@ -1,0 +1,44 @@
+.DEFAULT_GOAL := help
+.PHONY: help setup fmt lint type gate test cov check up down integration dev-secrets
+
+help:  ## list targets
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-14s %s\n", $$1, $$2}'
+
+setup:  ## install dependencies and git hooks
+	uv sync --locked
+	uv run pre-commit install
+
+fmt:  ## format code
+	uv run ruff format .
+	uv run ruff check --fix .
+
+lint:  ## ruff format check + lint
+	uv run ruff format --check .
+	uv run ruff check .
+
+type:  ## mypy --strict
+	uv run mypy
+
+gate:  ## R17/R21/secrets grep gate
+	uv run python tools/grep_gate.py
+
+test:  ## unit tests
+	uv run pytest
+
+cov:  ## unit tests with the 85% coverage gate on bt/common, bt/eval, bt/costs
+	uv run pytest --cov --cov-report=term --cov-report=xml
+	uv run coverage report --include='bt/common/*,bt/eval/*,bt/costs/*' --fail-under=85
+
+check: lint type gate cov  ## everything CI runs except integration
+
+dev-secrets:  ## generate throwaway local secrets into .secrets/ (never for the ops host)
+	./scripts/dev-secrets.sh
+
+up: dev-secrets  ## start the core profile and wait until healthy
+	docker compose --profile core up -d --build --wait
+
+down:  ## stop everything (volumes are kept)
+	docker compose --profile core --profile batch --profile live down
+
+integration:  ## integration tests against the running core profile
+	uv run pytest -m integration

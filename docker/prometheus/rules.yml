@@ -1,0 +1,32 @@
+# P0 rules only. The full table in spec 11 s8.2 lands with ticket P4-14.
+# severity uses the P1/P2/P3 scale the notifier understands. Every alert carries an
+# "action" annotation: under manual trading (README R21) alerts prescribe what to do.
+groups:
+  - name: bt-foundations
+    rules:
+      - alert: BtApiDown
+        expr: up{job="api"} == 0
+        for: 1m
+        labels:
+          severity: P1
+        annotations:
+          summary: API is down
+          description: Prometheus cannot scrape the API.
+          action: Check `docker compose ps api` and its logs on the ops host.
+      - alert: BtDependencyDown
+        expr: bt_dependency_up == 0
+        for: 1m
+        labels:
+          severity: P1
+        annotations:
+          summary: "Dependency {{ $labels.dependency }} is down"
+          description: "{{ $labels.service }} reports {{ $labels.dependency }} unreachable or misconfigured."
+          action: Check the dependency container; do not act on tickets until it is healthy.
+      - alert: BtAlertDeliveryFailing
+        expr: increase(bt_alerts_total{outcome="failed"}[10m]) > 0
+        labels:
+          severity: P2
+        annotations:
+          summary: Telegram delivery is failing
+          description: The notifier could not deliver at least one alert in the last 10 minutes.
+          action: Check the bot token, chat id and outbound network on the ops host.

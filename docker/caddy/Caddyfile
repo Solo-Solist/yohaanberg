@@ -1,0 +1,22 @@
+# Internal reverse proxy. Reachable only on the VPN / loopback (spec 11 D13).
+# TLS is added with the ops host (ticket P4-01).
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle /grafana* {
+		reverse_proxy grafana:3000
+	}
+
+	handle {
+		respond "BharatTerminal: UI arrives with ticket P4-12. API under /api/v1, dashboards under /grafana." 200
+	}
+}
