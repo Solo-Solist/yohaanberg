@@ -410,6 +410,13 @@ def _mean_date_ic(predicted: FloatArray, y: FloatArray, dates: IntArray) -> tupl
     return total, count
 
 
+def mean_date_rank_ic(predicted: FloatArray, y: FloatArray, dates: IntArray) -> float:
+    """Mean over the dates of the rank correlation of predictions and labels; NaN if no
+    date has enough names."""
+    total, count = _mean_date_ic(predicted, y, dates)
+    return total / count if count else float("nan")
+
+
 @dataclass(frozen=True)
 class RidgeFit:
     alpha: float

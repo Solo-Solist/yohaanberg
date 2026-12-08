@@ -33,6 +33,10 @@ impersonate = ["curl_cffi>=0.7"]
 research-ui = [
     "streamlit>=1.50",
 ]
+# Tree members of the signal ensemble (P3-03). Needs the OpenMP runtime (libgomp1).
+ml = [
+    "lightgbm>=4.5",
+]
 
 [dependency-groups]
 dev = [
@@ -45,6 +49,7 @@ dev = [
     "pre-commit>=4.0",
     "pytest-asyncio>=0.24",
     "streamlit>=1.50",
+    "lightgbm>=4.5",
 ]
 
 [build-system]
