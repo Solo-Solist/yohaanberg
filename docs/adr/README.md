@@ -1,0 +1,29 @@
+# Architecture decision records
+
+One ADR per row of the decision register in `docs/spec/00-README.md` (ticket P0-09).
+The register stays the source of truth; an ADR is changed only together with it.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-database.md) | Database | Accepted |
+| [0002](0002-orchestrator.md) | Orchestrator | Accepted |
+| [0003](0003-tradable-universe-liquidity.md) | Tradable universe liquidity | Accepted |
+| [0004](0004-delisting-return.md) | Delisting return | Accepted |
+| [0005](0005-execution-timing.md) | Execution timing | Accepted, partly superseded |
+| [0006](0006-kill-switch.md) | Kill switch | Accepted, partly superseded |
+| [0007](0007-position-limits-in-pre-trade-checks.md) | Position limits in pre-trade checks | Accepted |
+| [0008](0008-paper-trading-length.md) | Paper trading length | Accepted |
+| [0009](0009-calibration-bar.md) | Calibration bar | Accepted |
+| [0010](0010-signal-horizon.md) | Signal horizon | Accepted |
+| [0011](0011-size-factor.md) | Size factor | Accepted |
+| [0012](0012-llm-signals.md) | LLM signals | Accepted |
+| [0013](0013-shorting.md) | Shorting | Accepted |
+| [0014](0014-longs-via-futures.md) | Longs via futures | Accepted |
+| [0015](0015-options.md) | Options | Accepted |
+| [0016](0016-automation.md) | Automation | Accepted, partly superseded |
+| [0017](0017-market-orders.md) | Market orders | Accepted |
+| [0018](0018-hosting.md) | Hosting | Accepted, partly superseded |
+| [0019](0019-fundamentals-vintage.md) | Fundamentals vintage | Accepted |
+| [0020](0020-timestamps.md) | Timestamps | Accepted |
+| [0021](0021-execution-mode.md) | Execution mode | Accepted |
+| [0022](0022-p0-implementation-choices.md) | P0 implementation choices | Accepted |
