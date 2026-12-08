@@ -31,14 +31,16 @@ Plan: `docs/spec/14-build-plan.md`. Decisions: `docs/spec/00-README.md` and `doc
 | P1-09 Corporate actions ingest | Code done; real-feed check pending | Fixtures: Gensol 2:1 bonus (2023-10-17), Kotak split (2026-01-14, across the ISIN change) and RIL/JFS demerger (2023-07-20) present with correct dates in `tests/integration/test_corporate_actions.py`; versions, two-time reads (AT-03) and overrides in the same file. BSE fetch not wired (endpoint unverified). Real feed: `python -m bt.jobs.ingest_corporate_actions --from 2023-07-01 --to 2023-10-31` after the security master is populated |
 | P1-10 Adjustment engine | Code done; real-data check pending; no job yet | RIL/JFS: close of 2023-07-19 adjusts to 2580.00 with the factor 2580/2841.85, and stays 2841.85 for a knowledge time before the special session ended (`test_at03_*` in `tests/unit/adjust/test_engine.py` and `tests/integration/test_corporate_actions.py`). Factor check against the exchange's adjusted previous close within 0.1% or one tick: `tests/unit/adjust/test_factor_fill.py`. Total returns: `test_returns.py`. On real prices the check runs with the backfill (P1-20) |
 | P1-11 Delisting returns | Code done; no source of delisting records yet | AT-12: compulsory delisting with no exit price gets -0.55, with the -1.0 sensitivity next to it. P5 at the data level: every security that stopped trading gets a terminal value, also with no record (`test_every_stopped_security_gets_a_terminal_value_and_holdings_can_be_audited`, property test). Exit price, merger consideration with carry into the acquirer, extinguished equity: `tests/unit/adjust/test_delisting.py`; versioned records: `tests/integration/test_delisting.py`. The backtest half of P5 comes with the backtester |
-| P1-12 to P1-21 | Not started | |
+| P1-12 Index membership history | Code done; acceptance on real history NOT met | Rebuild from change events, dummy constituents, count check, replication check, change-file parser, versioned storage (migration 0007). AT-07 on a Nifty 50 shaped fixture built around two verified press releases: 50 members every session 2023 to 2025, 51 with the Jio Financial dummy from 2023-07-20 to 2023-09-06, the 2025-09-30 changes start on the effective date (`tests/unit/indices/`, `tests/integration/test_index_membership.py`). Missing: the full list of changes since 2010, a press-release PDF parser, official index closes and free-float weights for the tracking check |
+| P1-13 to P1-21 | Not started | |
 
-Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md` (P1-01 to P1-05) `docs/adr/0024-p1-delivery-fo-bse-choices.md` (P1-06 to P1-08) `docs/adr/0025-p1-corporate-actions-choices.md` (P1-09) `docs/adr/0026-p1-adjustment-engine-choices.md` (P1-10) and `docs/adr/0027-p1-delisting-returns-choices.md` (P1-11).
+Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md` (P1-01 to P1-05) `docs/adr/0024-p1-delivery-fo-bse-choices.md` (P1-06 to P1-08) `docs/adr/0025-p1-corporate-actions-choices.md` (P1-09) `docs/adr/0026-p1-adjustment-engine-choices.md` (P1-10) `docs/adr/0027-p1-delisting-returns-choices.md` (P1-11) and `docs/adr/0028-p1-index-membership-choices.md` (P1-12).
 
 ## Needs the user
 
 - Telegram bot token and chat id (finishes P0-08).
 - Running `scripts/secrets-init.sh` on the machine that will hold the age key (finishes P0-07).
+- The build environment's network policy blocks every data host (NSE, BSE, niftyindices, RBI, MOSPI, FRED). Real-data runs need either the jobs run on a machine in India, or these hosts allowed in the environment plus an Indian egress.
 - An Indian egress IP to run the `check_cm_bhavcopy`, `check_fo_bhavcopy` and `ingest_corporate_actions` commands above and, later, the backfill (P1-20). Until then no real exchange file or feed has been parsed.
 - A bucket and AWS credentials if RAW should live on S3 (optional; local disk is the default).
 - A source for delisting records (exchange lists, exit prices, merger swap ratios): exchange archives or a vendor. Without one, stopped securities get the -55% replacement return.
@@ -46,4 +48,4 @@ Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spi
 
 ## Next
 
-P1-12 index membership history. Populating the security master from history, and keying F&O contracts by `underlying_security_id`, wait for real files.
+P1-13 fundamentals (XBRL). Populating the security master from history, and keying F&O contracts by `underlying_security_id`, wait for real files.

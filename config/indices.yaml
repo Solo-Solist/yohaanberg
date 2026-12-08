@@ -1,0 +1,16 @@
+# Index membership history (spec 02 s6.6; ticket P1-12).
+
+# Constituent count per index, for the daily count check (data quality rule Q16). Only
+# indices with a fixed count are listed; demerger dummy constituents come on top.
+target_count:
+  NIFTY50: 50
+  NIFTYNEXT50: 50
+  NIFTY100: 100
+  NIFTY200: 200
+  NIFTY500: 500
+
+# A press release carries a date and no time (spec 02 s6.6 step 4).
+default_announcement_time_ist: "17:00"
+
+# Replicated index return against the official one (Q17).
+replication_tolerance_bps: 25
