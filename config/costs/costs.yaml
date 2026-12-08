@@ -1,0 +1,64 @@
+# Broker terms and implicit-cost parameters of the cost model (spec 07 s2, spec 08 s3.6;
+# ticket P2-02). Statutory and exchange charges are dated rules in
+# config/market_rules/charges.yaml; nothing statutory is repeated here.
+# Status words as in config/market_rules/charges.yaml.
+
+sources:
+  ZERODHA_CHARGES: https://zerodha.com/charges/          # read 2026-12-08
+  ABDI_RANALDO: https://www.alexandria.unisg.ch/server/api/core/bitstreams/dfb85399-5bcf-465c-8b63-9bfc97ad2ee0/content   # Abdi and Ranaldo (2017), Review of Financial Studies 30(12)
+  SPEC_07: docs/spec/research/07-portfolio-risk-execution.md
+  SPEC_08: docs/spec/research/08-validation.md
+  NOT_RESEARCHED: none
+
+# Brokerage of the account the tickets are traded in. Today's terms are applied to every
+# date: a backtest asks what a trade would cost this account, with the taxes of the day.
+#   rate               fraction of the traded value (premium for options)
+#   cap_per_order_inr  the brokerage of one executed order never exceeds this
+#   flat_per_order_inr a fixed amount per executed order instead of a rate
+brokerage:
+  source: ZERODHA_CHARGES
+  segments:
+    EQ_DELIVERY: {rate: "0", status: SECONDARY}
+    EQ_INTRADAY: {rate: "0.0003", cap_per_order_inr: "20", status: SECONDARY}
+    FUT: {rate: "0.0003", cap_per_order_inr: "20", status: SECONDARY}
+    OPT: {flat_per_order_inr: "20", status: SECONDARY}
+    OPT_EXERCISE: {rate: "0", status: UNVERIFIED, note: "no exercise brokerage is listed on the charges page"}
+    DERIV_PHYSICAL: {rate: "0.0025", status: UNVERIFIED, note: "0.25% of the delivery value, from memory of the broker's physical-settlement terms; not on the charges page"}
+
+# Depository charge when shares leave the demat account: once per scrip per day, whatever
+# the quantity. Rs 3.50 depository + Rs 9.50 broker, before GST (Rs 15.34 with 18%).
+dp_charge:
+  per_scrip_per_day_inr: "13.00"
+  taxed: true
+  status: SECONDARY
+  source: ZERODHA_CHARGES
+
+# Spread where no quotes are recorded: estimated from daily high, low and close.
+#   TWO_DAY  each two-day estimate floored at zero, then averaged (the authors' choice)
+#   WINDOW   averaged over the window first, then floored at zero (less upward bias)
+# The half-spread used is never below `min_half_spread_ticks` ticks.
+spread:
+  estimator: TWO_DAY
+  window_sessions: 21
+  min_pairs: 10
+  min_half_spread_ticks: "0.5"
+  status: SECONDARY
+  source: ABDI_RANALDO
+
+# Impact as a fraction of traded value: y x daily volatility x (quantity / ADV)^(cost_exponent - 1).
+# `y` by liquidity bucket; a bucket not listed uses OTHER. `style_multiplier` scales the
+# half-spread and the impact of a fill style. `permanent_fraction` of the impact stays
+# in the next day's mark in capacity runs.
+impact:
+  cost_exponent: 1.5              # 1.5 (square root) or 1.6
+  y: {NIFTY100: 0.8, OTHER: 1.0}
+  style_multiplier:
+    VWAP_NEXT: 1.0
+    OPEN_NEXT: 1.25
+    CLOSE_NEXT: 1.0
+    LIMIT: 1.0
+    CLOSE_SAME_DIAGNOSTIC: 1.0
+  permanent_fraction: 0.6667
+  status: UNVERIFIED
+  source: SPEC_07
+  note: "priors from the literature in spec 07 s2.2 and 08 s3.6; no Indian study; to be replaced by calibration on own fills"

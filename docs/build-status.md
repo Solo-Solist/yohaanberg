@@ -45,7 +45,9 @@ Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spi
 |---|---|---|
 | P2-01 MarketRules registry | Done; 53 of 141 rule rows read in a primary document | Dated rules in `config/market_rules/` (charges, settlement cycle, tick size, price bands and circuit breakers, index lots, extreme loss margin, dated SEBI measures, position limits) plus the expiry-weekday rules of P0-04, answered as of a date by `bt/common/rules/`. A date or venue no row covers raises `RuleNotCovered`; every answer names its row and that row's status. Acceptance: hand-typed expected values on 2022-02-25, 2023-01-27, 2024-10-01, 2024-11-20 and 2026-04-01, each with the day before (`tests/unit/rules/test_fixture_dates.py`), including one futures sale costed by hand. Of the 76 rows in force today, 34 are VERIFIED, 33 SECONDARY, 8 UNVERIFIED, 1 ASSUMPTION. Not covered: per-security phase-in dates (T+1, physical settlement), initial margin (SPAN, P6-07), BSE charges before 2024-10-01, entity limits before 2025 |
 
-Choices, verified facts and what is still UNVERIFIED: `docs/adr/0031-p2-market-rules-choices.md` (P2-01).
+| P2-02 CostModel | Done; not yet compared with a real contract note | `bt/costs/`: explicit costs in exact rupees from the dated rules plus brokerage and depository charge (`config/costs/costs.yaml`, read on the broker's charges page); half-spread from daily high, low and close (Abdi and Ranaldo) with a floor of half a tick; power-law impact with the priors of spec 07 s2.2; `trade_cost` joins them and `explicit_rate` feeds the optimiser. Acceptance: P17 (STT on 2024-09-30, 2024-10-01, 2026-03-31, 2026-04-01) and seven contract notes costed by hand in the test docstrings, matched exactly (`tests/unit/costs/test_cost_model.py`); the estimator recovers a known spread on simulated trades and uses no later session (`tests/unit/costs/test_spread.py`). Impact parameters are priors, not calibrated; no real contract note was available |
+
+Choices, verified facts and what is still UNVERIFIED: `docs/adr/0031-p2-market-rules-choices.md` (P2-01) and `docs/adr/0032-p2-cost-model-choices.md` (P2-02).
 
 ## Needs the user
 
@@ -55,8 +57,9 @@ Choices, verified facts and what is still UNVERIFIED: `docs/adr/0031-p2-market-r
 - An Indian egress IP to run the `check_cm_bhavcopy`, `check_fo_bhavcopy` and `ingest_corporate_actions` commands above and, later, the backfill (P1-20). Until then no real exchange file or feed has been parsed.
 - A bucket and AWS credentials if RAW should live on S3 (optional; local disk is the default).
 - A source for delisting records (exchange lists, exit prices, merger swap ratios): exchange archives or a vendor. Without one, stopped securities get the -55% replacement return.
+- One real contract note per segment from the trading account (delivery, intraday, futures, options), to check the cost model against (P2-02).
 - Open decisions from the spec: long-short or long-only, target capital, legal entity, licensed NSE feed timing, PIT fundamentals vendor, options in year one.
 
 ## Next
 
-Every remaining P1 ticket needs real source files: P1-13 to P1-17 (fundamentals, shareholding, deals, macro, FII/DII flows), P1-20 (backfill, with the end-to-end daily job) and P1-21 (licensed feed), as do populating the security master from history and keying F&O contracts by `underlying_security_id`. Phase P2 (research core) is being built on synthetic data in the meantime: P2-02 (cost model) is next, then P2-03 (point-in-time data portal).
+Every remaining P1 ticket needs real source files: P1-13 to P1-17 (fundamentals, shareholding, deals, macro, FII/DII flows), P1-20 (backfill, with the end-to-end daily job) and P1-21 (licensed feed), as do populating the security master from history and keying F&O contracts by `underlying_security_id`. Phase P2 (research core) is being built on synthetic data in the meantime: P2-03 (point-in-time data portal) is next, then P2-04 (vectorised engine).

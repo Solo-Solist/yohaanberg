@@ -40,6 +40,7 @@ def _decimal_text(value: object) -> Decimal:
 DecimalText = Annotated[Decimal, BeforeValidator(_decimal_text)]
 RateText = Annotated[Decimal, BeforeValidator(_decimal_text), Field(ge=0, lt=1)]
 PositiveText = Annotated[Decimal, BeforeValidator(_decimal_text), Field(gt=0)]
+AmountText = Annotated[Decimal, BeforeValidator(_decimal_text), Field(ge=0)]
 
 
 class Status(StrEnum):

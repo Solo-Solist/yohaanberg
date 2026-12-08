@@ -19,6 +19,7 @@ dependencies = [
     "redis>=5.2",
     "pyarrow>=18.0",
     "duckdb>=1.1",
+    "numpy>=2.1",
 ]
 
 [project.optional-dependencies]

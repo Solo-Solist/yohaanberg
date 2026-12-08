@@ -66,6 +66,7 @@ uv run python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to
 - When a rule changes: end the old row (`effective_to` = the last day it applies) and add a new row with `status` and `source`; add the document URL to `sources`. Mark a row VERIFIED only after reading the exchange, SEBI or government document itself. Write rates as text (`"0.0005"`).
 - An answer is a `Ruling` (`.value`, `.rule_id`, `.status`, `.approximate`). Refuse or flag an approximate answer where it matters. `RuleNotCovered` means nobody researched that date or venue: add the row, do not catch the error.
 - A run should record `rules.config_hash` and the output of `rules.not_verified(start, end)`.
+- Costs: `bt/costs/`. Every cost anywhere (optimiser, backtest, ticket, TCA) comes from `CostModel`: `explicit(day, exchange, segment, side, value)` for rupees, `implicit(participation=, sigma=, half_spread=)` for spread and impact, `trade_cost(...)` for both, `explicit_rate(...)` for a linear coefficient. Broker terms and impact parameters: `config/costs/costs.yaml`. Statutory rates are never written there. Spread without quotes: `abdi_ranaldo_spread(high, low, close, window=, min_pairs=)`, then `CostModel.half_spread(spread, price=, tick=)`.
 
 ## Maintaining the trading calendar
 

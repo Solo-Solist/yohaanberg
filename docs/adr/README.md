@@ -36,3 +36,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0029](0029-p1-releases-choices.md) | P1 data spine choices (seventh batch: releases and the lake reader) | Accepted |
 | [0030](0030-p1-data-quality-choices.md) | P1 data spine choices (eighth batch: data-quality framework) | Accepted |
 | [0031](0031-p2-market-rules-choices.md) | P2 research core choices (first batch: market rules registry) | Accepted |
+| [0032](0032-p2-cost-model-choices.md) | P2 research core choices (second batch: cost model) | Accepted |
