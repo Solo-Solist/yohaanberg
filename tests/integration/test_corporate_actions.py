@@ -1,4 +1,5 @@
-"""Corporate actions against Postgres (migration 0005): P1-09 acceptance, versions, overrides.
+"""Corporate actions against Postgres (migration 0005): P1-09 acceptance, versions, overrides,
+and the P1-10 adjustment read through the stored versions.
 
 Every test runs in one transaction that is rolled back, so the database is left as found.
 """
@@ -16,6 +17,10 @@ import psycopg
 import pytest
 
 from bt.common.timeutil import IST, UTC
+from bt.data.adjust.engine import Mode
+from bt.data.adjust.factor_fill import check_against_exchange, fill_price_factors
+from bt.data.adjust.prices import PriceBook
+from bt.data.adjust.read import adjusted_eq_eod, events_as_of
 from bt.data.corpactions import factors
 from bt.data.corpactions.ingest import ingest_announcements
 from bt.data.corpactions.store import (
@@ -29,6 +34,8 @@ from bt.data.master.identifiers import Attr
 from bt.data.master.security_master import SecurityMaster
 from bt.data.parsers.corporate_actions import parse_nse_corporate_actions
 from tests.integration.test_core_stack import _dsn
+from tests.unit.adjust.adjust_fixtures import CONFIG as ADJUSTMENT
+from tests.unit.adjust.adjust_fixtures import closes, end_of_day, eod, row
 from tests.unit.corpactions.ca_fixtures import (
     GENSOL,
     GENSOL_EX,
@@ -343,3 +350,104 @@ def test_override_can_enter_an_action_no_feed_reported(
         )
     with pytest.raises(CorporateActionError, match="reason and an author"):
         store.add_override(Override(sid, CaType.BONUS, GENSOL_EX, reason=" ", entered_by="a"))
+
+
+# --- adjustment (P1-10) ----------------------------------------------------------------
+
+
+def test_at03_ril_adjusted_close_depends_on_what_was_known(
+    conn: psycopg.Connection[tuple[Any, ...]],
+    store: CorporateActionStore,
+    securities: dict[str, int],
+) -> None:
+    sid = securities["RELIANCE"]
+    feed = parse_nse_corporate_actions(doc([nse_record("RELIANCE", RIL_ISIN, "Demerger", RIL_EX)]))
+    index = SecurityMaster(conn).identifier_index()
+    ingest_announcements(store, index, feed.announcements, exchange="NSE", first_seen_at=BACKFILL)
+    computed = factors.demerger_factors_preopen(D("2580.00"), D("2841.85"))
+    store.apply_override(
+        Override(
+            security_id=sid,
+            ca_type=CaType.DEMERGER,
+            ex_date=RIL_EX,
+            reason="Special pre-open session 2023-07-20",
+            entered_by="analyst",
+            price_factor=computed.price,
+            share_factor=computed.share,
+            factor_method=computed.method,
+            published_at=PREOPEN_DONE,
+        ),
+        now=BACKFILL,
+    )
+    prices = eod(closes(sid, dt.date(2023, 7, 18), ["2820.00", "2841.85", "2619.80"]))
+
+    def close_on_19th(as_of: dt.date, knowledge_ts: dt.datetime) -> float:
+        table = adjusted_eq_eod(
+            prices, store, as_of=as_of, knowledge_ts=knowledge_ts, mode=Mode.SPLIT_ONLY
+        )
+        value: float = table.column("close").to_pylist()[1]
+        return value
+
+    assert close_on_19th(RIL_EX, PREOPEN_DONE) == pytest.approx(2580.00, abs=0.01)
+    assert close_on_19th(dt.date(2023, 7, 31), end_of_day(dt.date(2023, 7, 31))) == pytest.approx(
+        2580.00, abs=0.01
+    )
+    # Before 09:00 IST nothing is known; until the special session ends, no factor is.
+    assert close_on_19th(RIL_EX, dt.datetime(2023, 7, 20, 8, 59, tzinfo=IST)) == 2841.85
+    assert close_on_19th(RIL_EX, dt.datetime(2023, 7, 20, 9, 30, tzinfo=IST)) == 2841.85
+    # Known, but the series is as of the last cum day.
+    assert close_on_19th(dt.date(2023, 7, 19), end_of_day(RIL_EX)) == 2841.85
+    (event,) = events_as_of(store, knowledge_ts=PREOPEN_DONE, security_id=sid)
+    assert round(D("2841.85") * (event.price_factor or D(0)), 2) == D("2580.00")
+
+
+def test_exchange_check_and_dividend_fill_write_new_versions(
+    conn: psycopg.Connection[tuple[Any, ...]],
+    store: CorporateActionStore,
+    securities: dict[str, int],
+) -> None:
+    sid = securities["GENSOL"]
+    dividend_ex = dt.date(2023, 9, 15)
+    feed = parse_nse_corporate_actions(
+        doc(
+            [GENSOL, nse_record("GENSOL", "INE06H201014", "Dividend - Rs 2 Per Share", dividend_ex)]
+        )
+    )
+    index = SecurityMaster(conn).identifier_index()
+    ingest_announcements(store, index, feed.announcements, exchange="NSE", first_seen_at=BACKFILL)
+    book = PriceBook.from_table(
+        eod(
+            [
+                row(dt.date(2023, 9, 14), sid, "1800.00"),
+                row(dividend_ex, sid, "1795.00", "1800.00"),
+                row(dt.date(2023, 10, 16), sid, "2100.00"),
+                row(GENSOL_EX, sid, "705.00", "700.00"),  # the exchange's adjusted previous close
+            ]
+        ),
+        series=ADJUSTMENT.price_series,
+    )
+
+    (filled,) = fill_price_factors(store, book, ADJUSTMENT).filled
+    assert (filled.version, filled.record.ca_type) == (2, CaType.DIVIDEND)
+    assert filled.record.price_factor == D("0.99888888888889")  # (1800 - 2) / 1800 at 14 places
+    report = check_against_exchange(store, book, ADJUSTMENT)
+    (confirmed,) = report.confirmed
+    assert (confirmed.version, confirmed.record.factor_status) == (2, "verified")
+    assert "= 0.333333, expected 0.333333" in (confirmed.record.note or "")
+
+    # Both passes are idempotent, and the versions are what the database returns.
+    assert fill_price_factors(store, book, ADJUSTMENT).filled == []
+    assert check_against_exchange(store, book, ADJUSTMENT).unchanged == 1
+    current = {ca.record.ca_type: ca for ca in store.current(sid)}
+    assert current[CaType.BONUS] == confirmed
+    assert current[CaType.DIVIDEND] == filled
+    assert [ca.version for ca in store.history(confirmed.ca_id)] == [1, 2]
+
+    fully = adjusted_eq_eod(
+        eod([row(dt.date(2023, 9, 14), sid, "1800.00"), row(GENSOL_EX, sid, "705.00", "700.00")]),
+        store,
+        as_of=GENSOL_EX,
+        knowledge_ts=end_of_day(GENSOL_EX),
+        mode=Mode.SPLIT_DIV,
+    )
+    assert fully.column("close").to_pylist()[0] == pytest.approx((1800 - 2) / 3)

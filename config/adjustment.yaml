@@ -1,0 +1,22 @@
+# Price adjustment for corporate actions (spec 02 s6.2 to s6.5; ticket P1-10).
+
+exchange_check:
+  # The exchange's previous close on the ex-date is already adjusted for these types, so
+  # previous close / last cum close shows the factor the exchange applied (spec 02 s6.2
+  # step 3). UNVERIFIED for rights and dividends: they are not judged by this check.
+  types: [SPLIT, CONSOLIDATION, BONUS]
+  relative_tolerance: 0.001       # build plan P1-10: within 0.1%
+  tick_inr: 0.05                  # an adjusted previous close is rounded to the tick
+
+cum_close:
+  # A dividend or rights factor needs the close of the last cum day. A close older than
+  # this many calendar days (a suspended stock) is not used; the action stays unfilled.
+  max_age_days: 10
+
+# Series that make up a security's price history, per exchange. An exchange not listed
+# here uses every series (BSE groups are not identity).
+price_series:
+  NSE: [EQ, BE, BZ, SM, ST, SZ]
+
+# Where a price is taken from when a security trades on both exchanges.
+exchange_priority: [NSE, BSE]

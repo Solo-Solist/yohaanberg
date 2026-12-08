@@ -52,6 +52,7 @@ uv run python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to
 ```
 
 - Corporate actions: `bt/data/corpactions/`. Feed ingest is `uv run python -m bt.jobs.ingest_corporate_actions --from 2023-07-01 --to 2023-10-31` (Indian IP, Postgres, populated security master). Records are versioned: change one through `CorporateActionStore.revise` or an override (`add_override` then `apply_override`), never with SQL. Read with `as_of(system_ts, knowledge_ts)`.
+- Adjusted prices and returns: `bt/data/adjust/`. Read adjusted prices with `adjusted_eq_eod(eq_eod, store, as_of=, knowledge_ts=, mode=)`; both times are required. For backtests prefer raw prices with `total_returns`. Order on new data: `fill_price_factors`, `check_against_exchange`, then `materialise`. Tolerances and the series that make up a price history are in `config/adjustment.yaml`.
 - F&O contract master: `bt/data/master/fo_contract.py`. Ingest sessions in date order with `FoContractMaster.ingest_day`; it returns the `contract_id` of every row. Never key anything on the exchange token.
 - Unverified file-format facts (F&O instrument codes, volume unit, BSE switch date) are in `config/sources.yaml` under `formats` and `routing`; change them there when a real file says otherwise.
 

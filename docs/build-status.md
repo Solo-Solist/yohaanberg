@@ -29,9 +29,10 @@ Plan: `docs/spec/14-build-plan.md`. Decisions: `docs/spec/00-README.md` and `doc
 | P1-07 F&O bhavcopy, legacy and UDiFF | Code done; real-file check pending | Fixtures follow the Nifty revision of November 2024 (NSE circular 143/2024): lots 25/75 and expiries per contract in `tests/unit/data/test_fo_bhavcopy.py`, lot history and AT-13 in `tests/integration/test_fo_contract_master.py`. Real files: `python -m bt.jobs.check_fo_bhavcopy --from 2024-11-19 --to 2024-12-27 --all` and `--from 2010-01-04 --to 2024-07-05 --days 20` |
 | P1-08 BSE bhavcopy | Code done; real-file check pending | Synthetic: BSE-only names appear in the session's universe (`test_bse_only_names_are_in_the_days_universe`), attach by ISIN or scrip code, `tests/integration/test_security_master.py`. Real files: `python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to 2024-07-19 --overlap` |
 | P1-09 Corporate actions ingest | Code done; real-feed check pending | Fixtures: Gensol 2:1 bonus (2023-10-17), Kotak split (2026-01-14, across the ISIN change) and RIL/JFS demerger (2023-07-20) present with correct dates in `tests/integration/test_corporate_actions.py`; versions, two-time reads (AT-03) and overrides in the same file. BSE fetch not wired (endpoint unverified). Real feed: `python -m bt.jobs.ingest_corporate_actions --from 2023-07-01 --to 2023-10-31` after the security master is populated |
-| P1-10 to P1-21 | Not started | |
+| P1-10 Adjustment engine | Code done; real-data check pending; no job yet | RIL/JFS: close of 2023-07-19 adjusts to 2580.00 with the factor 2580/2841.85, and stays 2841.85 for a knowledge time before the special session ended (`test_at03_*` in `tests/unit/adjust/test_engine.py` and `tests/integration/test_corporate_actions.py`). Factor check against the exchange's adjusted previous close within 0.1% or one tick: `tests/unit/adjust/test_factor_fill.py`. Total returns: `test_returns.py`. On real prices the check runs with the backfill (P1-20) |
+| P1-11 to P1-21 | Not started | |
 
-Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md` (P1-01 to P1-05) `docs/adr/0024-p1-delivery-fo-bse-choices.md` (P1-06 to P1-08) and `docs/adr/0025-p1-corporate-actions-choices.md` (P1-09).
+Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md` (P1-01 to P1-05) `docs/adr/0024-p1-delivery-fo-bse-choices.md` (P1-06 to P1-08) `docs/adr/0025-p1-corporate-actions-choices.md` (P1-09) and `docs/adr/0026-p1-adjustment-engine-choices.md` (P1-10).
 
 ## Needs the user
 
@@ -43,4 +44,4 @@ Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spi
 
 ## Next
 
-P1-10 adjustment engine (dividend and rights factors from the last cum close, total-return series, RIL/JFS 2580/2841.85). Populating the security master from history, and keying F&O contracts by `underlying_security_id`, wait for real files.
+P1-11 delisting returns, then P1-12 index membership history. Populating the security master from history, and keying F&O contracts by `underlying_security_id`, wait for real files.
