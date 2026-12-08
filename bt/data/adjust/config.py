@@ -30,9 +30,25 @@ class CumClose(ConfigModel):
     max_age_days: PositiveInt
 
 
+_Return = Annotated[float, Field(ge=-1, le=0)]
+
+
+class DelistingConfig(ConfigModel):
+    replacement_return: _Return
+    sensitivity_return: _Return
+    extinguished_return: _Return
+    merger_unvalued_return: _Return
+    acquirer_price_max_days: PositiveInt
+    presumed_after_days: PositiveInt
+
+    def decimal(self, name: str) -> Decimal:
+        return Decimal(str(getattr(self, name)))
+
+
 class AdjustmentConfig(ConfigModel):
     exchange_check: ExchangeCheck
     cum_close: CumClose
+    delisting: DelistingConfig
     price_series: dict[str, Annotated[tuple[str, ...], Field(min_length=1)]]
     exchange_priority: Annotated[tuple[str, ...], Field(min_length=1)]
 

@@ -17,6 +17,7 @@ from pathlib import Path
 import pyarrow as pa
 
 from bt.common.hashing import sha256_file
+from bt.data.adjust.delisting import TerminalEvent
 from bt.data.adjust.engine import Event, Mode, adjust_table
 from bt.data.adjust.prices import PriceBook
 from bt.data.adjust.returns import total_return_table, total_returns
@@ -63,6 +64,7 @@ def materialise(
     knowledge_ts: dt.datetime,
     price_series: Mapping[str, Sequence[str]] | None = None,
     sessions: Mapping[str, Sequence[dt.date]] | None = None,
+    terminal: Mapping[int, TerminalEvent] | None = None,
     modes: Sequence[Mode] = (Mode.SPLIT_ONLY, Mode.SPLIT_DIV),
 ) -> list[DerivedFile]:
     """Write the adjusted series for each mode and the total returns of one release."""
@@ -76,7 +78,7 @@ def materialise(
         for mode in modes
     ]
     book = PriceBook.from_table(eq_eod, series=price_series)
-    returns = total_returns(book, known, sessions=sessions)
+    returns = total_returns(book, known, sessions=sessions, terminal=terminal)
     files.append(
         _write_once(
             "total_return",

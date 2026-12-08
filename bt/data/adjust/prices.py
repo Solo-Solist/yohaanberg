@@ -96,6 +96,31 @@ class PriceBook:
         i = bisect.bisect_left(self._dates.get(key, []), day)
         return self._bars[key][i - 1] if i > 0 else None
 
+    def first_on_or_after(
+        self, security_id: int, day: dt.date, priority: Sequence[str]
+    ) -> tuple[str, Bar] | None:
+        """The earliest bar on or after ``day``; ``priority`` breaks a tie between exchanges."""
+        best: tuple[str, Bar] | None = None
+        for exchange in priority:
+            key = (exchange, security_id)
+            dates = self._dates.get(key, [])
+            i = bisect.bisect_left(dates, day)
+            if i < len(dates) and (best is None or dates[i] < best[1].trade_date):
+                best = (exchange, self._bars[key][i])
+        return best
+
+    def last_bar(self, security_id: int, priority: Sequence[str]) -> tuple[str, Bar] | None:
+        """The latest bar on any exchange; ``priority`` breaks a tie."""
+        best: tuple[str, Bar] | None = None
+        for exchange in priority:
+            bars = self._bars.get((exchange, security_id))
+            if bars and (best is None or bars[-1].trade_date > best[1].trade_date):
+                best = (exchange, bars[-1])
+        return best
+
+    def security_ids(self) -> list[int]:
+        return sorted({security_id for _, security_id in self._bars})
+
     def around(self, security_id: int, ex_date: dt.date, priority: Sequence[str]) -> Around | None:
         """Cum and ex bars from the first exchange in ``priority`` that has both.
 

@@ -30,9 +30,10 @@ Plan: `docs/spec/14-build-plan.md`. Decisions: `docs/spec/00-README.md` and `doc
 | P1-08 BSE bhavcopy | Code done; real-file check pending | Synthetic: BSE-only names appear in the session's universe (`test_bse_only_names_are_in_the_days_universe`), attach by ISIN or scrip code, `tests/integration/test_security_master.py`. Real files: `python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to 2024-07-19 --overlap` |
 | P1-09 Corporate actions ingest | Code done; real-feed check pending | Fixtures: Gensol 2:1 bonus (2023-10-17), Kotak split (2026-01-14, across the ISIN change) and RIL/JFS demerger (2023-07-20) present with correct dates in `tests/integration/test_corporate_actions.py`; versions, two-time reads (AT-03) and overrides in the same file. BSE fetch not wired (endpoint unverified). Real feed: `python -m bt.jobs.ingest_corporate_actions --from 2023-07-01 --to 2023-10-31` after the security master is populated |
 | P1-10 Adjustment engine | Code done; real-data check pending; no job yet | RIL/JFS: close of 2023-07-19 adjusts to 2580.00 with the factor 2580/2841.85, and stays 2841.85 for a knowledge time before the special session ended (`test_at03_*` in `tests/unit/adjust/test_engine.py` and `tests/integration/test_corporate_actions.py`). Factor check against the exchange's adjusted previous close within 0.1% or one tick: `tests/unit/adjust/test_factor_fill.py`. Total returns: `test_returns.py`. On real prices the check runs with the backfill (P1-20) |
-| P1-11 to P1-21 | Not started | |
+| P1-11 Delisting returns | Code done; no source of delisting records yet | AT-12: compulsory delisting with no exit price gets -0.55, with the -1.0 sensitivity next to it. P5 at the data level: every security that stopped trading gets a terminal value, also with no record (`test_every_stopped_security_gets_a_terminal_value_and_holdings_can_be_audited`, property test). Exit price, merger consideration with carry into the acquirer, extinguished equity: `tests/unit/adjust/test_delisting.py`; versioned records: `tests/integration/test_delisting.py`. The backtest half of P5 comes with the backtester |
+| P1-12 to P1-21 | Not started | |
 
-Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md` (P1-01 to P1-05) `docs/adr/0024-p1-delivery-fo-bse-choices.md` (P1-06 to P1-08) `docs/adr/0025-p1-corporate-actions-choices.md` (P1-09) and `docs/adr/0026-p1-adjustment-engine-choices.md` (P1-10).
+Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md` (P1-01 to P1-05) `docs/adr/0024-p1-delivery-fo-bse-choices.md` (P1-06 to P1-08) `docs/adr/0025-p1-corporate-actions-choices.md` (P1-09) `docs/adr/0026-p1-adjustment-engine-choices.md` (P1-10) and `docs/adr/0027-p1-delisting-returns-choices.md` (P1-11).
 
 ## Needs the user
 
@@ -40,8 +41,9 @@ Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spi
 - Running `scripts/secrets-init.sh` on the machine that will hold the age key (finishes P0-07).
 - An Indian egress IP to run the `check_cm_bhavcopy`, `check_fo_bhavcopy` and `ingest_corporate_actions` commands above and, later, the backfill (P1-20). Until then no real exchange file or feed has been parsed.
 - A bucket and AWS credentials if RAW should live on S3 (optional; local disk is the default).
+- A source for delisting records (exchange lists, exit prices, merger swap ratios): exchange archives or a vendor. Without one, stopped securities get the -55% replacement return.
 - Open decisions from the spec: long-short or long-only, target capital, legal entity, licensed NSE feed timing, PIT fundamentals vendor, options in year one.
 
 ## Next
 
-P1-11 delisting returns, then P1-12 index membership history. Populating the security master from history, and keying F&O contracts by `underlying_security_id`, wait for real files.
+P1-12 index membership history. Populating the security master from history, and keying F&O contracts by `underlying_security_id`, wait for real files.

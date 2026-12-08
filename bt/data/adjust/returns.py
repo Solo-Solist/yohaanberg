@@ -11,7 +11,10 @@ For a security on session ``t`` with its previous traded session ``p``::
 
 A return is a realised quantity: it uses every usable action, whenever this system learned
 of it. When the security missed sessions, the return spans the gap and ``stale_days`` says
-how many sessions it missed. Delisting returns are added by P1-11.
+how many sessions it missed.
+
+A delisting return (``bt.data.adjust.delisting``) is stored next to the last daily return,
+never inside it. Panels combine the two with ``combined_return``.
 """
 
 from __future__ import annotations
@@ -21,11 +24,12 @@ import datetime as dt
 import itertools
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 import pyarrow as pa
 
+from bt.data.adjust.delisting import TerminalEvent
 from bt.data.adjust.engine import DIVIDEND_TYPES, ONE, Event
 from bt.data.adjust.prices import PriceBook
 from bt.data.corpactions.subject import CaType
@@ -48,6 +52,10 @@ class ReturnRow:
     cash: Decimal  # D
     carved_value: Decimal  # C
     rights_factor: Decimal  # Q
+    # Set on the last session of a security that stopped trading for good.
+    delist_return: float | None = None
+    delist_floor_return: float | None = None  # the -100% sensitivity where it applies
+    delist_method: str | None = None
 
 
 @dataclass(slots=True)
@@ -94,10 +102,13 @@ def total_returns(
     events: Iterable[Event],
     *,
     sessions: Mapping[str, Sequence[dt.date]] | None = None,
+    terminal: Mapping[int, TerminalEvent] | None = None,
 ) -> ReturnsResult:
     """Returns for every ``(exchange, security)`` series of ``book``.
 
     ``sessions`` maps an exchange to its sorted trading sessions, for ``stale_days``.
+    ``terminal`` puts each delisting return on the row of the security's last trade, on
+    every exchange that traded it that day.
     """
     by_security: dict[int, list[Event]] = defaultdict(list)
     for event in events:
@@ -164,8 +175,23 @@ def total_returns(
                     interval.rights,
                 )
             )
+        ending = (terminal or {}).get(security_id)
+        if ending is not None and bars[-1].trade_date == ending.last_trade_date:
+            result.rows[-1] = replace(
+                result.rows[-1],
+                delist_return=float(ending.delist_return),
+                delist_floor_return=float(ending.floor_return),
+                delist_method=ending.method.value,
+            )
     result.skipped = sorted(skipped.values(), key=lambda e: (e.security_id, e.ex_date))
     return result
+
+
+def combined_return(ret: float | None, delist_return: float | None) -> float | None:
+    """The last return with the delisting value: ``(1 + R) * (1 + delist) - 1`` (spec 02 s6.5)."""
+    if delist_return is None:
+        return ret
+    return (1.0 + (ret or 0.0)) * (1.0 + delist_return) - 1.0
 
 
 TOTAL_RETURN_SCHEMA = pa.schema(
@@ -182,6 +208,9 @@ TOTAL_RETURN_SCHEMA = pa.schema(
         pa.field("cash", pa.float64(), nullable=False),
         pa.field("carved_value", pa.float64(), nullable=False),
         pa.field("rights_factor", pa.float64(), nullable=False),
+        pa.field("delist_return", pa.float64()),
+        pa.field("delist_floor_return", pa.float64()),
+        pa.field("delist_method", pa.string()),
     ]
 )
 
@@ -202,5 +231,8 @@ def total_return_table(rows: Sequence[ReturnRow]) -> pa.Table:
         "cash": [float(r.cash) for r in ordered],
         "carved_value": [float(r.carved_value) for r in ordered],
         "rights_factor": [float(r.rights_factor) for r in ordered],
+        "delist_return": [r.delist_return for r in ordered],
+        "delist_floor_return": [r.delist_floor_return for r in ordered],
+        "delist_method": [r.delist_method for r in ordered],
     }
     return pa.Table.from_pydict(columns, schema=TOTAL_RETURN_SCHEMA)

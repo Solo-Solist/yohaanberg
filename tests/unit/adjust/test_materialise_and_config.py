@@ -9,6 +9,7 @@ import pytest
 from bt.common.errors import ConfigError
 from bt.common.hashing import sha256_file
 from bt.data.adjust.config import load_adjustment
+from bt.data.adjust.delisting import Delisting, TerminalKind, terminal_events
 from bt.data.adjust.engine import EQ_ADJUSTED_SCHEMA, Mode
 from bt.data.adjust.materialise import (
     DerivedFile,
@@ -16,6 +17,7 @@ from bt.data.adjust.materialise import (
     materialise,
     total_return_path,
 )
+from bt.data.adjust.prices import PriceBook
 from bt.data.adjust.returns import TOTAL_RETURN_SCHEMA
 from bt.data.corpactions.subject import CaType
 from tests.conftest import CONFIG_DIR
@@ -79,12 +81,43 @@ def test_release_files_are_written_once_under_the_derived_layout(tmp_path: Path)
         run(tmp_path)
 
 
+def test_release_returns_carry_the_delisting_value(tmp_path: Path) -> None:
+    table = eod(closes(7, START, ["100.00", "90.00"]))
+    book = PriceBook.from_table(table)
+    record = Delisting(
+        security_id=7,
+        kind=TerminalKind.COMP_DELIST,
+        effective_date=EX + dt.timedelta(days=30),
+        published_at=end_of_day(EX),
+        entered_by="analyst",
+    )
+    report = terminal_events([record], book, CONFIG, data_end=dt.date(2026, 12, 4))
+    files = materialise(
+        tmp_path,
+        "r43",
+        table,
+        [],
+        as_of=EX,
+        knowledge_ts=end_of_day(EX),
+        terminal=report.events,
+        modes=(),
+    )
+    (only,) = files
+    returns = pq.read_table(only.path)
+    assert returns.column("delist_return").to_pylist() == [None, -0.55]
+    assert returns.column("delist_floor_return").to_pylist() == [None, -1.0]
+    assert returns.column("delist_method").to_pylist() == [None, "REPLACEMENT"]
+
+
 def test_real_config_file_loads() -> None:
     assert CONFIG.exchange_check.types == (CaType.SPLIT, CaType.CONSOLIDATION, CaType.BONUS)
     assert (CONFIG.exchange_check.tolerance, CONFIG.exchange_check.tick) == (D("0.001"), D("0.05"))
     assert CONFIG.cum_close.max_age_days == 10
     assert CONFIG.price_series == {"NSE": ("EQ", "BE", "BZ", "SM", "ST", "SZ")}
     assert CONFIG.exchange_priority == ("NSE", "BSE")
+    assert CONFIG.delisting.decimal("replacement_return") == D("-0.55")
+    assert CONFIG.delisting.sensitivity_return == -1.0
+    assert CONFIG.delisting.merger_unvalued_return == 0.0
 
 
 @pytest.mark.parametrize(
@@ -104,6 +137,9 @@ def test_real_config_file_loads() -> None:
         ("max_age_days: 10", "max_age_days: 0", "cum_close.max_age_days"),
         ("exchange_priority: [NSE, BSE]", "exchange_priority: []", "exchange_priority"),
         ("exchange_priority: [NSE, BSE]", "exchange_priorty: [NSE]", "exchange_priorty"),
+        ("replacement_return: -0.55", "replacement_return: 0.55", "delisting.replacement_return"),
+        ("replacement_return: -0.55", "replacement_return: -1.5", "delisting.replacement_return"),
+        ("presumed_after_days: 180", "presumed_after_days: -1", "delisting.presumed_after_days"),
     ],
 )
 def test_bad_config_fails_with_the_field(tmp_path: Path, old: str, new: str, field: str) -> None:
