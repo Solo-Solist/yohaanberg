@@ -11,7 +11,7 @@ from decimal import Decimal
 
 import pytest
 
-from bt.data.parsers import cm_bhavcopy
+from bt.data.parsers import cm_bhavcopy, common
 from bt.data.parsers.cm_bhavcopy import (
     BhavcopyFormatError,
     CmFormat,
@@ -240,7 +240,7 @@ def test_archive_problems_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         archive.writestr("folder/a.csv", text)
     assert parse_cm_legacy(with_dir.getvalue(), DAY).reconciles
 
-    monkeypatch.setattr(cm_bhavcopy, "MAX_UNCOMPRESSED_BYTES", 100)
+    monkeypatch.setattr(common, "MAX_UNCOMPRESSED_BYTES", 100)
     with pytest.raises(BhavcopyFormatError, match="would unpack to"):
         parse_cm_legacy(zipped("a.csv", text), DAY)
     with pytest.raises(BhavcopyFormatError, match="exceeds the size limit"):

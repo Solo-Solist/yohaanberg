@@ -4,11 +4,14 @@ Run from the Indian egress IP; the archive is not reachable from CI.
 
     python -m bt.jobs.check_cm_bhavcopy --from 2010-01-04 --to 2024-07-05 --days 20
     python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-05 --overlap
+    python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-12 --delivery
 
 The first form picks random regular sessions (seeded, so a run can be repeated), fetches
 each file into RAW through the polite client, parses it with the routed parser and checks
 that every source line is accounted for. ``--overlap`` parses both formats for each
-session in the range and compares them field by field. Exit status 1 if any day fails.
+session in the range and compares them field by field. ``--delivery`` checks the full
+bhavcopy with delivery against the routed bhavcopy for each session, which also settles
+the UDiFF turnover unit (AT-02). Exit status 1 if any day fails.
 """
 
 from __future__ import annotations
@@ -27,13 +30,15 @@ from bt.common.settings import Settings, get_settings
 from bt.data.connectors.config import SourcesConfig, load_sources
 from bt.data.connectors.fetch import FetchStatus, fetch_to_raw
 from bt.data.connectors.http import PoliteClient
+from bt.data.parsers import cm_delivery
 from bt.data.parsers.cm_bhavcopy import (
     CmFormat,
     ParseResult,
     parse_cm_bhavcopy,
     route_cm_format,
 )
-from bt.data.quality.reconcile import compare_formats
+from bt.data.parsers.cm_delivery import DeliveryResult, parse_cm_delivery
+from bt.data.quality.reconcile import FormatComparison, compare_formats, compare_rows
 from bt.data.store import open_raw_store
 from bt.data.store.raw import RawStore
 
@@ -88,32 +93,79 @@ def _load(
     return result, check
 
 
+def _load_delivery(
+    client: PoliteClient, store: RawStore, config: SourcesConfig, day: dt.date
+) -> tuple[DeliveryResult | None, DayCheck]:
+    source = cm_delivery.SOURCE
+    try:
+        fetched = fetch_to_raw(client, store, config, source=source, business_date=day)
+        if fetched.document is None or fetched.status is FetchStatus.STALE_COPY:
+            detail = f"fetch {fetched.status.value}: {fetched.detail or fetched.http_status}"
+            return None, DayCheck(day.isoformat(), source, False, detail)
+        result = parse_cm_delivery(store.read(fetched.document), day)
+    except BTError as exc:
+        return None, DayCheck(day.isoformat(), source, False, f"{type(exc).__name__}: {exc}")
+    detail = (
+        f"with_delivery={result.stats['with_delivery']} "
+        f"deliv_pct_inconsistent={result.stats['deliv_pct_inconsistent']}"
+    )
+    check = DayCheck(
+        trade_date=day.isoformat(),
+        source=source,
+        ok=result.reconciles,
+        detail=detail,
+        source_rows=result.source_rows,
+        rows=len(result.rows),
+        quarantined=len(result.quarantined),
+        duplicates_dropped=result.duplicates_dropped,
+        sha256=fetched.document.sha256,
+    )
+    return result, check
+
+
+def _comparison(day: dt.date, label: str, report: FormatComparison, names: str) -> DayCheck:
+    left, right = names.split("/")
+    detail = (
+        f"common={report.common} match_rate={report.match_rate:.6f} "
+        f"only_{left}={len(report.only_left)} only_{right}={len(report.only_right)} "
+        f"by_field={report.by_field}"
+    )
+    return DayCheck(day.isoformat(), label, report.identical, detail)
+
+
 def run(
     client: PoliteClient,
     store: RawStore,
     config: SourcesConfig,
     sessions: Sequence[dt.date],
     *,
-    overlap: bool,
+    overlap: bool = False,
+    delivery: bool = False,
 ) -> list[DayCheck]:
     checks: list[DayCheck] = []
     for day in sessions:
+        routed = route_cm_format(day, config.routing.cm_udiff_switch_date)
+        if delivery:
+            bhavcopy, bhavcopy_check = _load(client, store, config, routed, day)
+            full, full_check = _load_delivery(client, store, config, day)
+            checks += [bhavcopy_check, full_check]
+            if bhavcopy is not None and full is not None:
+                report = compare_rows(
+                    bhavcopy.by_key(),
+                    full.eod_rows(),
+                    turnover_abs_tol=cm_delivery.TURNOVER_RESOLUTION_INR,
+                )
+                checks.append(_comparison(day, "BHAVCOPY_VS_DELIVERY", report, "bhavcopy/delivery"))
+            continue
         if not overlap:
-            source = route_cm_format(day, config.routing.cm_udiff_switch_date)
-            checks.append(_load(client, store, config, source, day)[1])
+            checks.append(_load(client, store, config, routed, day)[1])
             continue
         legacy, legacy_check = _load(client, store, config, CmFormat.LEGACY, day)
         udiff, udiff_check = _load(client, store, config, CmFormat.UDIFF, day)
         checks += [legacy_check, udiff_check]
-        if legacy is None or udiff is None:
-            continue
-        report = compare_formats(legacy, udiff)
-        detail = (
-            f"common={report.common} match_rate={report.match_rate:.6f} "
-            f"only_legacy={len(report.only_left)} only_udiff={len(report.only_right)} "
-            f"by_field={report.by_field}"
-        )
-        checks.append(DayCheck(day.isoformat(), "LEGACY_VS_UDIFF", report.identical, detail))
+        if legacy is not None and udiff is not None:
+            report = compare_formats(legacy, udiff)
+            checks.append(_comparison(day, "LEGACY_VS_UDIFF", report, "legacy/udiff"))
     for check in checks:
         log.info("cm_bhavcopy.check", **asdict(check))
     return checks
@@ -125,19 +177,28 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
     parser.add_argument("--to", dest="end", type=dt.date.fromisoformat, required=True)
     parser.add_argument("--days", type=int, default=20)
     parser.add_argument("--seed", type=int, default=20240705)
-    parser.add_argument("--overlap", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--overlap", action="store_true")
+    mode.add_argument("--delivery", action="store_true")
     args = parser.parse_args(argv)
 
     settings = settings or get_settings()
     configure_logging(level=settings.log_level, json=settings.log_json)
     config = load_sources(settings.config_dir)
     calendar = TradingCalendar.from_seed(settings.config_dir / "calendars", "NSE")
-    if args.overlap:
+    if args.overlap or args.delivery:
         sessions = list(calendar.sessions_in_range(args.start, args.end, regular_only=True))
     else:
         sessions = sample_sessions(calendar, args.start, args.end, args.days, args.seed)
     with PoliteClient(config) as client:
-        checks = run(client, open_raw_store(settings), config, sessions, overlap=args.overlap)
+        checks = run(
+            client,
+            open_raw_store(settings),
+            config,
+            sessions,
+            overlap=args.overlap,
+            delivery=args.delivery,
+        )
     failed = [c for c in checks if not c.ok]
     log.info(
         "cm_bhavcopy.check.summary", days=len(sessions), checks=len(checks), failed=len(failed)

@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -51,26 +51,38 @@ class FormatComparison:
         return not (self.only_left or self.only_right or self.mismatches)
 
 
-def _turnover_agrees(left: Decimal, right: Decimal, rel_tol: Decimal) -> bool:
+def _turnover_agrees(left: Decimal, right: Decimal, rel_tol: Decimal, abs_tol: Decimal) -> bool:
     if left == right:
         return True
     scale = max(abs(left), abs(right))
-    return abs(left - right) <= rel_tol * scale
+    return abs(left - right) <= max(rel_tol * scale, abs_tol)
 
 
 def compare_formats(
     left: ParseResult, right: ParseResult, *, turnover_rel_tol: Decimal = Decimal("0.001")
 ) -> FormatComparison:
-    """Compare two parses of one session key by key.
-
-    Prices, volume, trades and ISIN must be equal. Turnover may differ by ``turnover_rel_tol``
-    (0.1% by default, the AT-02 tolerance): the two files round it differently. A value that
-    is absent on one side (``None``) is not a mismatch: the oldest legacy files carry
-    neither ISIN nor trade counts.
-    """
+    """Compare two parses of one session key by key (legacy vs UDiFF)."""
     if left.trade_date != right.trade_date:
         raise ValueError(f"different sessions: {left.trade_date} vs {right.trade_date}")
-    a, b = left.by_key(), right.by_key()
+    return compare_rows(left.by_key(), right.by_key(), turnover_rel_tol=turnover_rel_tol)
+
+
+def compare_rows(
+    a: Mapping[tuple[str, str], EqEodRow],
+    b: Mapping[tuple[str, str], EqEodRow],
+    *,
+    turnover_rel_tol: Decimal = Decimal("0.001"),
+    turnover_abs_tol: Decimal = Decimal(0),
+) -> FormatComparison:
+    """Compare two sets of rows for one session, keyed by ``(symbol, series)``.
+
+    Prices, volume, trades and ISIN must be equal. Turnover may differ by ``turnover_rel_tol``
+    (0.1% by default, the AT-02 tolerance): the files round it differently, and
+    ``TURNOVER_LACS`` carries only two decimals of a lakh. A value that is absent on one
+    side (``None``) is not a mismatch: the oldest legacy files carry neither ISIN nor trade
+    counts, and the delivery file has no ISIN. ``turnover_abs_tol`` absorbs the resolution
+    of a coarser source: ``TURNOVER_LACS`` has two decimals, so pass half of 0.01 lakh.
+    """
     mismatches: list[FieldMismatch] = []
     for key in sorted(a.keys() & b.keys()):
         la, rb = a[key], b[key]
@@ -78,7 +90,9 @@ def compare_formats(
             lv, rv = getattr(la, name), getattr(rb, name)
             if lv is not None and rv is not None and lv != rv:
                 mismatches.append(FieldMismatch(key[0], key[1], name, lv, rv))
-        if not _turnover_agrees(la.turnover_inr, rb.turnover_inr, turnover_rel_tol):
+        if not _turnover_agrees(
+            la.turnover_inr, rb.turnover_inr, turnover_rel_tol, turnover_abs_tol
+        ):
             mismatches.append(
                 FieldMismatch(key[0], key[1], "turnover_inr", la.turnover_inr, rb.turnover_inr)
             )

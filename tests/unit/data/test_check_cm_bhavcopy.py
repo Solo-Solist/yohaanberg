@@ -14,22 +14,39 @@ from bt.data.connectors.http import HttpxTransport, PoliteClient
 from bt.data.store.raw import LocalBackend, LocalCatalog, RawStore
 from bt.jobs import check_cm_bhavcopy as job
 from tests.conftest import CONFIG_DIR
-from tests.unit.data.bhavcopy_fixtures import legacy_csv, synthetic_day, udiff_csv, zipped
+from tests.unit.data.bhavcopy_fixtures import (
+    Truth,
+    delivery_csv,
+    legacy_csv,
+    synthetic_day,
+    udiff_csv,
+    zipped,
+)
 
 CONFIG = load_sources(CONFIG_DIR)
+
+
+def _day(day: dt.date) -> list[Truth]:
+    return synthetic_day(seed=day.toordinal(), count=25)
 
 
 def archive(request: httpx.Request) -> httpx.Response:
     """A stand-in for the static archive, serving synthetic files by URL."""
     name = request.url.path.rsplit("/", 1)[-1]
+    if name.startswith("sec_bhavdata_full_"):
+        day = dt.datetime.strptime(name[18:26], "%d%m%Y").date()  # noqa: DTZ007
+        if day == dt.date(2024, 7, 10):  # holiday request answered with the previous file
+            day = dt.date(2024, 7, 9)
+        truths = _day(day)
+        return httpx.Response(200, content=delivery_csv(day, truths).encode())
     if name.startswith("cm"):  # cm05JUL2024bhav.csv.zip
         day = dt.datetime.strptime(name[2:11], "%d%b%Y").date()  # noqa: DTZ007
         if day == dt.date(2024, 7, 3):
             return httpx.Response(404)
-        truths = synthetic_day(seed=day.toordinal(), count=25)
+        truths = _day(day)
         return httpx.Response(200, content=zipped(name[:-4], legacy_csv(day, truths)))
     day = dt.datetime.strptime(name.split("_")[6], "%Y%m%d").date()  # noqa: DTZ007
-    truths = synthetic_day(seed=day.toordinal(), count=25)
+    truths = _day(day)
     if day == dt.date(2024, 7, 2):
         truths = truths[:-1]  # UDiFF file misses one row that day
     if day == dt.date(2024, 7, 4):
@@ -95,3 +112,20 @@ def test_main_exit_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert job.main(good, settings) == 0
     assert job.main(["--from", "2024-07-01", "--to", "2024-07-02", "--overlap"], settings) == 1
     assert job.main(["--from", "2024-07-06", "--to", "2024-07-07"], settings) == 1  # weekend
+
+
+def test_delivery_run_checks_units_and_catches_a_stale_copy(tmp_path: Path) -> None:
+    days = [dt.date(2024, 7, 8), dt.date(2024, 7, 9), dt.date(2024, 7, 10)]
+    checks = job.run(client(), store(tmp_path), CONFIG, days, delivery=True)
+    by = {(c.trade_date, c.source): c for c in checks}
+
+    assert by[("2024-07-08", "NSE_SEC_BHAVDATA")].ok
+    assert "with_delivery=" in by[("2024-07-08", "NSE_SEC_BHAVDATA")].detail
+    compared = by[("2024-07-08", "BHAVCOPY_VS_DELIVERY")]
+    assert compared.ok
+    assert "match_rate=1.000000" in compared.detail
+    # 2024-07-10: the archive served 2024-07-09's file again.
+    stale = by[("2024-07-10", "NSE_SEC_BHAVDATA")]
+    assert not stale.ok
+    assert stale.detail == "fetch STALE_COPY: same bytes as 2024-07-09"
+    assert ("2024-07-10", "BHAVCOPY_VS_DELIVERY") not in by

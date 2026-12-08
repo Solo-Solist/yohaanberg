@@ -155,3 +155,40 @@ def zipped(name: str, text: str | bytes) -> bytes:
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(zipfile.ZipInfo(name, date_time=(2024, 7, 8, 18, 0, 0)), text)
     return buffer.getvalue()
+
+
+DELIVERY_HEADER = (
+    "SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, "
+    "CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER"
+)
+NO_DELIVERY_SERIES = frozenset({"BZ"})  # synthetic choice: these rows carry "-" placeholders
+
+
+def delivered_qty(t: Truth) -> int:
+    """A deterministic delivered quantity between 20% and 100% of volume."""
+    return max(1, t.volume * (20 + t.trades % 81) // 100)
+
+
+def delivery_pct(t: Truth) -> Decimal:
+    return (Decimal(delivered_qty(t)) * 100 / t.volume).quantize(Decimal("0.01"))
+
+
+def vwap(t: Truth) -> Decimal:
+    return (t.turnover / t.volume).quantize(Decimal("0.01"))
+
+
+def delivery_line(day: dt.date, t: Truth) -> str:
+    stamp = f"{day.day:02d}-{_MONTHS[day.month - 1].capitalize()}-{day.year}"
+    has_delivery = t.series not in NO_DELIVERY_SERIES
+    fields = [
+        t.symbol, t.series, stamp, str(t.prev_close), str(t.open), str(t.high), str(t.low),
+        str(t.last), str(t.close), str(vwap(t)), str(t.volume),
+        str((t.turnover / 100000).quantize(Decimal("0.01"))), str(t.trades),
+        str(delivered_qty(t)) if has_delivery else "-",
+        str(delivery_pct(t)) if has_delivery else "-",
+    ]  # fmt: skip
+    return ", ".join(fields)  # the real file puts a space after every comma
+
+
+def delivery_csv(day: dt.date, truths: list[Truth]) -> str:
+    return "\n".join([DELIVERY_HEADER, *(delivery_line(day, t) for t in truths)]) + "\n"

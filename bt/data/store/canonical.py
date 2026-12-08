@@ -7,7 +7,7 @@ column types so every producer and reader agrees on them.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pyarrow as pa
@@ -16,6 +16,7 @@ import pyarrow.parquet as pq
 from bt.common.timeutil import to_utc
 from bt.data.master.attach import AttachedRow
 from bt.data.parsers.cm_bhavcopy import CmFormat
+from bt.data.parsers.cm_delivery import DeliveryRow
 
 _PRICE = pa.decimal128(18, 4)
 _TS = pa.timestamp("us", tz="UTC")
@@ -58,10 +59,22 @@ def eq_eod_table(
     source_doc_id: int | None,
     published_at: dt.datetime | None,
     ingested_at: dt.datetime,
+    delivery: Mapping[tuple[str, str], DeliveryRow] | None = None,
 ) -> pa.Table:
-    """Rows sorted by ``(security_id, trade_date, series)`` in the canonical schema."""
+    """Rows sorted by ``(security_id, trade_date, series)`` in the canonical schema.
+
+    ``delivery`` (the same session's ``sec_bhavdata_full`` rows by ``(symbol, series)``)
+    fills ``vwap``, ``deliv_qty`` and ``deliv_pct``; rows it does not cover stay null.
+    """
     ordered = sorted(rows, key=lambda a: (a.security_id, a.row.trade_date, a.row.series))
     count = len(ordered)
+    extra = [(delivery or {}).get(a.row.key) for a in ordered]
+    for attached, more in zip(ordered, extra, strict=True):
+        if more is not None and more.trade_date != attached.row.trade_date:
+            raise ValueError(
+                f"delivery row for {attached.row.key} is dated {more.trade_date}, "
+                f"not {attached.row.trade_date}"
+            )
     published = to_utc(published_at) if published_at else None
     columns = {
         "trade_date": [a.row.trade_date for a in ordered],
@@ -76,12 +89,12 @@ def eq_eod_table(
         "close": [a.row.close for a in ordered],
         "last": [a.row.last for a in ordered],
         "prev_close": [a.row.prev_close for a in ordered],
-        "vwap": [None] * count,
+        "vwap": [d.vwap if d else None for d in extra],
         "volume": [a.row.volume for a in ordered],
         "turnover_inr": [a.row.turnover_inr for a in ordered],
         "trades": [a.row.trades for a in ordered],
-        "deliv_qty": [None] * count,
-        "deliv_pct": [None] * count,
+        "deliv_qty": [d.deliv_qty if d else None for d in extra],
+        "deliv_pct": [float(d.deliv_pct) if d and d.deliv_pct is not None else None for d in extra],
         "source_format": [source_format.value] * count,
         "source_doc_id": [source_doc_id] * count,
         "published_at": [published] * count,

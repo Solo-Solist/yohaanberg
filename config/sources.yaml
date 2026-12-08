@@ -63,6 +63,13 @@ sources:
     # overlap with the legacy file. Confirm from an Indian IP during the backfill.
     available_from: 2024-01-02
     available_to: null
+  NSE_SEC_BHAVDATA:               # full bhavcopy with VWAP and delivery (P1-06)
+    host: nse_archives
+    path: "/products/content/sec_bhavdata_full_{ddmmyyyy}.csv"
+    ext: csv
+    # UNVERIFIED start: a third party saw 404 for 2019-06-03 and 200 for 2020-01-02.
+    available_from: null
+    available_to: null
 
 routing:
   # CM bhavcopy: trade_date < this date -> legacy parser, else UDiFF (spec 02 s6.1).
