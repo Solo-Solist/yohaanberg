@@ -35,6 +35,31 @@ Other profiles: `docker compose --profile core --profile batch --profile live up
 - Every run writes `run_manifest.json` (`bt/common/manifest.py`).
 - Building behind a TLS-inspecting proxy: pass the CA with `docker build --secret id=extra_ca,src=<ca.pem>`.
 
+## Data spine (P1)
+
+- RAW landing zone: `bt/data/store/raw.py`. Local disk under `BT_RAW_ROOT` by default; `BT_RAW_BACKEND=s3` needs `uv sync --extra s3`, a bucket and AWS credentials. Blobs are write-once and keyed by `(source, sha256)`.
+- External hosts, rate limits and URL patterns: `config/sources.yaml`. All outbound requests go through `bt.data.connectors.http.PoliteClient`; do not call `httpx2` directly for exchange data.
+- Browser TLS impersonation is off. To enable it for a host: `uv sync --extra impersonate` and set `impersonate` on that host in `sources.yaml`.
+- Security master: `bt/data/master/`. Write through `SecurityMaster.set_attr` / `change_isin`; never update or delete `ref.security_attr` rows by hand.
+- Parser acceptance on real files (needs the Indian IP):
+
+```bash
+uv run python -m bt.jobs.check_cm_bhavcopy --from 2010-01-04 --to 2024-07-05 --days 20
+uv run python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-05 --overlap
+uv run python -m bt.jobs.check_cm_bhavcopy --from 2024-07-01 --to 2024-07-12 --delivery
+uv run python -m bt.jobs.check_fo_bhavcopy --from 2024-11-19 --to 2024-12-27 --all
+uv run python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to 2024-07-19 --overlap
+```
+
+- Corporate actions: `bt/data/corpactions/`. Feed ingest is `uv run python -m bt.jobs.ingest_corporate_actions --from 2023-07-01 --to 2023-10-31` (Indian IP, Postgres, populated security master). Records are versioned: change one through `CorporateActionStore.revise` or an override (`add_override` then `apply_override`), never with SQL. Read with `as_of(system_ts, knowledge_ts)`.
+- Adjusted prices and returns: `bt/data/adjust/`. Read adjusted prices with `adjusted_eq_eod(eq_eod, store, as_of=, knowledge_ts=, mode=)`; both times are required. For backtests prefer raw prices with `total_returns`. Order on new data: `fill_price_factors`, `check_against_exchange`, then `materialise_release` (inside a release build). Tolerances and the series that make up a price history are in `config/adjustment.yaml`.
+- Delistings: enter or correct one with `DelistingStore.record`, take one back with `withdraw`; never with SQL. `terminal_events(store.current(), book, config, data_end=...)` gives the terminal value of every stopped security and lists the ones nobody recorded. Returns are in `config/adjustment.yaml` under `delisting`.
+- Index membership: transcribe each press release into a change file (columns in `bt/data/parsers/index_changes.py`), then `parse_change_file`, `resolve_changes`, `rebuild`, `count_breaks`, and `IndexMembershipStore.replace`. Never edit `ref.index_membership` by hand. Targets and tolerances: `config/indices.yaml`.
+- Releases: `bt/data/store/release.py` and `publish.py`. Build one inside `with ReleaseBuilder(lake, catalog, kind, code_sha, parent=latest_release(lake)) as b:`, put rows in with `publish(b, EQ_EOD, table)`, derive with `materialise_release(b, events_for_release(store, b), ...)`, then `b.commit()`; skip the commit when `b.changed` is false. Read with `LakeReader(lake).load(dataset, release_id, start=, end=)`. A file in the lake is never edited or deleted; a correction is a new release. Every run records the `release_id` it read.
+- Data quality: `bt/data/quality/`. Before publishing a session, run `check_eq_session` / `check_fo_session` and call `report.gate()`; store the results with `DqStore.write` and any revisions `publish` returned with `RevisionLog.write`. A new rule is a function that returns a `CheckResult` with both `n_fail` and `n_checked`, a threshold in `config/dq.yaml`, and a test that injects the bad row. Rules are SQL through `bt.data.quality.sql.rows`; bind every value as a parameter.
+- F&O contract master: `bt/data/master/fo_contract.py`. Ingest sessions in date order with `FoContractMaster.ingest_day`; it returns the `contract_id` of every row. Never key anything on the exchange token.
+- Unverified file-format facts (F&O instrument codes, volume unit, BSE switch date) are in `config/sources.yaml` under `formats` and `routing`; change them there when a real file says otherwise.
+
 ## Maintaining the trading calendar
 
 - Yearly: when NSE publishes next year's holiday list, add the dates to `config/calendars/nse_holidays.csv`, add Muhurat and weekend sessions to `nse_special_sessions.csv`, and move `coverage_end` in `calendar.yaml`.

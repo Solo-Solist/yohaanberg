@@ -27,3 +27,11 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0020](0020-timestamps.md) | Timestamps | Accepted |
 | [0021](0021-execution-mode.md) | Execution mode | Accepted |
 | [0022](0022-p0-implementation-choices.md) | P0 implementation choices | Accepted |
+| [0023](0023-p1-data-spine-choices.md) | P1 data spine choices (first batch) | Accepted |
+| [0024](0024-p1-delivery-fo-bse-choices.md) | P1 data spine choices (second batch: delivery, F&O, BSE) | Accepted |
+| [0025](0025-p1-corporate-actions-choices.md) | P1 data spine choices (third batch: corporate actions) | Accepted |
+| [0026](0026-p1-adjustment-engine-choices.md) | P1 data spine choices (fourth batch: adjustment engine) | Accepted |
+| [0027](0027-p1-delisting-returns-choices.md) | P1 data spine choices (fifth batch: delisting returns) | Accepted |
+| [0028](0028-p1-index-membership-choices.md) | P1 data spine choices (sixth batch: index membership) | Accepted |
+| [0029](0029-p1-releases-choices.md) | P1 data spine choices (seventh batch: releases and the lake reader) | Accepted |
+| [0030](0030-p1-data-quality-choices.md) | P1 data spine choices (eighth batch: data-quality framework) | Accepted |

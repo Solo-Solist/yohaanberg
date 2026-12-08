@@ -13,6 +13,17 @@ DEP_LATENCY = Histogram(
 )
 ALERTS_TOTAL = Counter("bt_alerts_total", "Alerts handled by the notifier", ["severity", "outcome"])
 
+# Outbound HTTP to data sources (P1-02). `host` is the config name, never a URL.
+HTTP_REQUESTS = Counter(
+    "bt_http_requests_total", "Requests sent to a data source", ["host", "status"]
+)
+HTTP_THROTTLE_SECONDS = Counter(
+    "bt_http_throttle_wait_seconds_total", "Time spent waiting for the rate limiter", ["group"]
+)
+HTTP_CIRCUIT_OPENED = Counter(
+    "bt_http_circuit_opened_total", "Times the 403 circuit breaker opened", ["host"]
+)
+
 
 def git_sha() -> str:
     """Code version baked into the image at build time; 'unknown' outside containers."""

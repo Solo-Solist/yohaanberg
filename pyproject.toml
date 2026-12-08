@@ -17,7 +17,15 @@ dependencies = [
     "sqlalchemy>=2.0.36",
     "alembic>=1.14",
     "redis>=5.2",
+    "pyarrow>=18.0",
+    "duckdb>=1.1",
 ]
+
+[project.optional-dependencies]
+# S3 backend for the RAW store (P1-01). Needs AWS credentials from the standard chain.
+s3 = ["boto3>=1.35.16"]
+# Browser TLS fingerprint for hosts that set `impersonate` in sources.yaml (P1-02).
+impersonate = ["curl_cffi>=0.7"]
 
 [dependency-groups]
 dev = [
@@ -64,6 +72,8 @@ ignore = ["S101"]    # assert is fine in tests and for invariants
 "tests/**" = ["S", "T20"]
 "tools/**" = ["T20"]
 "migrations/**" = ["S608"]
+# Rule queries are assembled from module constants; every value is a bound parameter.
+"bt/data/quality/*_checks.py" = ["S608"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -76,6 +86,11 @@ files = ["bt", "tools"]
 [[tool.mypy.overrides]]
 # Run with `uv run --with ...`; its two calendar libraries are not project dependencies.
 module = ["exchange_calendars", "pandas_market_calendars", "pandas"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# pyarrow ships no type information.
+module = ["pyarrow", "pyarrow.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

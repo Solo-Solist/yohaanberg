@@ -1,0 +1,36 @@
+# Price adjustment for corporate actions (spec 02 s6.2 to s6.5; ticket P1-10).
+
+exchange_check:
+  # The exchange's previous close on the ex-date is already adjusted for these types, so
+  # previous close / last cum close shows the factor the exchange applied (spec 02 s6.2
+  # step 3). UNVERIFIED for rights and dividends: they are not judged by this check.
+  types: [SPLIT, CONSOLIDATION, BONUS]
+  relative_tolerance: 0.001       # build plan P1-10: within 0.1%
+  tick_inr: 0.05                  # an adjusted previous close is rounded to the tick
+
+cum_close:
+  # A dividend or rights factor needs the close of the last cum day. A close older than
+  # this many calendar days (a suspended stock) is not used; the action stays unfilled.
+  max_age_days: 10
+
+# Series that make up a security's price history, per exchange. An exchange not listed
+# here uses every series (BSE groups are not identity).
+price_series:
+  NSE: [EQ, BE, BZ, SM, ST, SZ]
+
+# Where a price is taken from when a security trades on both exchanges.
+exchange_priority: [NSE, BSE]
+
+# Terminal value of a security that stops trading for good (spec 02 s6.5, README R4).
+delisting:
+  replacement_return: -0.55       # no exit value known (Shumway and Warther 1999)
+  sensitivity_return: -1.0        # shown next to it in every backtest report (R4)
+  extinguished_return: -1.0       # equity extinguished under insolvency
+  merger_unvalued_return: 0.0     # swap ratio known, acquirer price not available (R4)
+  # The acquirer's close is taken on the effective date or the first session after it,
+  # within this many calendar days.
+  acquirer_price_max_days: 30
+  # A security with no trade for this many calendar days before the end of the data and
+  # no delisting record is presumed delisted: it gets the replacement return and is
+  # reported for review. ASSUMPTION, not from the spec.
+  presumed_after_days: 180
