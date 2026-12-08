@@ -86,3 +86,44 @@ stage_a:
     recent_from: 2018-01-01
     min_recent_t: 1.5
     min_monotonicity: 0.7
+
+# Stage B, the linear baseline (spec 04 s4.4).
+linear:
+  horizon_sessions: 21
+  # Step 1: prior monthly rank IC by family.
+  prior_ic:
+    momentum: 0.03
+    quality: 0.025
+    low_risk: 0.025
+    value: 0.02
+    sue: 0.025
+    insider: 0.015
+    others: 0.01
+  # Step 2: the IC estimate is an exponentially weighted mean with this half-life; the
+  # variance of mean ICs across a family has this floor (as a standard deviation).
+  ic_half_life_months: 36
+  tau_floor: 0.01
+  # ASSUMPTION, not in the spec: a factor needs this many monthly ICs to get a weight,
+  # and the covariance needs this many months in which every such factor has one.
+  min_months: 24
+  # Step 3: caps as shares of the gross weight. The schema refuses higher values.
+  max_family_share: 0.35
+  max_factor_share: 0.15
+  # A negative weight is set to 0 for CORE factors of these families, and for these
+  # factors by name (the spec: momentum, quality, BAB, value, SUE).
+  strong_sign_families: [momentum, quality, value, sue]
+  strong_sign_factors: [BETA_BAB]
+  # Step 5: ridge penalty grid, on the weighted mean squared error (reading, ADR 0046).
+  ridge_alphas: [0.01, 0.1, 1.0, 10.0, 100.0, 1000.0]
+  # ASSUMPTION: number of purged folds the penalty is chosen on.
+  ridge_folds: 5
+  # Production weights: this share from step 3, the rest from the ridge (the spec: average).
+  ic_weight_share: 0.5
+  # Step 6: w_t = keep x w_(t-1) + (1 - keep) x w_new.
+  smoothing_keep: 0.8
+  # Fundamental law inputs that are planning values until measured (spec 04 s4.1;
+  # effective_bets is UNVERIFIED there).
+  planning:
+    transfer_coefficient: 0.45
+    effective_bets: 80
+    rebalances_per_year: 12

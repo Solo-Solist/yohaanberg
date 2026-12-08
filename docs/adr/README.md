@@ -50,3 +50,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0043](0043-p2-single-factor-validation-choices.md) | P2 research core choices (thirteenth batch: single-factor validation, Stage A) | Accepted |
 | [0044](0044-p2-research-ui-choices.md) | P2 research core choices (fourteenth batch: research UI, image build fix) | Accepted |
 | [0045](0045-p3-targets-choices.md) | P3 signal choices (first batch: targets and overlap weights) | Accepted |
+| [0046](0046-p3-linear-baseline-choices.md) | P3 signal choices (second batch: linear baseline, Stage B) | Accepted |

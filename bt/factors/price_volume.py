@@ -35,6 +35,7 @@ from numpy.typing import NDArray
 
 from bt.factors.config import (
     BetaConfig,
+    Family,
     MomentumScoreConfig,
     PriceVolumeConfig,
     SeasonalityConfig,
@@ -45,6 +46,7 @@ FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 IntArray = NDArray[np.int64]
 Checked = Literal["VERIFIED", "SECONDARY", "UNVERIFIED"]
+Tier = Literal["CORE", "CAND"]
 
 YEAR = 252
 CRORE = 1e7
@@ -699,12 +701,23 @@ class FactorDef:
     spec: FactorSpec
     checked: Checked  # how far the definition was checked against a source
     note: str  # the source read, or what is still open
+    family: Family  # whose prior IC and whose family cap apply (spec 04 s4.4)
+    tier: Tier  # the spec's status column: CORE, or candidate
 
 
 def _define(
-    id_: str, name: str, sign: int, checked: Checked, note: str, *, neutral: bool = True
+    id_: str,
+    name: str,
+    sign: int,
+    checked: Checked,
+    note: str,
+    family: Family,
+    tier: Tier,
+    *,
+    neutral: bool = True,
 ) -> FactorDef:
-    return FactorDef(id_, FactorSpec(name, sign, sector_neutral=neutral), checked, note)
+    spec = FactorSpec(name, sign, sector_neutral=neutral)
+    return FactorDef(id_, spec, checked, note, family, tier)
 
 
 _FP = "Frazzini and Pedersen, Betting against beta, JFE 2014, equations 14 and 15"
@@ -714,8 +727,8 @@ _SPEC = "as written in spec 04 s3.1; the paper behind it was not opened"
 PRICE_VOLUME: dict[str, FactorDef] = {
     d.spec.name: d
     for d in (
-        _define("F01", "MOM_12_1", 1, "UNVERIFIED", _SPEC),
-        _define("F02", "MOM_6_1", 1, "UNVERIFIED", _SPEC),
+        _define("F01", "MOM_12_1", 1, "UNVERIFIED", _SPEC, "momentum", "CORE"),
+        _define("F02", "MOM_6_1", 1, "UNVERIFIED", _SPEC, "momentum", "CORE"),
         _define(
             "F03",
             "NMS",
@@ -723,6 +736,8 @@ PRICE_VOLUME: dict[str, FactorDef] = {
             "SECONDARY",
             "shape from a published summary of the NSE methodology; the price dates and "
             "the z cap are not confirmed in the methodology document",
+            "momentum",
+            "CORE",
         ),
         _define(
             "F04",
@@ -731,9 +746,11 @@ PRICE_VOLUME: dict[str, FactorDef] = {
             "UNVERIFIED",
             "daily variant on the broad index and the name's sector; the monthly variant "
             "needs SMB and HML, which need fundamentals",
+            "momentum",
+            "CORE",
         ),
-        _define("F05", "HIGH52", 1, "UNVERIFIED", _SPEC),
-        _define("F06", "INDMOM", 1, "UNVERIFIED", _SPEC, neutral=False),
+        _define("F05", "HIGH52", 1, "UNVERIFIED", _SPEC, "momentum", "CORE"),
+        _define("F06", "INDMOM", 1, "UNVERIFIED", _SPEC, "momentum", "CAND", neutral=False),
         _define(
             "F07",
             "FIP",
@@ -741,19 +758,39 @@ PRICE_VOLUME: dict[str, FactorDef] = {
             "VERIFIED",
             _ID + "; the factor is minus the paper's measure, because the spec's formula "
             "and its sign disagree",
+            "momentum",
+            "CAND",
         ),
-        _define("F08", "STR_1M", 1, "UNVERIFIED", _SPEC),
-        _define("F09", "STR_1W", 1, "UNVERIFIED", _SPEC + "; read as -(R - sector R)"),
-        _define("F10", "VOL_252", -1, "UNVERIFIED", _SPEC),
-        _define("F11", "BETA_BAB", -1, "VERIFIED", _FP),
-        _define("F12", "IVOL_63", -1, "UNVERIFIED", _SPEC),
-        _define("F13", "MAX5", -1, "UNVERIFIED", _SPEC),
-        _define("F14", "JALPHA_252", 1, "UNVERIFIED", _SPEC),
-        _define("F15", "AMIHUD", 1, "UNVERIFIED", _SPEC),
-        _define("F16", "TURN_ABN", -1, "UNVERIFIED", _SPEC + "; sign unverified in India"),
-        _define("F17", "DELIV_ABN", 1, "UNVERIFIED", _SPEC + "; sign unverified"),
-        _define("F17x", "DELIV_X_RET", 1, "UNVERIFIED", _SPEC + "; interaction feature"),
-        _define("F18", "SEAS_SM", 1, "UNVERIFIED", _SPEC),
+        _define("F08", "STR_1M", 1, "UNVERIFIED", _SPEC, "others", "CAND"),
+        _define(
+            "F09", "STR_1W", 1, "UNVERIFIED", _SPEC + "; read as -(R - sector R)", "others", "CAND"
+        ),
+        _define("F10", "VOL_252", -1, "UNVERIFIED", _SPEC, "low_risk", "CORE"),
+        _define("F11", "BETA_BAB", -1, "VERIFIED", _FP, "low_risk", "CORE"),
+        _define("F12", "IVOL_63", -1, "UNVERIFIED", _SPEC, "low_risk", "CORE"),
+        _define("F13", "MAX5", -1, "UNVERIFIED", _SPEC, "low_risk", "CAND"),
+        _define("F14", "JALPHA_252", 1, "UNVERIFIED", _SPEC, "momentum", "CORE"),
+        _define("F15", "AMIHUD", 1, "UNVERIFIED", _SPEC, "others", "CAND"),
+        _define(
+            "F16",
+            "TURN_ABN",
+            -1,
+            "UNVERIFIED",
+            _SPEC + "; sign unverified in India",
+            "others",
+            "CAND",
+        ),
+        _define("F17", "DELIV_ABN", 1, "UNVERIFIED", _SPEC + "; sign unverified", "others", "CAND"),
+        _define(
+            "F17x",
+            "DELIV_X_RET",
+            1,
+            "UNVERIFIED",
+            _SPEC + "; interaction feature",
+            "others",
+            "CAND",
+        ),
+        _define("F18", "SEAS_SM", 1, "UNVERIFIED", _SPEC, "others", "CAND"),
     )
 }
 

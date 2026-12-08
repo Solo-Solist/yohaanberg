@@ -1,17 +1,20 @@
 """Schemas of ``config/factors.yaml``: preprocessing (spec 04 s2.4), the settings of
-the price and volume factors (spec 04 s3.1), the targets (s4.2) and single-factor
-validation (s4.3)."""
+the price and volume factors (spec 04 s3.1), the targets (s4.2), single-factor
+validation (s4.3) and the linear baseline (s4.4)."""
 
 from __future__ import annotations
 
 import datetime as dt
 import math
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
 from bt.common.config import ConfigModel, Fraction, PositiveInt, load_yaml_model
+
+# Factor families of spec 04 s4.4: each has a prior IC and shares a weight cap.
+Family = Literal["momentum", "quality", "low_risk", "value", "sue", "insider", "others"]
 
 # -------------------------------------------------------------------------- preprocessing
 
@@ -156,6 +159,46 @@ class TargetsConfig(ConfigModel):
         return self
 
 
+# ------------------------------------------------------------------------ linear baseline
+
+
+class PlanningNumbers(ConfigModel):
+    """Inputs of the fundamental law that are not measured yet (spec 04 s4.1)."""
+
+    transfer_coefficient: Fraction
+    effective_bets: Annotated[float, Field(gt=0)]
+    rebalances_per_year: PositiveInt
+
+
+class LinearConfig(ConfigModel):
+    """Stage B of spec 04 s4.4. The two caps can be lowered, not raised."""
+
+    horizon_sessions: PositiveInt
+    prior_ic: dict[Family, Annotated[float, Field(gt=0, lt=1)]]
+    ic_half_life_months: PositiveInt
+    tau_floor: Annotated[float, Field(gt=0)]
+    min_months: Annotated[int, Field(ge=12)]
+    max_family_share: Annotated[float, Field(gt=0, le=0.35)]
+    max_factor_share: Annotated[float, Field(gt=0, le=0.15)]
+    strong_sign_families: tuple[Family, ...]
+    strong_sign_factors: tuple[str, ...]
+    ridge_alphas: Annotated[tuple[Annotated[float, Field(gt=0)], ...], Field(min_length=1)]
+    ridge_folds: Annotated[int, Field(ge=2)]
+    ic_weight_share: Annotated[float, Field(ge=0, le=1)]
+    smoothing_keep: Annotated[float, Field(ge=0, lt=1)]
+    planning: PlanningNumbers
+
+    @model_validator(mode="after")
+    def _complete(self) -> Self:
+        if "others" not in self.prior_ic:
+            raise ValueError("prior_ic needs the family 'others'")
+        if list(self.ridge_alphas) != sorted(set(self.ridge_alphas)):
+            raise ValueError("ridge_alphas must be rising and without repeats")
+        if self.max_factor_share > self.max_family_share:
+            raise ValueError("the factor cap is above the family cap")
+        return self
+
+
 # ---------------------------------------------------------------------------------- file
 
 
@@ -164,6 +207,7 @@ class FactorsConfig(ConfigModel):
     price_volume: PriceVolumeConfig
     targets: TargetsConfig
     stage_a: StageAConfig
+    linear: LinearConfig
 
 
 def load_factors(config_dir: Path) -> FactorsConfig:
