@@ -14,6 +14,7 @@ import pyarrow as pa
 
 from bt.data.adjust.engine import Event, Mode, adjust_table
 from bt.data.corpactions.store import CorporateActionStore
+from bt.data.store.release import Release, ReleaseBuilder
 
 
 def events_as_of(
@@ -28,6 +29,21 @@ def events_as_of(
         security_id, system_ts=system_ts, knowledge_ts=knowledge_ts, usable_only=True
     )
     return [Event.from_stored(s) for s in stored]
+
+
+def events_for_release(
+    store: CorporateActionStore,
+    release: Release | ReleaseBuilder,
+    *,
+    knowledge_ts: dt.datetime | None = None,
+) -> list[Event]:
+    """Usable actions as this database held them at the release's cutoff (spec 02 s10).
+
+    Pass the builder while a release is being made and the release afterwards: both give
+    the same rows, which is what makes its derived files recomputable.
+    """
+    cutoff = release.cutoff if isinstance(release, ReleaseBuilder) else release.created_at
+    return events_as_of(store, knowledge_ts=knowledge_ts, system_ts=cutoff)
 
 
 def adjusted_eq_eod(

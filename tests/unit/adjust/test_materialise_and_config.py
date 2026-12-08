@@ -47,8 +47,8 @@ def test_release_files_are_written_once_under_the_derived_layout(tmp_path: Path)
 
     files = run(tmp_path)
     assert [(f.dataset, f.rows) for f in files] == [
-        ("eq_adjusted", 3),
-        ("eq_adjusted", 3),
+        ("eq_adjusted_split_only", 3),
+        ("eq_adjusted_split_div", 3),
         ("total_return", 2),  # the block-deal row is not part of the price history
     ]
     split_only = tmp_path / "derived/eq_adjusted/as_of=20240305/release=r42/split_only.parquet"

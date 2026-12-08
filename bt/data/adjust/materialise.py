@@ -3,8 +3,8 @@
     derived/eq_adjusted/as_of={YYYYMMDD}/release={id}/{mode}.parquet
     derived/total_return/release={id}/total_return.parquet
 
-A release file is written once. The release step (P1-19) registers the returned paths and
-hashes in the release manifest.
+A release file is written once. ``materialise_release`` computes them from the ``eq_eod``
+files of a release that is being built and lists them in its manifest.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from bt.data.adjust.engine import Event, Mode, adjust_table
 from bt.data.adjust.prices import PriceBook
 from bt.data.adjust.returns import total_return_table, total_returns
 from bt.data.store.canonical import write_parquet
+from bt.data.store.release import LakeReader, ReleaseBuilder, ReleaseFile
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +31,11 @@ class DerivedFile:
     path: Path
     sha256: str
     rows: int
+
+
+def adjusted_dataset(mode: Mode) -> str:
+    """One dataset per mode, so that reading a dataset never mixes the two series."""
+    return f"eq_adjusted_{mode.value.lower()}"
 
 
 def adjusted_path(lake_root: Path, as_of: dt.date, release_id: str, mode: Mode) -> Path:
@@ -71,7 +77,7 @@ def materialise(
     known = list(events)
     files = [
         _write_once(
-            "eq_adjusted",
+            adjusted_dataset(mode),
             adjust_table(eq_eod, known, as_of=as_of, knowledge_ts=knowledge_ts, mode=mode),
             adjusted_path(lake_root, as_of, release_id, mode),
         )
@@ -87,3 +93,47 @@ def materialise(
         )
     )
     return files
+
+
+DERIVED_DATASETS = (*(adjusted_dataset(mode) for mode in Mode), "total_return")
+_EQ_EOD_ORDER = ("security_id", "trade_date", "exchange", "series", "symbol")
+
+
+def materialise_release(
+    builder: ReleaseBuilder,
+    events: Iterable[Event],
+    *,
+    as_of: dt.date,
+    knowledge_ts: dt.datetime,
+    reader: LakeReader | None = None,
+    price_series: Mapping[str, Sequence[str]] | None = None,
+    sessions: Mapping[str, Sequence[dt.date]] | None = None,
+    terminal: Mapping[int, TerminalEvent] | None = None,
+    modes: Sequence[Mode] = (Mode.SPLIT_ONLY, Mode.SPLIT_DIV),
+) -> list[ReleaseFile]:
+    """Derive adjusted prices and total returns from the release's ``eq_eod`` and list them.
+
+    The derived files of the parent release are left out of this release: a release holds
+    one set of derived files, computed from its own canonical rows.
+    """
+    lake = reader or LakeReader(builder.lake_root)
+    eq_eod = lake.read_files(builder.files("eq_eod"), sort_by=_EQ_EOD_ORDER)
+    for dataset in DERIVED_DATASETS:
+        for inherited in builder.files(dataset):
+            builder.drop(dataset, inherited.path)
+    written = materialise(
+        builder.lake_root,
+        str(builder.release_id),
+        eq_eod,
+        events,
+        as_of=as_of,
+        knowledge_ts=knowledge_ts,
+        price_series=price_series,
+        sessions=sessions,
+        terminal=terminal,
+        modes=modes,
+    )
+    return [
+        builder.register(f.dataset, f.path, rows=f.rows, sha256=f.sha256, owned=True)
+        for f in written
+    ]
