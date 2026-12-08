@@ -98,6 +98,10 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"  # noqa: S104 - container-internal; Caddy and the VPN front it
     api_port: int = Field(default=8000, ge=1, le=65535)
 
+    # Research UI (P2-16). Loopback by default; the compose service sets the host.
+    research_ui_host: str = "127.0.0.1"
+    research_ui_port: int = Field(default=8501, ge=1, le=65535)
+
     @classmethod
     def settings_customise_sources(
         cls,

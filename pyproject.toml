@@ -30,6 +30,9 @@ dependencies = [
 s3 = ["boto3>=1.35.16"]
 # Browser TLS fingerprint for hosts that set `impersonate` in sources.yaml (P1-02).
 impersonate = ["curl_cffi>=0.7"]
+research-ui = [
+    "streamlit>=1.50",
+]
 
 [dependency-groups]
 dev = [
@@ -41,6 +44,7 @@ dev = [
     "types-pyyaml>=6.0.12",
     "pre-commit>=4.0",
     "pytest-asyncio>=0.24",
+    "streamlit>=1.50",
 ]
 
 [build-system]

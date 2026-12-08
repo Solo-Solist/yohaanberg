@@ -28,6 +28,7 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
@@ -44,6 +45,7 @@ BoolArray = NDArray[np.bool_]
 Status = Literal["LIVE", "CANDIDATE"]
 YEAR = 252
 SIZE_LABELS = ("small", "mid", "large")
+REPORT_PREFIX = "stage-a-"
 
 
 # ------------------------------------------------------------------------------- inputs
@@ -624,3 +626,15 @@ def render_html(report: StageAReport, *, title: str = "Stage A: single-factor va
             parts.append(_slices("By regime", r.regimes))
     parts.append("</body></html>")
     return "\n".join(parts)
+
+
+def save_report(report: StageAReport, directory: Path) -> tuple[Path, Path]:
+    """Write the report as ``stage-a-<last session>.json`` and ``.html`` and return both
+    paths. A report for the same last session replaces the earlier one. The research UI
+    reads the JSON."""
+    directory.mkdir(parents=True, exist_ok=True)
+    stem = f"{REPORT_PREFIX}{report.last.isoformat()}"
+    json_path, html_path = directory / f"{stem}.json", directory / f"{stem}.html"
+    json_path.write_text(report.to_json() + "\n", encoding="utf-8")
+    html_path.write_text(render_html(report) + "\n", encoding="utf-8")
+    return json_path, html_path

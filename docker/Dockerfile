@@ -16,16 +16,22 @@ WORKDIR /app
 RUN --mount=type=secret,id=extra_ca,required=false \
     if [ -s /run/secrets/extra_ca ]; then export PIP_CERT=/run/secrets/extra_ca; fi \
     && pip install --no-cache-dir --disable-pip-version-check uv==0.11.32
+# Extras to install on top of the base dependencies, as uv flags. Empty for the service
+# image; "--extra research-ui" for the research UI image (P2-16).
+ARG UV_EXTRAS=""
 COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=secret,id=extra_ca,required=false \
     --mount=type=cache,target=/root/.cache/uv \
     if [ -s /run/secrets/extra_ca ]; then export SSL_CERT_FILE=/run/secrets/extra_ca; fi \
-    && uv sync --locked --no-dev --no-install-project
+    && uv sync --locked --no-dev --no-install-project $UV_EXTRAS
 COPY bt ./bt
+# uv decides whether a cached build of the project is still good from pyproject.toml
+# alone, and the uv cache outlives a build. Without --reinstall-package a change under
+# bt/ that leaves pyproject.toml untouched would ship the previous build's code.
 RUN --mount=type=secret,id=extra_ca,required=false \
     --mount=type=cache,target=/root/.cache/uv \
     if [ -s /run/secrets/extra_ca ]; then export SSL_CERT_FILE=/run/secrets/extra_ca; fi \
-    && uv sync --locked --no-dev --no-editable
+    && uv sync --locked --no-dev --no-editable --reinstall-package bharatterminal $UV_EXTRAS
 
 FROM base AS runtime
 RUN useradd --system --uid 10001 --user-group --no-create-home bt

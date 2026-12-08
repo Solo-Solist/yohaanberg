@@ -249,6 +249,40 @@ services:
       retries: 30
       start_period: 30s
 
+  # Factor explorer and data-validation pages (P2-16). Read-only: the reports directory
+  # is mounted read-only and the page sets its database session to read-only.
+  research-ui:
+    <<: *app
+    image: bharatterminal-research-ui:${BT_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        GIT_SHA: ${BT_GIT_SHA:-unknown}
+        UV_EXTRAS: "--extra research-ui"
+    profiles: [research]
+    command: ["python", "-m", "bt.research_ui"]
+    environment:
+      <<: *app-env
+      BT_RESEARCH_UI_HOST: 0.0.0.0
+      BT_RUNS_ROOT: /runs
+      HOME: /tmp
+    secrets: [bt_postgres_dsn]
+    volumes: ["${BT_RUNS_ROOT:-./runs}:/runs:ro"]
+    ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_RESEARCH_UI_PORT:-8501}:8501"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4)"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
   # ----------------------------------------------------------------------------- live
   notifier:
     <<: *app
