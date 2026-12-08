@@ -78,6 +78,7 @@ def test_nse_charges_are_complete_on_every_change_date(rules: MarketRules) -> No
         assert schedule.tax_rate("BROKERAGE") > 0
 
 
+@pytest.mark.pitfall("P17", catches=True)
 def test_a_side_without_a_charge_is_zero_but_a_missing_rule_is_an_error(
     rules: MarketRules,
 ) -> None:
@@ -94,6 +95,7 @@ def test_a_side_without_a_charge_is_zero_but_a_missing_rule_is_an_error(
         rules.charges_schedule(D(2009, 12, 31))
 
 
+@pytest.mark.pitfall("P15")
 def test_exercise_stt_moved_from_settlement_value_to_intrinsic_value(rules: MarketRules) -> None:
     def base(day: dt.date) -> str:
         (line,) = rules.charges_schedule(day).lines("NSE", Segment.OPT_EXERCISE, Side.BUY)
@@ -118,6 +120,7 @@ def test_physical_delivery_charges(rules: MarketRules) -> None:
 # -------------------------------------------------------------------------- settlement
 
 
+@pytest.mark.pitfall("P15")
 def test_stock_derivatives_became_physically_settled_in_steps(rules: MarketRules) -> None:
     assert rules.is_physically_settled("STOCK", D(2018, 6, 28)).value is False
     unknown = rules.is_physically_settled("STOCK", D(2019, 1, 31))
@@ -317,6 +320,7 @@ def test_contract_master_wins_and_projection_fills_in() -> None:
     assert (projected.value, projected.status) == (65, Status.SECONDARY)
 
 
+@pytest.mark.pitfall("P14", catches=True)
 def test_lot_without_a_rule_is_an_error(rules: MarketRules) -> None:
     with pytest.raises(RuleNotCovered, match="load the contract master"):
         rules.lot_size("NSE", "RELIANCE", D(2026, 6, 30), Cycle.MONTHLY, D(2026, 6, 1))
@@ -359,6 +363,7 @@ def test_measures_are_not_known_before_the_registry_starts(rules: MarketRules) -
         rules.measure(MeasureName.FO_PRE_OPEN_SESSION, D(2009, 12, 31))
 
 
+@pytest.mark.pitfall("P13", catches=True)
 def test_margin_rates_before_2020_06_01_are_an_error(rules: MarketRules) -> None:
     assert rules.extreme_loss_rate("INDEX", D(2020, 6, 1)).status is Status.VERIFIED
     with pytest.raises(RuleNotCovered, match="INDEX ELM"):
@@ -409,6 +414,7 @@ def test_ban_rule_basis_changes_in_october_2025(rules: MarketRules) -> None:
     assert rules.ban_rule(D(2025, 10, 1)).basis == "FUTEQ_OI"
 
 
+@pytest.mark.pitfall("P18")
 def test_no_overnight_short_in_shares(rules: MarketRules) -> None:
     answer = rules.short_allowed_overnight(D(2026, 12, 8))
     assert (answer.value, answer.status) == (False, Status.ASSUMPTION)

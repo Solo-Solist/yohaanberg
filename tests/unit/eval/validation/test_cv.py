@@ -38,6 +38,7 @@ def test_default_embargo() -> None:
         cv.default_embargo(-1, 100)
 
 
+@pytest.mark.pitfall("P21")
 def test_purged_kfold_by_hand() -> None:
     """Fold 2 of 5 tests sessions 240..359; its labels end at 364. Training loses the
     rows whose label reaches into the span (235..239), the rows that start before the
@@ -57,6 +58,7 @@ def test_purged_kfold_by_hand() -> None:
     assert splits[4].train.tolist() == list(range(475))
 
 
+@pytest.mark.pitfall("P21")
 def test_a9_combinatorial_splits_and_paths() -> None:
     """Spec 08 A9: 6 groups, 2 tested: 15 splits, 5 paths, every path covers each group
     exactly once; purge and embargo hold in every split."""
@@ -108,6 +110,7 @@ def test_panel_rows_of_one_session_stay_together() -> None:
         cv.check_no_leak(split, t0, t1, embargo=2)
 
 
+@pytest.mark.pitfall("P21", catches=True)
 def test_p21_a_split_without_purge_is_caught() -> None:
     """The failing fixture: a plain k-fold keeps the rows next to the test fold."""
     naive = cv.Split(

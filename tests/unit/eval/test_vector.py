@@ -157,6 +157,7 @@ def random_market(seed: int, sessions: int = 8, names: int = 5) -> tuple[PriceSe
 
 @pytest.mark.parametrize("exec_px", ["open", "vwap", "close"])
 @pytest.mark.parametrize("delay", [1, 2])
+@pytest.mark.pitfall("P3")
 def test_a_decision_changes_nothing_before_its_execution_session(exec_px: str, delay: int) -> None:
     prices, w = random_market(1)
     base = Weights(DAYS, prices.ids, w)
@@ -198,6 +199,7 @@ def test_later_prices_change_nothing_earlier() -> None:
         assert run.returns_net[:cut].tobytes() == base.returns_net[:cut].tobytes()
 
 
+@pytest.mark.pitfall("P3", catches=True)
 def test_same_bar_execution_is_only_a_labelled_diagnostic() -> None:
     prices = panel(CLOSE, open=OPEN)
     with pytest.raises(BacktestError, match="allowed only as a labelled diagnostic"):
@@ -232,6 +234,7 @@ def test_a_decision_too_late_to_execute_is_dropped_and_counted() -> None:
 # ------------------------------------------------------------------ blocked trades
 
 
+@pytest.mark.pitfall("P11")
 def test_a_name_that_cannot_be_bought_keeps_its_position_and_the_gap_is_reported() -> None:
     """Pitfall P11: locked at the upper band on the execution day, the buy does not fill."""
     close = [[100.0, 50.0], [120.0, 50.0], [144.0, 50.0]]
@@ -253,6 +256,7 @@ def test_a_name_that_cannot_be_sold_stays_in_the_book() -> None:
     assert result.unfilled[2] == pytest.approx(1.0)
 
 
+@pytest.mark.pitfall("P10")
 def test_a_session_without_a_bar_trades_nothing_and_marks_the_position_stale() -> None:
     close = [[100.0, 10.0], [100.0, 10.0], [NAN, 10.0], [NAN, 10.0], [130.0, 10.0]]
     prices = panel(close)
@@ -295,6 +299,7 @@ def test_execution_needs_the_price_it_was_asked_to_use() -> None:
 # ------------------------------------------------------------------ delisting (P5)
 
 
+@pytest.mark.pitfall("P5")
 def test_a_holding_is_turned_into_cash_at_its_delisting_return() -> None:
     close = [[100.0, 10.0], [100.0, 10.0], [80.0, 10.0], [NAN, 10.0], [NAN, 11.0]]
     terminal = [[NAN, NAN], [NAN, NAN], [-0.55, NAN], [NAN, NAN], [NAN, NAN]]
@@ -409,6 +414,7 @@ def test_a_small_book_pays_relatively_more_and_a_large_one_moves_the_price(
     assert large[2]["trades_over_participation_flag"] == 2
 
 
+@pytest.mark.pitfall("P16")
 def test_a_trade_that_cannot_be_costed_is_not_done(model: CostModel) -> None:
     """Pitfall P16: no fill without a cost. A newly listed name has no liquidity history."""
     close = [[100.0, 100.0], [100.0, 100.0], [110.0, 110.0]]
@@ -545,6 +551,7 @@ def test_the_daily_table_has_one_row_per_session() -> None:
 # ------------------------------------------------------------------ parity (P9, P26)
 
 
+@pytest.mark.pitfall("P9")
 def test_buy_and_hold_through_a_split_a_bonus_and_a_dividend_matches_the_returns_engine(
     nse: TradingCalendar,
 ) -> None:

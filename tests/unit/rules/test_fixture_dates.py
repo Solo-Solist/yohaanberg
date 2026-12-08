@@ -115,6 +115,7 @@ def test_2022_02_25_charges(rules: MarketRules) -> None:
 # ------------------------------------------------------- 2023-01-27: T+1 for everything
 
 
+@pytest.mark.pitfall("P12")
 def test_2023_01_27_everything_settles_t1(rules: MarketRules, nse: TradingCalendar) -> None:
     last_t2 = rules.settlement_cycle("CASH", D(2023, 1, 25))
     assert (last_t2.value, last_t2.approximate) == (2, True)
@@ -157,6 +158,7 @@ STT_OCT_2024 = [
 
 
 @pytest.mark.parametrize(("segment", "side", "before", "after"), STT_OCT_2024)
+@pytest.mark.pitfall("P17")
 def test_2024_10_01_stt(
     rules: MarketRules, segment: Segment, side: Side, before: str, after: str
 ) -> None:
@@ -238,6 +240,7 @@ def test_2024_10_01_hand_computed_futures_sale(rules: MarketRules) -> None:
 # ----------------------------------- 2024-11-20: the SEBI index-derivatives package begins
 
 
+@pytest.mark.pitfall("P23")
 def test_2024_11_20_is_a_holiday_and_the_first_session_is_the_21st(nse: TradingCalendar) -> None:
     assert not nse.is_session(D(2024, 11, 20))
     assert nse.session_on_or_after(D(2024, 11, 20)) == D(2024, 11, 21)
@@ -253,6 +256,7 @@ def test_2024_11_20_one_weekly_benchmark_per_exchange(rules: MarketRules) -> Non
     assert (nse_benchmark.value, bse_benchmark.value) == ("NIFTY", "SENSEX")
 
 
+@pytest.mark.pitfall("P13")
 def test_2024_11_20_expiry_day_margin_on_short_options(rules: MarketRules) -> None:
     def elm(day: dt.date, **kwargs: object) -> Decimal:
         return rules.extreme_loss_rate("INDEX", day, **kwargs).value  # type: ignore[arg-type]
@@ -292,6 +296,7 @@ def test_2024_11_20_later_steps_of_the_package(rules: MarketRules) -> None:
     assert rules.calendar_spread_divisor(D(2025, 2, 10)).value == 3
 
 
+@pytest.mark.pitfall("P14")
 def test_2024_11_20_index_lots_by_contract(rules: MarketRules) -> None:
     def nifty(expiry: dt.date, cycle: Cycle) -> int:
         return rules.lot_size("NSE", "NIFTY", expiry, cycle, D(2024, 11, 21)).value
@@ -326,6 +331,7 @@ STT_APR_2026 = [
 
 
 @pytest.mark.parametrize(("segment", "side", "before", "after"), STT_APR_2026)
+@pytest.mark.pitfall("P17")
 def test_2026_04_01_stt(
     rules: MarketRules, segment: Segment, side: Side, before: str, after: str
 ) -> None:

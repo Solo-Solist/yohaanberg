@@ -258,6 +258,7 @@ _ratio = st.sampled_from([(1, 1), (2, 1), (1, 2), (3, 2), (1, 10), (5, 1)])
     prices=st.lists(st.integers(min_value=100, max_value=2_000_000), min_size=3, max_size=25),
     actions=st.lists(st.tuples(st.integers(min_value=1, max_value=24), _ratio), max_size=5),
 )
+@pytest.mark.pitfall("P9")
 def test_split_and_bonus_adjusted_returns_equal_total_returns(
     prices: list[int], actions: list[tuple[int, tuple[int, int]]]
 ) -> None:

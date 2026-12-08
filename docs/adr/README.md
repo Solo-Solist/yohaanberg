@@ -43,3 +43,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0036](0036-p2-metrics-choices.md) | P2 research core choices (sixth batch: metrics library) | Accepted |
 | [0037](0037-p2-validation-library-choices.md) | P2 research core choices (seventh batch: validation library and gates G1 to G6) | Accepted |
 | [0038](0038-p2-trial-registry-choices.md) | P2 research core choices (eighth batch: trial registry) | Accepted |
+| [0039](0039-p2-pitfall-suite-choices.md) | P2 research core choices (ninth batch: pitfall suite) | Accepted |

@@ -108,6 +108,7 @@ addopts = "-q --strict-markers --strict-config -m 'not integration'"
 markers = [
     "integration: needs running services (docker compose --profile core)",
     "contract: checks a live external source; never run in CI by default",
+    "pitfall(id, catches=False): a test of the backtest pitfall suite (spec 08 s7); catches: it shows a broken fixture being caught",
 ]
 filterwarnings = [
     "error",

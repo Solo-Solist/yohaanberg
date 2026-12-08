@@ -4,8 +4,6 @@ and pitfalls P3, P5, P11, P12, P26."""
 from __future__ import annotations
 
 import datetime as dt
-from decimal import Decimal
-from typing import Any
 
 import numpy as np
 import pytest
@@ -19,23 +17,30 @@ from bt.eval.event.engine import (
     Context,
     EventConfig,
     EventEngine,
-    EventResult,
     MarketData,
     TargetPortfolio,
 )
-from bt.eval.event.fills import Bar, Liquidity
-from bt.eval.prices import BAR_FIELDS, price_set_from_bars
 from bt.eval.registry import InMemoryRegistry
 from bt.eval.vector import BacktestError, VectorCosts, Weights, vector_backtest
 from tests.conftest import CONFIG_DIR
 from tests.unit.adjust.adjust_fixtures import event
-from tests.unit.portal.portal_fixtures import INDEX, at, eq_rows, make_portal, memberships
-
-D = Decimal
-H = "H-TEST-0001"
-CASH = D("10000000")
-LIQUID = Liquidity(adv_inr=5e9, sigma=0.02, half_spread=0.001)
-APRIL = (dt.date(2026, 4, 1), dt.date(2026, 4, 20))
+from tests.unit.eval.event.engine_fixtures import (
+    BIG,
+    CASH,
+    IDS,
+    PAYOUT,
+    D,
+    EqualWeight,
+    H,
+    Scripted,
+    flat_bar,
+    market,
+    parity_world,
+    quantities,
+    ranged_bar,
+    run,
+)
+from tests.unit.portal.portal_fixtures import at, eq_rows, make_portal, memberships
 
 
 @pytest.fixture(scope="module")
@@ -46,72 +51,6 @@ def rules() -> MarketRules:
 @pytest.fixture(scope="module")
 def cost_model(rules: MarketRules) -> CostModel:
     return CostModel.from_config(CONFIG_DIR, rules)
-
-
-def flat_bar(price: str, previous: str | None = None, volume: int = 10_000_000) -> Bar:
-    p = D(price)
-    return Bar(p, p, p, p, D(previous) if previous else p, volume, vwap=p)
-
-
-def ranged_bar(price: str, previous: str | None = None, volume: int = 10_000_000) -> Bar:
-    p = D(price)
-    return Bar(p, p + 2, p - 2, p, D(previous) if previous else p, volume, vwap=p)
-
-
-def market(
-    nse: TradingCalendar,
-    closes: dict[int, list[str | None]],
-    span: tuple[dt.date, dt.date] = APRIL,
-    bars: dict[tuple[int, int], Bar] | None = None,
-) -> MarketData:
-    """Bars with a small range around each close; ``None`` is a session without a bar;
-    ``bars`` replaces single bars by (session number, security)."""
-    count = len(next(iter(closes.values())))
-    sessions = nse.sessions_in_range(*span)[:count]
-    by_day: dict[dt.date, dict[int, Bar]] = {}
-    liquidity: dict[dt.date, dict[int, Liquidity]] = {}
-    for security_id, series in closes.items():
-        previous: str | None = None
-        for i, price in enumerate(series):
-            liquidity.setdefault(sessions[i], {})[security_id] = LIQUID
-            if price is None:
-                continue
-            bar = (bars or {}).get((i, security_id)) or ranged_bar(price, previous)
-            by_day.setdefault(sessions[i], {})[security_id] = bar
-            previous = price
-    return MarketData(sessions, by_day, liquidity)
-
-
-class Scripted:
-    """Returns the target written for each session number; nothing on other sessions."""
-
-    def __init__(self, data: MarketData, script: dict[int, TargetPortfolio]) -> None:
-        self._by_day = {data.sessions[i]: target for i, target in script.items()}
-        self.seen: list[Context] = []
-
-    def on_decision(self, ctx: Context) -> TargetPortfolio | None:
-        self.seen.append(ctx)
-        return self._by_day.get(ctx.session)
-
-
-def run(
-    nse: TradingCalendar,
-    rules: MarketRules,
-    cost_model: CostModel,
-    data: MarketData,
-    script: dict[int, TargetPortfolio],
-    **options: Any,
-) -> tuple[EventResult, Scripted]:
-    engine_options = {k: options.pop(k) for k in ("events", "terminal", "t1_from") if k in options}
-    engine = EventEngine(data, calendar=nse, rules=rules, cost_model=cost_model, **engine_options)
-    settings: dict[str, Any] = {"hypothesis_id": H, "initial_cash": CASH}
-    settings.update(options)
-    strategy = Scripted(data, script)
-    return engine.run(strategy, EventConfig(**settings)), strategy
-
-
-def quantities(**holdings: int) -> TargetPortfolio:
-    return TargetPortfolio(quantities={int(k[1:]): v for k, v in holdings.items()})
 
 
 # ------------------------------------------------------------------ the basic day
@@ -176,6 +115,7 @@ def test_weights_are_sized_in_whole_shares_at_the_decision_close(
 # ------------------------------------------------------------------ settlement (P12, A14)
 
 
+@pytest.mark.pitfall("P12")
 def test_a_purchase_before_the_t1_migration_settles_two_sessions_later(
     nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
 ) -> None:
@@ -221,6 +161,7 @@ def test_a_rotation_is_paid_by_the_sales_of_the_same_session(
 # ------------------------------------------------------------------ fills over days
 
 
+@pytest.mark.pitfall("P11")
 def test_a_locked_stock_is_not_bought_until_it_trades_again(
     nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
 ) -> None:
@@ -233,6 +174,7 @@ def test_a_locked_stock_is_not_bought_until_it_trades_again(
     assert result.days[2].nav == 1e7
 
 
+@pytest.mark.pitfall("P27")
 def test_a_large_order_fills_over_several_sessions_or_is_cut(
     nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
 ) -> None:
@@ -251,6 +193,7 @@ def test_a_large_order_fills_over_several_sessions_or_is_cut(
     assert replaced.diagnostics["orders_cancelled_by_new_decision"] == 1
 
 
+@pytest.mark.pitfall("P10")
 def test_a_session_without_a_bar_fills_nothing_and_keeps_the_last_mark(
     nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
 ) -> None:
@@ -308,6 +251,7 @@ def test_an_open_order_follows_a_split(
     assert [(f.session, f.quantity) for f in result.fills] == [(data.sessions[2], 500)]
 
 
+@pytest.mark.pitfall("P5")
 def test_a_delisted_holding_is_paid_out_at_its_delisting_value(
     nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
 ) -> None:
@@ -411,6 +355,8 @@ def test_every_run_is_a_trial_on_record(
         empty.run(Scripted(data, {}), config)
 
 
+@pytest.mark.pitfall("P3", catches=True)
+@pytest.mark.pitfall("P18", catches=True)
 def test_what_the_engine_must_not_do_is_refused(
     nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
 ) -> None:
@@ -463,72 +409,7 @@ def test_delay_and_decision_schedule(
 # ------------------------------------------------------------------ parity (A5, P26)
 
 
-class EqualWeight:
-    """Equal weights over the index members known at the decision, from the portal view."""
-
-    def __init__(self) -> None:
-        self.decisions: list[tuple[dt.date, list[int]]] = []
-
-    def on_decision(self, ctx: Context) -> TargetPortfolio | None:
-        assert ctx.view is not None
-        members = [sid for sid in ctx.view.universe(INDEX) if sid in ctx.closes]
-        self.decisions.append((ctx.session, members))
-        return TargetPortfolio(weights=dict.fromkeys(members, 0.98 / len(members)))
-
-
-SPLIT, BONUS, PAYOUT = dt.date(2023, 9, 15), dt.date(2024, 2, 9), dt.date(2023, 11, 10)
-IDS = list(range(1, 9))
-BIG = EventConfig(
-    hypothesis_id=H,
-    initial_cash=D("1000000000"),
-    exec_style="CLOSE_NEXT",
-    max_participation=1.0,
-    cost_multiplier=0.0,
-)
-
-
-def parity_world(
-    nse: TradingCalendar, rules: MarketRules, cost_model: CostModel, *, dividend: bool
-) -> tuple[EventEngine, Any, list[dt.date]]:
-    """Eight securities with a 1:5 split, a 1:1 bonus and (optionally) a 1.5% dividend;
-    raw prices fall on the ex-dates as they would. Returns the engine on raw prices and
-    events, the adjusted price set of the same market, and the sessions."""
-    actions = [
-        event(3, CaType.SPLIT, SPLIT, r="0.2", m="5"),
-        event(6, CaType.BONUS, BONUS, r="0.5", m="2"),
-    ]
-    if dividend:
-        actions.append(event(5, CaType.DIVIDEND, PAYOUT, r="0.985"))  # of the last close
-    rows = []
-    for r in eq_rows(nse):
-        r = dict(r, volume=50_000_000, published_at=None)
-        for security_id, ex_date, divisor in ((3, SPLIT, 5), (6, BONUS, 2)):
-            if r["security_id"] == security_id and r["trade_date"] >= ex_date:
-                for name in ("open", "high", "low", "close"):
-                    r[name] = (r[name] / divisor).quantize(D("0.01"))
-                if r["trade_date"] > ex_date:
-                    r["prev_close"] = (r["prev_close"] / divisor).quantize(D("0.01"))
-        rows.append(r)
-    portal = make_portal(nse, rows, corporate_actions=actions)
-    sessions = sorted({r["trade_date"] for r in rows})
-    view = portal.at(at(sessions[-1]))
-    fields = [name for name in BAR_FIELDS if name != "vwap"]
-    prices = price_set_from_bars(
-        view.bars(IDS, fields, len(sessions)), sessions, cost_model=cost_model, rules=rules
-    )
-    raw_fields = ["open", "high", "low", "close", "prev_close", "volume"]
-    raw = view.bars(IDS, raw_fields, len(sessions), "none")
-    engine = EventEngine(
-        MarketData.from_tables(raw, prices),
-        calendar=nse,
-        rules=rules,
-        cost_model=cost_model,
-        events=actions,
-        portal=portal,
-    )
-    return engine, prices, sessions
-
-
+@pytest.mark.pitfall("P26")
 def test_event_and_vectorised_engines_agree_on_a_monthly_equal_weight_book(
     nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
 ) -> None:
@@ -565,6 +446,8 @@ def test_event_and_vectorised_engines_agree_on_a_monthly_equal_weight_book(
 
 
 @pytest.mark.parametrize(("dividend", "tolerance"), [(False, 1e-9), (True, 2e-4)])
+@pytest.mark.pitfall("P26")
+@pytest.mark.pitfall("P9")
 def test_buy_and_hold_parity_through_corporate_actions(
     nse: TradingCalendar,
     rules: MarketRules,
@@ -603,6 +486,7 @@ def test_buy_and_hold_parity_through_corporate_actions(
     assert gap[before_payout].max() < 1e-9
 
 
+@pytest.mark.pitfall("P1")
 def test_the_strategy_sees_only_what_was_known_at_its_decision(
     nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
 ) -> None:

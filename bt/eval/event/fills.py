@@ -110,6 +110,8 @@ class Fill:
     phase: Phase
     impact_bps: float  # (price / reference - 1) against the order, in basis points
     costs: CostBreakdown
+    decided_on: dt.date  # the session whose close the order was decided after
+    style: ExecStyle
 
     @property
     def value(self) -> Decimal:
@@ -241,6 +243,8 @@ class FillModel:
             phase=PHASE_OF[order.style],
             impact_bps=slip * 1e4,
             costs=costs,
+            decided_on=order.decided_on,
+            style=order.style,
         )
         remaining = order.quantity - quantity
         return FillOutcome("FILLED" if remaining == 0 else "PARTIAL", fill, remaining)

@@ -25,6 +25,7 @@ def reconciles(ledger: Ledger) -> bool:
     return total - payable == ledger.cash("total")
 
 
+@pytest.mark.pitfall("P12")
 def test_a_purchase_blocks_its_value_until_settlement() -> None:
     ledger = Ledger(D("100000"))
     ledger.buy(7, 100, D("250.50"), D("31.20"), settle_on=T1)
@@ -39,6 +40,7 @@ def test_a_purchase_blocks_its_value_until_settlement() -> None:
     assert reconciles(ledger)
 
 
+@pytest.mark.pitfall("P12")
 def test_sale_proceeds_are_unsettled_until_the_settlement_date() -> None:
     """Pitfall P12: bought before the T+1 migration settles T+2; the caller passes the date."""
     ledger = Ledger(D("100000"))
@@ -81,6 +83,8 @@ def test_buying_power_counts_the_configured_share_of_sale_proceeds() -> None:
         after_sale("0.8").buy(2, 50, D("200"), D(0), settle_on=T1)
 
 
+@pytest.mark.pitfall("P12", catches=True)
+@pytest.mark.pitfall("P18", catches=True)
 def test_what_the_book_cannot_do_is_refused() -> None:
     ledger = Ledger(D("1000"))
     with pytest.raises(LedgerError, match=r"exceeds the buying power 1000\.00"):
@@ -170,6 +174,7 @@ def test_actions_that_do_not_apply_change_nothing() -> None:
     assert ledger.state_hash() == before
 
 
+@pytest.mark.pitfall("P5")
 def test_a_delisted_holding_becomes_cash() -> None:
     """Pitfall P5: last close 80, delisting return -55%: Rs 36 a share."""
     ledger = Ledger(D("100000"))

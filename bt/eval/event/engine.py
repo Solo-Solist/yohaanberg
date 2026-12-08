@@ -200,6 +200,24 @@ class DayRecord:
     costs: Decimal  # explicit costs charged today
     slip: Decimal  # spread and impact paid in fill prices today
     state_hash: str
+    stale: tuple[int, ...] = ()  # held securities with no bar today, kept at the last mark
+
+
+@dataclass(frozen=True)
+class Payout:
+    """A holding turned into cash at its delisting value (pitfall P5)."""
+
+    security_id: int
+    session: dt.date
+    quantity: int
+    last_close: Decimal
+    value_per_share: Decimal
+    cash: Decimal
+
+    @property
+    def pnl(self) -> Decimal:
+        """Against the last traded close, which the book was marked at."""
+        return self.cash - self.last_close * self.quantity
 
 
 @dataclass
@@ -208,6 +226,7 @@ class EventResult:
     days: list[DayRecord]
     fills: list[Fill]
     actions: list[ActionResult]
+    payouts: list[Payout] = field(default_factory=list)
     diagnostics: dict[str, Any] = field(default_factory=dict)
     result_hash: str = ""
     trial_id: str = ""  # the run's id in the trial registry
@@ -243,6 +262,11 @@ class EventEngine:
         portal: DataPortal | None = None,
         t1_from: Mapping[int, dt.date] | None = None,
     ) -> None:
+        closed = [day for day in market.sessions if not calendar.is_session(day)]
+        if closed:
+            raise BacktestError(
+                f"the market data has sessions on days the exchange was closed: {closed[:5]}"
+            )
         self._market = market
         self._calendar = calendar
         self._rules = rules
@@ -369,7 +393,13 @@ class EventEngine:
             for security_id, ending in self._terminal.items():
                 if ending.last_trade_date < session and ledger.quantity(security_id):
                     value = ending.last_close * (ONE + ending.delist_return)
-                    ledger.delist(security_id, value, cash_due=max(session, ending.effective_date))
+                    held = ledger.quantity(security_id)
+                    cash = ledger.delist(
+                        security_id, value, cash_due=max(session, ending.effective_date)
+                    )
+                    result.payouts.append(
+                        Payout(security_id, session, held, ending.last_close, value, cash)
+                    )
                     counts["delistings"] += 1
                     orders = [o for o in orders if o.security_id != security_id]
             # 4. settlement
@@ -465,6 +495,7 @@ class EventEngine:
                     costs=costs_today,
                     slip=slip_today,
                     state_hash=state,
+                    stale=tuple(sorted(stale)),
                 )
             )
 
@@ -472,6 +503,7 @@ class EventEngine:
             **config.settings(),
             **dict(sorted(counts.items())),
             "open_orders_at_end": len(orders),
+            "delisting_pnl": str(sum((p.pnl for p in result.payouts), ZERO)),
             "fills": len(result.fills),
         }
         result.result_hash = chain.hexdigest()

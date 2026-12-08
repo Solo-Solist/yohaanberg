@@ -103,6 +103,7 @@ def test_open_and_close_orders_use_their_own_price(
     assert fill.impact_bps == pytest.approx(vwap.impact_bps * multiplier, rel=0.01)
 
 
+@pytest.mark.pitfall("P3", catches=True)
 def test_an_order_never_fills_on_the_session_it_was_decided_on(model: FillModel) -> None:
     """Pitfall P3."""
     with pytest.raises(FillError, match="execution is on a later session"):
@@ -112,6 +113,7 @@ def test_an_order_never_fills_on_the_session_it_was_decided_on(model: FillModel)
     assert model.fill(order(eligible_from=LATER), LATER, bar(), LIQUID).reason == "FILLED"
 
 
+@pytest.mark.pitfall("P10", catches=True)
 def test_no_fill_without_trades(model: FillModel) -> None:
     """Pitfall P10."""
     assert model.fill(order(), NEXT, None, LIQUID).reason == "NO_BAR"
@@ -120,6 +122,7 @@ def test_no_fill_without_trades(model: FillModel) -> None:
     assert model.fill(order(), NEXT, bar(vwap=None), LIQUID).reason == "NO_PRICE"
 
 
+@pytest.mark.pitfall("P11", catches=True)
 def test_a_locked_price_fills_nothing_on_the_locked_side(model: FillModel) -> None:
     """Pitfall P11: high = low = close at the upper band, a buy gets nothing."""
     up = bar(open=D("550"), high=D("550"), low=D("550"), close=D("550"), vwap=D("550"))
@@ -145,6 +148,7 @@ def test_a_close_on_the_band_after_trading_fills_only_the_configured_fraction(
     assert model.fill(order(Side.BUY), NEXT, inside, LIQUID).reason == "FILLED"
 
 
+@pytest.mark.pitfall("P27")
 def test_the_fill_is_capped_by_participation_and_the_rest_remains(model: FillModel) -> None:
     outcome = model.fill(order(quantity=80_000), NEXT, bar(), LIQUID)
     assert outcome.fill is not None
@@ -173,6 +177,7 @@ def test_a_limit_order_fills_at_its_limit_only_if_the_price_went_through(model: 
     assert model.fill(limit(Side.SELL, "510.00"), NEXT, bar(), LIQUID).reason == "LIMIT_NOT_REACHED"
 
 
+@pytest.mark.pitfall("P16", catches=True)
 def test_no_fill_without_a_liquidity_estimate(model: FillModel) -> None:
     """Pitfall P16: a fill that cannot be costed does not happen."""
     assert model.fill(order(), NEXT, bar(), None).reason == "NO_LIQUIDITY_ESTIMATE"

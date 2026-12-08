@@ -43,6 +43,8 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git /repo --redact --no-banner
       - name: Unit tests with coverage
         run: uv run pytest --cov --cov-report=term --cov-report=xml
+      - name: Backtest pitfall suite (spec 08 s7)
+        run: uv run pytest -m pitfall
       - name: Coverage gate (85% on bt/common, bt/eval, bt/costs)
         run: uv run coverage report --include='bt/common/*,bt/eval/*,bt/costs/*' --fail-under=85
       - name: Compose file is valid

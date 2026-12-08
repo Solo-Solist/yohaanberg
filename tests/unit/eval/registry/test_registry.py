@@ -362,6 +362,7 @@ def invocations(engine: str) -> float:
     return REGISTRY.get_sample_value("bt_engine_invocations_total", {"engine": engine}) or 0.0
 
 
+@pytest.mark.pitfall("P25", catches=True)
 def test_a18_no_registry_no_run() -> None:
     reg.set_registry(None)
     with pytest.raises(reg.RegistryNotConfigured, match="every backtest is a registered trial"):
@@ -370,12 +371,14 @@ def test_a18_no_registry_no_run() -> None:
         vector_backtest(book_weights(0.5), prices(), hypothesis_id="", exec_px="open")
 
 
+@pytest.mark.pitfall("P25", catches=True)
 def test_a18_an_unregistered_hypothesis_is_refused(trial_registry: reg.InMemoryRegistry) -> None:
     with pytest.raises(reg.UnknownHypothesis, match="H-NEW-0001 is not registered"):
         vector_backtest(book_weights(0.5), prices(), hypothesis_id="H-NEW-0001", exec_px="open")
     assert trial_registry.trials("H-TEST-0001") == []
 
 
+@pytest.mark.pitfall("P25")
 def test_p25_every_engine_run_is_on_record(trial_registry: reg.InMemoryRegistry) -> None:
     """Pitfall P25: the number of engine invocations equals the number of registry
     runs, whatever the run was: a repeat, a diagnostic, a run that raised."""

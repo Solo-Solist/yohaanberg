@@ -93,6 +93,7 @@ def test_datetime_is_rejected(nse: TradingCalendar) -> None:
         nse.is_session(dt.datetime(2026, 12, 8, tzinfo=dt.UTC))
 
 
+@pytest.mark.pitfall("P23")
 def test_session_arithmetic_around_diwali_2025(nse: TradingCalendar) -> None:
     # Mon 20-Oct regular, Tue 21-Oct Muhurat, Wed 22-Oct holiday, Thu 23-Oct regular.
     assert nse.next_session(D(2025, 10, 20)) == D(2025, 10, 21)
@@ -115,6 +116,7 @@ def test_session_arithmetic_around_diwali_2025(nse: TradingCalendar) -> None:
     assert nse.count_sessions(D(2025, 10, 18), D(2025, 10, 24), regular_only=True) == 3
 
 
+@pytest.mark.pitfall("P23", catches=True)
 def test_shift_from_non_session_raises(nse: TradingCalendar) -> None:
     with pytest.raises(NotASessionError):
         nse.shift(D(2025, 10, 22), 1)

@@ -138,12 +138,15 @@ def poisoning_check(nse: TradingCalendar, rows: list[dict[str, Any]], portal: Da
     assert pending_changes >= 5
 
 
+@pytest.mark.pitfall("P1")
 def test_future_poisoning_leaves_the_signal_bit_identical_on_50_decision_dates(
     nse: TradingCalendar, rows: list[dict[str, Any]], portal: DataPortal
 ) -> None:
     poisoning_check(nse, rows, portal)
 
 
+@pytest.mark.pitfall("P1", catches=True)
+@pytest.mark.pitfall("P6", catches=True)
 def test_the_poisoning_test_catches_a_universe_that_ignores_announcement_times(
     nse: TradingCalendar, rows: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -155,6 +158,7 @@ def test_the_poisoning_test_catches_a_universe_that_ignores_announcement_times(
         poisoning_check(nse, rows, make_portal(nse, rows))
 
 
+@pytest.mark.pitfall("P1", catches=True)
 def test_the_poisoning_test_catches_adjustment_with_corporate_actions_published_later(
     nse: TradingCalendar, rows: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -169,6 +173,7 @@ def test_the_poisoning_test_catches_adjustment_with_corporate_actions_published_
         poisoning_check(nse, rows, make_portal(nse, rows))
 
 
+@pytest.mark.pitfall("P1", catches=True)
 def test_a_portal_that_takes_the_trade_date_as_knowledge_time_fails_the_poisoning_test(
     nse: TradingCalendar, rows: list[dict[str, Any]], portal: DataPortal
 ) -> None:
@@ -210,6 +215,7 @@ def closes_of(table: pa.Table) -> list[tuple[dt.date, Any]]:
     )
 
 
+@pytest.mark.pitfall("P2")
 def test_every_row_gets_a_knowledge_time() -> None:
     published = dt.datetime(2024, 3, 8, 4, 30, tzinfo=UTC)
     table = eq_table(
@@ -228,6 +234,7 @@ def test_every_row_gets_a_knowledge_time() -> None:
     ]
 
 
+@pytest.mark.pitfall("P2", catches=True)
 def test_a_row_with_no_knowledge_time_is_refused(nse: TradingCalendar) -> None:
     with pytest.raises(LookaheadError, match=r"\['MSEI'\] have no published_at"):
         make_portal(nse, [one(DAY), one(DAY, 2, exchange="MSEI")])
@@ -241,6 +248,7 @@ def test_the_days_bar_is_seen_only_from_the_time_it_is_known(nse: TradingCalenda
     assert closes_of(after) == [(dt.date(2024, 3, 5), D("99.00")), (DAY, D("101.00"))]
 
 
+@pytest.mark.pitfall("P2")
 def test_a_row_published_late_is_absent_until_it_is_published(nse: TradingCalendar) -> None:
     late = one(DAY, close="101.00", published_at=to_utc(at(dt.date(2024, 3, 11), dt.time(10, 0))))
     portal = make_portal(nse, [one(dt.date(2024, 3, 5), close="99.00"), late])
@@ -259,6 +267,7 @@ def test_asking_for_a_date_after_the_decision_date_raises(portal: DataPortal) ->
     assert view.bars([1], ["close"], 5, end=DAY).num_rows == 5
 
 
+@pytest.mark.pitfall("P2", catches=True)
 def test_a_future_row_that_gets_past_the_filter_raises(
     nse: TradingCalendar, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -274,6 +283,7 @@ def test_a_future_row_that_gets_past_the_filter_raises(
         portal.at(at(DAY)).bars([1], ["close"], 5, "none")
 
 
+@pytest.mark.pitfall("P23", catches=True)
 def test_a_decision_time_without_a_zone_is_refused(portal: DataPortal) -> None:
     with pytest.raises(NaiveDatetimeError):
         portal.at(dt.datetime(2024, 3, 6, 20, 0))  # noqa: DTZ001
@@ -300,6 +310,7 @@ def test_bars_cover_the_last_sessions_sorted_by_security_then_date(
     assert ids == sorted(ids)
 
 
+@pytest.mark.pitfall("P23")
 def test_a_decision_on_a_holiday_reads_up_to_the_last_session(portal: DataPortal) -> None:
     sunday = dt.date(2024, 3, 10)
     view = portal.at(at(sunday))
@@ -382,6 +393,7 @@ def test_bad_requests_are_refused(portal: DataPortal) -> None:
 # ------------------------------------------------------------------ universe
 
 
+@pytest.mark.pitfall("P6")
 def test_universe_is_the_membership_announced_by_the_decision_time(portal: DataPortal) -> None:
     def members(day: dt.date, clock: dt.time = dt.time(20, 0)) -> list[int]:
         return portal.at(at(day, clock)).universe(INDEX)
@@ -393,6 +405,7 @@ def test_universe_is_the_membership_announced_by_the_decision_time(portal: DataP
     assert members(dt.date(2024, 3, 28)) == [1, 2, 3, 6, 7]
 
 
+@pytest.mark.pitfall("P6")
 def test_a_change_announced_after_it_took_effect_is_not_seen_before(nse: TradingCalendar) -> None:
     effective, told = dt.date(2024, 3, 4), at(DAY, dt.time(18, 0))
     members = {

@@ -52,6 +52,7 @@ P17 = [
 
 
 @pytest.mark.parametrize(("day", "futures_stt", "option_stt"), P17)
+@pytest.mark.pitfall("P17")
 def test_p17_stt_follows_the_regime_of_the_trade_date(
     model: CostModel, day: dt.date, futures_stt: str, option_stt: str
 ) -> None:
@@ -165,6 +166,7 @@ def test_note_intraday_sale_in_two_orders(model: CostModel) -> None:
     assert small.dp_charges == 0  # nothing leaves the demat account
 
 
+@pytest.mark.pitfall("P15")
 def test_note_option_exercise_is_taxed_on_intrinsic_value(model: CostModel) -> None:
     """A long Nifty 24,000 call, lot 65, settles at 24,200 on 2026-04-07.
 
@@ -213,6 +215,7 @@ def test_physical_delivery_under_a_stock_future(model: CostModel) -> None:
 # ------------------------------------------------------------------- properties, errors
 
 
+@pytest.mark.pitfall("P16")
 def test_p16_no_trade_is_free(model: CostModel) -> None:
     days = (D(2010, 1, 4), D(2017, 7, 3), D(2020, 7, 1), D(2023, 4, 3), D(2026, 12, 1))
     traded = (Segment.EQ_DELIVERY, Segment.EQ_INTRADAY, Segment.FUT, Segment.OPT)
@@ -295,6 +298,7 @@ def test_open_auction_fills_cost_a_quarter_more(model: CostModel) -> None:
     assert model.implicit(**kwargs, style="CLOSE_NEXT").total == vwap.total  # type: ignore[arg-type]
 
 
+@pytest.mark.pitfall("P16")
 def test_impact_is_never_below_the_half_spread(model: CostModel) -> None:
     tiny = model.implicit(participation=0.0, sigma=0.02, half_spread=0.0007)
     assert tiny.impact == 0
