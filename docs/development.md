@@ -60,6 +60,13 @@ uv run python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to
 - F&O contract master: `bt/data/master/fo_contract.py`. Ingest sessions in date order with `FoContractMaster.ingest_day`; it returns the `contract_id` of every row. Never key anything on the exchange token.
 - Unverified file-format facts (F&O instrument codes, volume unit, BSE switch date) are in `config/sources.yaml` under `formats` and `routing`; change them there when a real file says otherwise.
 
+## Research core (P2)
+
+- Market rules: `bt/common/rules/`, data in `config/market_rules/*.yaml`. Ask `MarketRules.from_config(config_dir)` as of a date: `charges_schedule(day).lines(exchange, segment, side)`, `settlement_cycle`, `tick_size`, `price_band`, `lot_size`, `extreme_loss_rate`, `measure`, `position_limit`. Never write a rate, a lot, a tick or a rule date in code.
+- When a rule changes: end the old row (`effective_to` = the last day it applies) and add a new row with `status` and `source`; add the document URL to `sources`. Mark a row VERIFIED only after reading the exchange, SEBI or government document itself. Write rates as text (`"0.0005"`).
+- An answer is a `Ruling` (`.value`, `.rule_id`, `.status`, `.approximate`). Refuse or flag an approximate answer where it matters. `RuleNotCovered` means nobody researched that date or venue: add the row, do not catch the error.
+- A run should record `rules.config_hash` and the output of `rules.not_verified(start, end)`.
+
 ## Maintaining the trading calendar
 
 - Yearly: when NSE publishes next year's holiday list, add the dates to `config/calendars/nse_holidays.csv`, add Muhurat and weekend sessions to `nse_special_sessions.csv`, and move `coverage_end` in `calendar.yaml`.

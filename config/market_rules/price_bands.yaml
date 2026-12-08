@@ -1,0 +1,109 @@
+# Daily price bands and market-wide circuit breakers (spec 08 D4, s3.5, s11; ticket P2-01).
+#
+# A share without derivatives trades inside a fixed band around the previous close. The
+# band of each share on each day comes from the exchange band file; this file only says
+# which band sizes exist and how the band prices are rounded. A share with derivatives has
+# no fixed band: it starts at `initial` and widens in steps during the day.
+
+sources:
+  ZERODHA_FO_BANDS: https://zerodha.com/z-connect/business-updates/explainer-on-new-price-band-rules-for-stocks-trading-in-the-fo-segment
+  ZERODHA_BANDS: https://support.zerodha.com/category/trading-and-markets/trading-faqs/general/articles/what-does-circuit-limits-i-e-price-bands-mean
+  SPEC_08: docs/spec/research/08-validation.md
+  NOT_RESEARCHED: none
+
+fixed_bands:
+  - id: BAND-FIXED
+    allowed: ["0.02", "0.05", "0.10", "0.20"]
+    # The upper price is rounded down and the lower price up to the tick, so both stay inside.
+    rounding: INWARD
+    effective_from: 2010-01-01
+    effective_to: null
+    status: UNVERIFIED
+    source: SPEC_08
+    note: "band sizes from spec 08 s3.5; the rounding rule was not read anywhere"
+
+# Shares with derivatives. `steps` are the first widenings in order; later ones add
+# `further_step` each. A widening needs `min_trades` trades from `min_accounts` accounts
+# (and `min_members` trading members where set) at or beyond 99% of the band.
+dynamic_bands:
+  - id: BAND-DYN-OLD
+    initial: "0.10"
+    steps: []
+    further_step: "0.05"
+    cooling_off_minutes: [15]
+    min_trades: 25
+    min_accounts: 5
+    min_members: null
+    sliding: false
+    effective_from: 2010-01-01
+    effective_to: 2024-06-02
+    status: UNVERIFIED
+    source: ZERODHA_FO_BANDS
+    note: "the explainer gives the 10% start and the old 25-trade test; the 5% step and 15 minutes before 2024 were not read"
+  - id: BAND-DYN-2024-06
+    initial: "0.10"
+    steps: []
+    further_step: "0.05"
+    cooling_off_minutes: [15]
+    min_trades: 50
+    min_accounts: 10
+    min_members: 3
+    sliding: false
+    effective_from: 2024-06-03
+    effective_to: 2024-08-18
+    status: SECONDARY
+    source: ZERODHA_FO_BANDS
+  - id: BAND-DYN-2024-08
+    initial: "0.10"
+    steps: ["0.05", "0.05", "0.03", "0.03"]
+    further_step: "0.02"
+    cooling_off_minutes: [15, 15, 30, 30, 60]
+    min_trades: 50
+    min_accounts: 10
+    min_members: 3
+    sliding: false
+    effective_from: 2024-08-19
+    effective_to: 2024-10-20
+    status: SECONDARY
+    source: ZERODHA_FO_BANDS
+    note: "15 minutes becomes 5 in the last half hour"
+  - id: BAND-DYN-2024-10
+    initial: "0.10"
+    steps: ["0.05", "0.05", "0.03", "0.03"]
+    further_step: "0.02"
+    cooling_off_minutes: [15, 15, 30, 30, 60]
+    min_trades: 50
+    min_accounts: 10
+    min_members: 3
+    sliding: true          # when one side widens the other side moves by the same amount
+    effective_from: 2024-10-21
+    effective_to: null
+    status: SECONDARY
+    source: ZERODHA_FO_BANDS
+
+# Index-based market-wide circuit breaker: a fall or rise of `trigger` in Nifty 50 or
+# Sensex halts all equity and equity-derivative trading. Each window says what a trigger
+# does when it comes before `before` (IST; null = any later time); `halt_minutes: null`
+# means trading stops for the rest of the day. A 15-minute pre-open session follows a halt.
+circuit_breakers:
+  - id: MWCB-2013
+    pre_open_minutes_after_halt: 15
+    levels:
+      - trigger: "0.10"
+        windows:
+          - {before: "13:00", halt_minutes: 45}
+          - {before: "14:30", halt_minutes: 15}
+          - {before: null, halt_minutes: 0}
+      - trigger: "0.15"
+        windows:
+          - {before: "13:00", halt_minutes: 105}
+          - {before: "14:00", halt_minutes: 45}
+          - {before: null, halt_minutes: null}
+      - trigger: "0.20"
+        windows:
+          - {before: null, halt_minutes: null}
+    effective_from: 2013-09-03
+    effective_to: null
+    status: UNVERIFIED
+    source: SPEC_08
+    note: "values from spec 08 s11 (source 32 there); the start date is from memory and no earlier table is listed"

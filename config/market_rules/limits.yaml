@@ -1,0 +1,70 @@
+# Position limits, the market-wide limit, the ban rule and short selling (spec 10 s1.3;
+# ticket P2-01). Nothing is listed before the 2025 framework: the registry raises there.
+# Amounts are rupees. A row with both `inr` and `fraction` is the HIGHER of the amount
+# and the fraction of `basis`.
+
+sources:
+  SEBI_2025_79: https://ftp.caalley.com/sebi25/1748521484014.pdf   # copy of SEBI/HO/MRD/TPD-1/P/CIR/2025/79 (2025-05-29), paragraphs 5.2 to 5.8 and 6
+  SPEC_10: docs/spec/research/10-fno-options.md
+  SPEC_08: docs/spec/research/08-validation.md
+  NOT_RESEARCHED: none
+
+# scope  INDEX_OPTIONS, INDEX_FUTURES (per index), SINGLE_STOCK (per underlying)
+# basis  NET_FUTEQ / GROSS_FUTEQ   future-equivalent position (gross: each of long and short)
+#        FUTURES_OI                open interest in the index futures
+#        MWPL                      market-wide position limit of the stock
+# entity CLIENT, TM_PROP, TM_ALL (proprietary + clients), FPI_CAT1, MF, FPI_CAT2,
+#        FPI_CAT2_INDIVIDUAL (individuals, family offices, corporates); ANY = every entity
+position_limits:
+  - {id: LIM-IDXOPT-NET-EOD, scope: INDEX_OPTIONS, entities: [ANY], basis: NET_FUTEQ, when: EOD, inr: 15000000000,
+     effective_from: 2025-07-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79,
+     note: "glide path from 2025-07-01 to 2025-12-05, full application from 2025-12-06"}
+  - {id: LIM-IDXOPT-GROSS-EOD, scope: INDEX_OPTIONS, entities: [ANY], basis: GROSS_FUTEQ, when: EOD, inr: 100000000000,
+     effective_from: 2025-07-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79,
+     note: "glide path from 2025-07-01 to 2025-12-05, full application from 2025-12-06"}
+  - {id: LIM-IDXOPT-NET-INTRADAY, scope: INDEX_OPTIONS, entities: [ANY], basis: NET_FUTEQ, when: INTRADAY, inr: 50000000000,
+     effective_from: 2025-10-01, effective_to: null, status: SECONDARY, source: SPEC_10,
+     note: "SEBI/HO/MRD/TPD/CIR/P/2025/122 (2025-09-01), as read for spec 10; penalties on expiry day from 2025-12-06"}
+  - {id: LIM-IDXOPT-GROSS-INTRADAY, scope: INDEX_OPTIONS, entities: [ANY], basis: GROSS_FUTEQ, when: INTRADAY, inr: 100000000000,
+     effective_from: 2025-10-01, effective_to: null, status: SECONDARY, source: SPEC_10}
+
+  - {id: LIM-IDXFUT-15, scope: INDEX_FUTURES, entities: [CLIENT, TM_PROP, FPI_CAT1, MF], basis: FUTURES_OI, when: EOD,
+     inr: 5000000000, fraction: "0.15",
+     effective_from: 2025-07-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79}
+  - {id: LIM-IDXFUT-10, scope: INDEX_FUTURES, entities: [FPI_CAT2], basis: FUTURES_OI, when: EOD,
+     inr: 5000000000, fraction: "0.10",
+     effective_from: 2025-07-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79}
+  - {id: LIM-IDXFUT-5, scope: INDEX_FUTURES, entities: [FPI_CAT2_INDIVIDUAL], basis: FUTURES_OI, when: EOD,
+     inr: 5000000000, fraction: "0.05",
+     effective_from: 2025-07-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79}
+
+  - {id: LIM-STOCK-10, scope: SINGLE_STOCK, entities: [CLIENT, FPI_CAT2_INDIVIDUAL], basis: MWPL, when: EOD, fraction: "0.10",
+     effective_from: 2025-10-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79}
+  - {id: LIM-STOCK-20, scope: SINGLE_STOCK, entities: [TM_PROP, FPI_CAT2], basis: MWPL, when: EOD, fraction: "0.20",
+     effective_from: 2025-10-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79}
+  - {id: LIM-STOCK-30, scope: SINGLE_STOCK, entities: [TM_ALL, FPI_CAT1, MF], basis: MWPL, when: EOD, fraction: "0.30",
+     effective_from: 2025-10-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79}
+
+# Market-wide position limit of a stock: the lower of a fraction of free float and a
+# multiple of average daily delivery value, never below the floor.
+market_wide_limit:
+  - {id: MWPL-2025, free_float_fraction: "0.15", delivery_value_multiple: 65, floor_free_float_fraction: "0.10",
+     recalculated_every_months: 3,
+     effective_from: 2025-10-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79}
+
+# Ban: when market open interest reaches `enter_fraction` of the limit at the close, only
+# trades that reduce the position are allowed until it falls to `exit_fraction`.
+ban:
+  - {id: BAN-2025, enter_fraction: "0.95", exit_fraction: "0.80", basis: FUTEQ_OI,
+     effective_from: 2025-10-01, effective_to: null, status: SECONDARY, source: SEBI_2025_79,
+     note: "the circular carries over the 95% trigger; the 80% exit is from spec 10 s1.3"}
+  - {id: BAN-OLD, enter_fraction: "0.95", exit_fraction: "0.80", basis: OI,
+     effective_from: 2010-01-01, effective_to: 2025-09-30, status: UNVERIFIED, source: NOT_RESEARCHED,
+     note: "long-standing 95% / 80% rule on plain open interest"}
+
+# Whether a short position in a share may be carried overnight. Securities lending is
+# not modelled, so it may not.
+short_selling:
+  - {id: SHORT-CASH, cash_overnight: false,
+     effective_from: 2010-01-01, effective_to: null, status: ASSUMPTION, source: SPEC_08,
+     note: "spec 08 s2.3: cash equity False unless SLB; no securities lending in v1"}

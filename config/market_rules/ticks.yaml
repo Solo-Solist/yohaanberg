@@ -1,0 +1,107 @@
+# Tick size (minimum price step) by date (spec 08 D4, spec 07 s7.1; ticket P2-01).
+#
+# A regime lists slabs in rising price order. A slab applies while the reference price is
+# below `upto` (or equal to it when `inclusive`); the last slab has `upto: null`.
+# `reference` says which price picks the slab:
+#   NONE                    one tick for every price
+#   PREV_MONTH_LAST_CLOSE   closing price on the last trading day of the previous month
+#                           (for a stock future: of the underlying share; for an index
+#                           future: of the index), so the tick is fixed for a whole month
+# Kinds: CASH (shares; not ETFs), ETF, STOCK_FUT, INDEX_FUT, STOCK_OPT, INDEX_OPT.
+# The security file of the day is the authority once it is loaded; these rows are for
+# dates and instruments without it.
+
+sources:
+  CMTR62174: https://nsearchives.nseindia.com/content/circulars/CMTR62174.pdf   # NSE 2024-05-24: Rs 0.01 below Rs 250, cash 2024-06-10, stock futures 2024-07-08
+  CMTR67133: https://nsearchives.nseindia.com/content/circulars/CMTR67133.pdf   # NSE 33/2025: price slabs from 2025-04-15
+  SPEC_07: docs/spec/research/07-portfolio-risk-execution.md
+  NOT_RESEARCHED: none
+
+regimes:
+  - id: TICK-CASH-FLAT
+    kinds: [CASH, STOCK_FUT]
+    reference: NONE
+    slabs: [{upto: null, tick: "0.05"}]
+    effective_from: 2010-01-01
+    effective_to: 2024-06-09
+    status: UNVERIFIED
+    source: NOT_RESEARCHED
+    note: "Rs 0.05 for shares and their futures is long-standing; CMTR62174 describes it as the rate being replaced"
+  - id: TICK-CASH-250
+    kinds: [CASH]
+    reference: PREV_MONTH_LAST_CLOSE
+    slabs: [{upto: "250", inclusive: false, tick: "0.01"}, {upto: null, tick: "0.05"}]
+    effective_from: 2024-06-10
+    effective_to: 2025-04-14
+    status: VERIFIED
+    source: CMTR62174
+  - id: TICK-STOCK-FUT-FLAT-2024
+    kinds: [STOCK_FUT]
+    reference: NONE
+    slabs: [{upto: null, tick: "0.05"}]
+    effective_from: 2024-06-10
+    effective_to: 2024-07-07
+    status: VERIFIED
+    source: CMTR62174
+    note: "stock futures kept Rs 0.05 until 2024-07-08"
+  - id: TICK-STOCK-FUT-250
+    kinds: [STOCK_FUT]
+    reference: PREV_MONTH_LAST_CLOSE
+    slabs: [{upto: "250", inclusive: false, tick: "0.01"}, {upto: null, tick: "0.05"}]
+    effective_from: 2024-07-08
+    effective_to: 2025-04-14
+    status: VERIFIED
+    source: CMTR62174
+  - id: TICK-CASH-SLABS
+    kinds: [CASH, STOCK_FUT]
+    reference: PREV_MONTH_LAST_CLOSE
+    slabs:
+      - {upto: "250", inclusive: false, tick: "0.01"}
+      - {upto: "1000", inclusive: true, tick: "0.05"}
+      - {upto: "5000", inclusive: true, tick: "0.10"}
+      - {upto: "10000", inclusive: true, tick: "0.50"}
+      - {upto: "20000", inclusive: true, tick: "1.00"}
+      - {upto: null, tick: "5.00"}
+    effective_from: 2025-04-15
+    effective_to: null
+    status: VERIFIED
+    source: CMTR67133
+
+  - id: TICK-INDEX-FUT-FLAT
+    kinds: [INDEX_FUT]
+    reference: NONE
+    slabs: [{upto: null, tick: "0.05"}]
+    effective_from: 2010-01-01
+    effective_to: 2025-04-14
+    status: UNVERIFIED
+    source: NOT_RESEARCHED
+  - id: TICK-INDEX-FUT-SLABS
+    kinds: [INDEX_FUT]
+    reference: PREV_MONTH_LAST_CLOSE
+    slabs:
+      - {upto: "15000", inclusive: true, tick: "0.05"}
+      - {upto: "30000", inclusive: true, tick: "0.10"}
+      - {upto: null, tick: "0.20"}
+    effective_from: 2025-04-15
+    effective_to: null
+    status: SECONDARY
+    source: CMTR67133
+    note: "slabs are in the companion F&O circulars NSE/FAOP/67134 and 67135, cited by CMTR67133; those were not opened"
+
+  - id: TICK-OPT-FLAT
+    kinds: [STOCK_OPT, INDEX_OPT]
+    reference: NONE
+    slabs: [{upto: null, tick: "0.05"}]
+    effective_from: 2010-01-01
+    effective_to: null
+    status: SECONDARY
+    source: CMTR62174
+    note: "CMTR62174 leaves options at Rs 0.05; nothing later was found"
+  - id: TICK-ETF
+    kinds: [ETF]
+    reference: NONE
+    slabs: [{upto: null, tick: "0.01"}]
+    effective_from: 2010-01-01
+    effective_to: null
+    status: UNVERIFIED
+    source: NOT_RESEARCHED

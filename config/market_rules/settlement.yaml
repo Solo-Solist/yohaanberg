@@ -1,0 +1,57 @@
+# Settlement cycle and settlement mode by date (spec 08 D4; ticket P2-01).
+# `effective_from` / `effective_to` are trade dates, inclusive. Status words as in charges.yaml.
+
+sources:
+  CMTR54992: https://nsearchives.nseindia.com/content/circulars/CMTR54992.pdf   # NSE 161/2022: last T+1 batch from 2023-01-27
+  CMTR51414: https://nsearchives.nseindia.com/content/circulars/CMTR51414.pdf   # NSE: first T+1 batch from 2022-02-25
+  ZERODHA_342378: https://zerodha.com/marketintel/bulletin/342378               # trades of 2023-01-25 settle T+2, of 2023-01-27 T+1
+  SEBI_2018_161: https://taxguru.in/sebi/mandatory-physical-settlement-stock-derivatives.html   # copy of SEBI/HO/MRD/DOPI/CIR/P/2018/161 (2018-12-31)
+  NCL_CMPT39055: https://nsearchives.nseindia.com/content/circulars/CMPT39055.pdf   # NSE Clearing 122/2018: expiry 2018-10-25 settles 2018-10-29
+  NCL_CMPT42302: https://nsearchives.nseindia.com/content/circulars/CMPT42302.pdf   # NSE Clearing 148/2019: October 2019 schedule
+  PHILLIP_PHYSICAL_FAQ: https://m.phillipcapital.in/uploads/pdf/regulatory/FAQs%20-%20Physcially%20settled%20Equity%20Derivatives.pdf
+  SPEC_08: docs/spec/research/08-validation.md
+  SPEC_10: docs/spec/research/10-fno-options.md
+  NOT_RESEARCHED: none
+
+# Cash market, rolling settlement: funds and securities move `days` sessions after the trade.
+# In the PER_SECURITY period each security moved to T+1 on its own date: 100 securities on
+# 2022-02-25, then 500 a month from March 2022, ranked from the smallest market value up.
+# The registry takes that date from the caller; without it the answer is the old cycle
+# and is marked approximate.
+cash:
+  - {id: CASH-T2, days: 2, mode: ALL, effective_from: 2010-01-01, effective_to: 2022-02-24,
+     status: SECONDARY, source: SPEC_08, note: "T+2 since 2003; not read in a primary source"}
+  - {id: CASH-T1-PHASE-IN, days: 2, days_after_migration: 1, mode: PER_SECURITY,
+     effective_from: 2022-02-25, effective_to: 2023-01-26, status: VERIFIED, source: CMTR54992,
+     note: "first batch date from NSE/CMTR/51414; the last T+2 trade date was 2023-01-25"}
+  - {id: CASH-T1, days: 1, mode: ALL, effective_from: 2023-01-27, effective_to: null,
+     status: VERIFIED, source: CMTR54992}
+
+# Derivatives: daily mark-to-market, premium and final cash settlement.
+derivatives_cash:
+  - {id: FO-T1, days: 1, mode: ALL, effective_from: 2010-01-01, effective_to: null,
+     status: UNVERIFIED, source: NOT_RESEARCHED, note: "long-standing T+1 pay-in and pay-out"}
+
+# Delivery under a physically settled stock derivative, in sessions after expiry.
+derivatives_delivery:
+  - {id: FO-DELIVERY-E2, days: 2, mode: ALL, effective_from: 2018-07-26, effective_to: 2023-01-26,
+     status: SECONDARY, source: NCL_CMPT39055,
+     note: "two schedules read (October 2018 and October 2019) show expiry + 2; the end date is taken from the cash T+1 date, not read"}
+  - {id: FO-DELIVERY-E1, days: 1, mode: ALL, effective_from: 2023-01-27, effective_to: null,
+     status: UNVERIFIED, source: NOT_RESEARCHED, note: "assumed to follow the cash market to T+1"}
+
+# How a stock future or an in-the-money stock option settles, by the EXPIRY date of the
+# contract. Index derivatives are always cash settled. In the PER_SECURITY period the
+# first physically settled expiry of each stock comes from the caller: 46 stocks from the
+# July 2018 expiry, the smallest 50 remaining from April 2019, the next 50 from July 2019.
+stock_derivative_settlement:
+  - {id: STOCK-FO-CASH, mode: CASH, effective_from: 2010-01-01, effective_to: 2018-07-25,
+     status: SECONDARY, source: PHILLIP_PHYSICAL_FAQ, note: "first physically settled expiry was 2018-07-26"}
+  - {id: STOCK-FO-PHASE-IN, mode: PER_SECURITY, effective_from: 2018-07-26, effective_to: 2019-09-30,
+     status: SECONDARY, source: SEBI_2018_161}
+  - {id: STOCK-FO-PHYSICAL, mode: PHYSICAL, effective_from: 2019-10-01, effective_to: null,
+     status: SECONDARY, source: SEBI_2018_161, note: "all remaining stocks from the October 2019 expiry"}
+
+index_derivative_settlement:
+  - {id: INDEX-FO-CASH, mode: CASH, effective_from: 2010-01-01, effective_to: null,
+     status: SECONDARY, source: SPEC_10, note: "index futures and options settle in cash"}

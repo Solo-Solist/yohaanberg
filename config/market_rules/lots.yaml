@@ -1,0 +1,52 @@
+# Index derivative lot sizes for projection, and the contract-value rule (spec 10 s1.1;
+# ticket P2-01).
+#
+# History of lots, for index and stock contracts, comes from the contract master
+# (`ref.fo_contract_lot`, filled from the F&O bhavcopy). These rows answer only where no
+# contract master is loaded: future contracts, tests. A row gives the lot of contracts of
+# one cycle whose EXPIRY date falls in `effective_from..effective_to`. A far-month contract
+# that was revised during its life shows the lot after the revision. Stock lots are never
+# listed here.
+
+sources:
+  ZERODHA_393605: https://zerodha.com/marketintel/bulletin/393605/revision-in-lot-size-of-index-derivative-contracts-from-november-20-2024   # summary of NSE/FAOP/64625 and the BSE notice
+  FAOP64990: https://nsearchives.nseindia.com/content/circulars/FAOP64990.pdf   # NSE 143/2024: new contracts from trade date 2024-11-21
+  ZERODHA_429705: https://zerodha.com/marketintel/bulletin/429705/revision-in-lot-size-of-index-derivative-contracts-from-december-30-2025   # summary of NSE/FAOP/70616, listed in spec 10
+  ZERODHA_SEBI_2024: https://zerodha.com/z-connect/business-updates/sebis-new-rules-for-index-derivatives-heres-whats-changing   # summary of SEBI/HO/MRD/TPD/P/CIR/2024/132
+  NOT_RESEARCHED: none
+
+index_lots:
+  # --- NSE Nifty 50 ---
+  - {exchange: NSE, underlying: NIFTY, cycle: WEEKLY, lot: 25, effective_from: 2024-11-20, effective_to: 2024-12-19,
+     status: SECONDARY, source: ZERODHA_393605, note: "last weekly expiry with 25 was 2024-12-19; earlier lots are not listed"}
+  - {exchange: NSE, underlying: NIFTY, cycle: WEEKLY, lot: 75, effective_from: 2024-12-20, effective_to: 2026-01-05,
+     status: SECONDARY, source: ZERODHA_393605, note: "first weekly expiry with 75 was 2025-01-02; end taken from the next row"}
+  - {exchange: NSE, underlying: NIFTY, cycle: WEEKLY, lot: 65, effective_from: 2026-01-06, effective_to: null,
+     status: SECONDARY, source: ZERODHA_429705}
+  - {exchange: NSE, underlying: NIFTY, cycle: MONTHLY, lot: 25, effective_from: 2024-11-20, effective_to: 2025-01-30,
+     status: SECONDARY, source: ZERODHA_393605}
+  - {exchange: NSE, underlying: NIFTY, cycle: MONTHLY, lot: 75, effective_from: 2025-01-31, effective_to: 2026-01-26,
+     status: SECONDARY, source: ZERODHA_393605, note: "first monthly expiry with 75 was 2025-02-27; quarterly contracts were revised at the close of 2024-12-26"}
+  - {exchange: NSE, underlying: NIFTY, cycle: MONTHLY, lot: 65, effective_from: 2026-01-27, effective_to: null,
+     status: SECONDARY, source: ZERODHA_429705}
+  # --- Other NSE indices: only the regime in force is listed. Lots between the
+  #     November 2024 change and January 2026 were revised in between and are not listed. ---
+  - {exchange: NSE, underlying: BANKNIFTY, cycle: MONTHLY, lot: 30, effective_from: 2026-01-27, effective_to: null,
+     status: SECONDARY, source: ZERODHA_429705}
+  - {exchange: NSE, underlying: FINNIFTY, cycle: MONTHLY, lot: 60, effective_from: 2026-01-27, effective_to: null,
+     status: SECONDARY, source: ZERODHA_429705}
+  - {exchange: NSE, underlying: MIDCPNIFTY, cycle: MONTHLY, lot: 120, effective_from: 2026-01-27, effective_to: null,
+     status: SECONDARY, source: ZERODHA_429705}
+  - {exchange: NSE, underlying: NIFTYNXT50, cycle: MONTHLY, lot: 25, effective_from: 2025-02-01, effective_to: null,
+     status: SECONDARY, source: ZERODHA_393605, note: "first monthly expiry with 25 was 2025-02-28; spec 10 lists it as unchanged since"}
+  # --- BSE Sensex ---
+  - {exchange: BSE, underlying: SENSEX, cycle: WEEKLY, lot: 20, effective_from: 2025-01-04, effective_to: null,
+     status: SECONDARY, source: ZERODHA_393605, note: "first weekly expiry with 20 was 2025-01-10"}
+  - {exchange: BSE, underlying: SENSEX, cycle: MONTHLY, lot: 20, effective_from: 2025-02-01, effective_to: null,
+     status: SECONDARY, source: ZERODHA_393605, note: "first monthly expiry with 20 was 2025-02-28"}
+
+# Value of one index contract when it is introduced or reviewed (rupees), by trade date.
+index_contract_value:
+  - {id: INDEX-VALUE-2024, min_inr: 1500000, max_inr: 2000000, effective_from: 2024-11-21, effective_to: null,
+     status: SECONDARY, source: ZERODHA_SEBI_2024,
+     note: "the SEBI circular says 2024-11-20; that day was a trading holiday, and NSE/FAOP/64990 applied it to contracts introduced from 2024-11-21"}

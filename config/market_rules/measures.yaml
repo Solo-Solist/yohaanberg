@@ -1,0 +1,37 @@
+# Dated regulatory measures: rules that did not exist before a date (spec 10 s1.2, s1.3;
+# ticket P2-01). A measure is in force from `effective_from` (a calendar date; the first
+# session may be later, 2024-11-20 was a trading holiday). `rate` and `values` carry the
+# parameter where the measure has one.
+
+sources:
+  SEBI_2024_132: https://www.sebi.gov.in/legal/circulars/oct-2024/measures-to-strengthen-equity-index-derivatives-framework-for-increased-investor-protection-and-market-stability_87208.html
+  ZERODHA_SEBI_2024: https://zerodha.com/z-connect/business-updates/sebis-new-rules-for-index-derivatives-heres-whats-changing   # summary of that circular, read for the dates
+  SEBI_2025_79: https://ftp.caalley.com/sebi25/1748521484014.pdf   # copy of SEBI/HO/MRD/TPD-1/P/CIR/2025/79 (2025-05-29)
+  SPEC_10: docs/spec/research/10-fno-options.md
+
+# Nothing earlier than this date was researched; a question about an earlier date is an error.
+known_from: 2010-01-01
+
+measures:
+  # One weekly index option series per exchange; all other weekly index options stopped.
+  - {name: ONE_WEEKLY_BENCHMARK, values: {NSE: NIFTY, BSE: SENSEX},
+     effective_from: 2024-11-20, effective_to: null, status: SECONDARY, source: ZERODHA_SEBI_2024}
+  # Extra ELM on short options on the day they expire, as a fraction of notional value.
+  - {name: EXPIRY_DAY_SHORT_OPTION_ELM, rate: "0.02",
+     effective_from: 2024-11-20, effective_to: null, status: SECONDARY, source: ZERODHA_SEBI_2024}
+  # No calendar-spread margin benefit on expiry day for contracts that expire that day.
+  - {name: NO_CALENDAR_SPREAD_ON_EXPIRY_DAY,
+     effective_from: 2025-02-10, effective_to: null, status: SECONDARY, source: ZERODHA_SEBI_2024}
+  # Option premium collected from the buyer before the trade.
+  - {name: UPFRONT_OPTION_PREMIUM,
+     effective_from: 2025-02-01, effective_to: null, status: SECONDARY, source: ZERODHA_SEBI_2024}
+  # Position limits checked during the day, not only at the close.
+  - {name: INTRADAY_POSITION_LIMIT_MONITORING,
+     effective_from: 2025-04-01, effective_to: null, status: SECONDARY, source: ZERODHA_SEBI_2024}
+  # Open interest and the market-wide limit measured in future-equivalent (delta) terms.
+  - {name: FUTEQ_MARKET_WIDE_LIMIT,
+     effective_from: 2025-10-01, effective_to: null, status: VERIFIED, source: SEBI_2025_79}
+  # Pre-open session for futures.
+  - {name: FO_PRE_OPEN_SESSION,
+     effective_from: 2025-12-06, effective_to: null, status: VERIFIED, source: SEBI_2025_79,
+     note: "2025-12-06 was a Saturday; the first session was 2025-12-08 (spec 07 s7.1)"}

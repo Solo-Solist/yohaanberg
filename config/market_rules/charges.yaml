@@ -1,0 +1,223 @@
+# Statutory and exchange charges by date (spec 08 D4 and s3.6, spec 07 s2.1; ticket P2-01).
+#
+# One row = one charge on one side of a trade, for a period. `rate` is a fraction of
+# `base` (0.001 = 0.10%), written as text so it is read exactly.
+#   status VERIFIED    rate and start date read in an exchange, SEBI or government document
+#          SECONDARY   read in a broker or professional summary, or only partly in a primary one
+#          UNVERIFIED  from memory or inference; replace before relying on results that need it
+#          ASSUMPTION  a stand-in where the real rule cannot be expressed (state stamp duty)
+# NSE transaction charges were slab-based until 2024-09-30; the first slab is listed (the
+# rate a broker passes to a client). `effective_to` is the last trade date of the row.
+
+sources:
+  FATAX56235: https://archives.nseindia.com/content/circulars/FATAX56235.pdf        # NSE 2/2023, STT from 2023-04-01
+  MSE16075: https://msei.in/SX-Content/Circulars/2024/October/Circular-16075.pdf      # STT from 2024-10-01 (Finance (No. 2) Act 2024)
+  FATAX73524: https://nsearchives.nseindia.com/content/circulars/FATAX73524.pdf      # NSE 02/2026, STT from 2026-04-01
+  NSECL_STT: https://www.nseclearing.in/clearing-settlement/equity-derivatives/securities-transaction-tax
+  WIKI_STT: https://en.wikipedia.org/wiki/Securities_Transaction_Tax
+  FA56129: https://nsearchives.nseindia.com/content/circulars/FA56129.pdf            # NSE 1/2023, charges from 2023-04-01
+  FA64232: https://nsearchives.nseindia.com/content/circulars/FA64232.pdf            # NSE 5/2024, charges from 2024-10-01
+  FA73061: https://nsearchives.nseindia.com/content/circulars/FA73061.pdf            # NSE, charges and IPFT from 2026-03-01
+  ZERODHA_391488: https://zerodha.com/marketintel/bulletin/391488/revision-in-transactions-charges-from-1st-october-2024
+  FA40632: https://nsearchives.nseindia.com/content/circulars/FA40632.pdf            # SEBI turnover fee from 2019-04-01
+  FA44514: https://nsearchives.nseindia.com/content/circulars/FA44514.pdf            # SEBI fee halved 2020-06-01 to 2021-03-31
+  PIB_STAMP: https://pib.gov.in/PressReleasePage.aspx?PRID=1635399                   # uniform stamp duty from 2020-07-01
+  DELOITTE_STAMP: https://www2.deloitte.com/content/dam/Deloitte/in/Documents/tax/Regulatory%20Alert/in-tax-regulatory-alert-building-pan-india-securities-market-through-uniformity-in-stamp-duty-noexp.pdf
+  ZERODHA_STAMP: https://zerodha.com/z-connect/general/uniform-stamp-duty
+  PHILLIP_PHYSICAL_FAQ: https://m.phillipcapital.in/uploads/pdf/regulatory/FAQs%20-%20Physcially%20settled%20Equity%20Derivatives.pdf
+  SPEC_07: docs/spec/research/07-portfolio-risk-execution.md
+  NOT_RESEARCHED: none                                                               # no document read; the row is a flagged stand-in
+
+charges:
+  # --- Securities transaction tax (all exchanges) ---------------------------------------
+  - {component: STT, exchange: ALL, segments: [EQ_DELIVERY], side: BOTH, base: TURNOVER, rate: "0.00125",
+     effective_from: 2010-01-01, effective_to: 2012-06-30, status: UNVERIFIED, source: WIKI_STT}
+  - {component: STT, exchange: ALL, segments: [EQ_DELIVERY], side: BOTH, base: TURNOVER, rate: "0.001",
+     effective_from: 2012-07-01, effective_to: 2023-03-31, status: SECONDARY, source: FATAX56235,
+     note: "rate confirmed as the unchanged rate in NSE 2/2023; start date not read in a primary source"}
+  - {component: STT, exchange: ALL, segments: [EQ_DELIVERY], side: BOTH, base: TURNOVER, rate: "0.001",
+     effective_from: 2023-04-01, effective_to: null, status: VERIFIED, source: FATAX56235}
+  - {component: STT, exchange: ALL, segments: [EQ_INTRADAY], side: SELL, base: TURNOVER, rate: "0.00025",
+     effective_from: 2010-01-01, effective_to: 2023-03-31, status: SECONDARY, source: FATAX56235,
+     note: "rate confirmed as the unchanged rate in NSE 2/2023; start date not read"}
+  - {component: STT, exchange: ALL, segments: [EQ_INTRADAY], side: SELL, base: TURNOVER, rate: "0.00025",
+     effective_from: 2023-04-01, effective_to: null, status: VERIFIED, source: FATAX56235}
+
+  - {component: STT, exchange: ALL, segments: [FUT], side: SELL, base: TURNOVER, rate: "0.00017",
+     effective_from: 2010-01-01, effective_to: 2013-05-31, status: UNVERIFIED, source: WIKI_STT}
+  - {component: STT, exchange: ALL, segments: [FUT], side: SELL, base: TURNOVER, rate: "0.0001",
+     effective_from: 2013-06-01, effective_to: 2023-03-31, status: SECONDARY, source: FATAX56235,
+     note: "0.01% is the old rate in NSE 2/2023; start date from a secondary source"}
+  - {component: STT, exchange: ALL, segments: [FUT], side: SELL, base: TURNOVER, rate: "0.000125",
+     effective_from: 2023-04-01, effective_to: 2024-09-30, status: VERIFIED, source: FATAX56235}
+  - {component: STT, exchange: ALL, segments: [FUT], side: SELL, base: TURNOVER, rate: "0.0002",
+     effective_from: 2024-10-01, effective_to: 2026-03-31, status: VERIFIED, source: MSE16075}
+  - {component: STT, exchange: ALL, segments: [FUT], side: SELL, base: TURNOVER, rate: "0.0005",
+     effective_from: 2026-04-01, effective_to: null, status: VERIFIED, source: FATAX73524}
+
+  - {component: STT, exchange: ALL, segments: [OPT], side: SELL, base: PREMIUM, rate: "0.00017",
+     effective_from: 2010-01-01, effective_to: 2016-05-31, status: UNVERIFIED, source: WIKI_STT}
+  - {component: STT, exchange: ALL, segments: [OPT], side: SELL, base: PREMIUM, rate: "0.0005",
+     effective_from: 2016-06-01, effective_to: 2023-03-31, status: SECONDARY, source: FATAX56235,
+     note: "0.05% is the old rate in NSE 2/2023; start date from a secondary source"}
+  - {component: STT, exchange: ALL, segments: [OPT], side: SELL, base: PREMIUM, rate: "0.000625",
+     effective_from: 2023-04-01, effective_to: 2024-09-30, status: VERIFIED, source: FATAX56235}
+  - {component: STT, exchange: ALL, segments: [OPT], side: SELL, base: PREMIUM, rate: "0.001",
+     effective_from: 2024-10-01, effective_to: 2026-03-31, status: VERIFIED, source: MSE16075}
+  - {component: STT, exchange: ALL, segments: [OPT], side: SELL, base: PREMIUM, rate: "0.0015",
+     effective_from: 2026-04-01, effective_to: null, status: VERIFIED, source: FATAX73524}
+
+  # An exercised option: paid by the purchaser. On the settlement price until 2019-08-31,
+  # on the intrinsic value since (date UNVERIFIED; the base today is on the NSE Clearing page).
+  - {component: STT, exchange: ALL, segments: [OPT_EXERCISE], side: BUY, base: SETTLEMENT_VALUE, rate: "0.00125",
+     effective_from: 2010-01-01, effective_to: 2019-08-31, status: UNVERIFIED, source: WIKI_STT}
+  - {component: STT, exchange: ALL, segments: [OPT_EXERCISE], side: BUY, base: INTRINSIC_VALUE, rate: "0.00125",
+     effective_from: 2019-09-01, effective_to: 2023-03-31, status: UNVERIFIED, source: NSECL_STT}
+  - {component: STT, exchange: ALL, segments: [OPT_EXERCISE], side: BUY, base: INTRINSIC_VALUE, rate: "0.00125",
+     effective_from: 2023-04-01, effective_to: 2026-03-31, status: VERIFIED, source: FATAX56235}
+  - {component: STT, exchange: ALL, segments: [OPT_EXERCISE], side: BUY, base: INTRINSIC_VALUE, rate: "0.0015",
+     effective_from: 2026-04-01, effective_to: null, status: VERIFIED, source: FATAX73524}
+
+  # A stock derivative settled by delivery is taxed like a delivery trade, both sides.
+  - {component: STT, exchange: ALL, segments: [DERIV_PHYSICAL], side: BOTH, base: SETTLEMENT_VALUE, rate: "0.001",
+     effective_from: 2018-07-26, effective_to: null, status: SECONDARY, source: PHILLIP_PHYSICAL_FAQ,
+     note: "0.10% from the first physically settled expiry, 2018-07-26, per a broker FAQ citing NSE/FATAX/38348; the rule today is on the NSE Clearing page"}
+
+  # --- NSE transaction charges, each side -------------------------------------------------
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [EQ_DELIVERY, EQ_INTRADAY], side: BOTH, base: TURNOVER, rate: "0.0000325",
+     effective_from: 2010-01-01, effective_to: 2020-12-31, status: UNVERIFIED, source: FA56129,
+     note: "assumed equal to the rate restored in 2023 (the 2021 increase was rolled back)"}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [EQ_DELIVERY, EQ_INTRADAY], side: BOTH, base: TURNOVER, rate: "0.0000345",
+     effective_from: 2021-01-01, effective_to: 2023-03-31, status: SECONDARY, source: FA56129,
+     note: "the existing rate in NSE 1/2023 (first slab); start date of NSE/FA/46730 not read"}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [EQ_DELIVERY, EQ_INTRADAY], side: BOTH, base: TURNOVER, rate: "0.0000325",
+     effective_from: 2023-04-01, effective_to: 2024-09-30, status: VERIFIED, source: FA56129, note: "first slab"}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [EQ_DELIVERY, EQ_INTRADAY], side: BOTH, base: TURNOVER, rate: "0.0000297",
+     effective_from: 2024-10-01, effective_to: 2026-02-28, status: VERIFIED, source: FA64232}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [EQ_DELIVERY, EQ_INTRADAY], side: BOTH, base: TURNOVER, rate: "0.000030699",
+     effective_from: 2026-03-01, effective_to: null, status: VERIFIED, source: FA73061}
+
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [FUT], side: BOTH, base: TURNOVER, rate: "0.000019",
+     effective_from: 2010-01-01, effective_to: 2020-12-31, status: UNVERIFIED, source: FA56129,
+     note: "assumed equal to the rate restored in 2023"}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [FUT], side: BOTH, base: TURNOVER, rate: "0.00002",
+     effective_from: 2021-01-01, effective_to: 2023-03-31, status: SECONDARY, source: FA56129,
+     note: "the existing rate in NSE 1/2023 (first slab); start date not read"}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [FUT], side: BOTH, base: TURNOVER, rate: "0.000019",
+     effective_from: 2023-04-01, effective_to: 2024-09-30, status: VERIFIED, source: FA56129, note: "first slab"}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [FUT], side: BOTH, base: TURNOVER, rate: "0.0000173",
+     effective_from: 2024-10-01, effective_to: 2026-02-28, status: VERIFIED, source: FA64232}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [FUT], side: BOTH, base: TURNOVER, rate: "0.000018299",
+     effective_from: 2026-03-01, effective_to: null, status: VERIFIED, source: FA73061}
+
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.0005",
+     effective_from: 2010-01-01, effective_to: 2020-12-31, status: UNVERIFIED, source: FA56129,
+     note: "assumed equal to the rate restored in 2023"}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.00053",
+     effective_from: 2021-01-01, effective_to: 2023-03-31, status: SECONDARY, source: FA56129,
+     note: "the existing incremental rate in NSE 1/2023 (premium above Rs 3 crore a month); start date not read"}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.0005",
+     effective_from: 2023-04-01, effective_to: 2024-09-30, status: VERIFIED, source: FA56129,
+     note: "incremental rate for premium of Rs 3 to 100 crore a month"}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.0003503",
+     effective_from: 2024-10-01, effective_to: 2026-02-28, status: VERIFIED, source: FA64232}
+  - {component: EXCHANGE_TXN, exchange: NSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.000355299",
+     effective_from: 2026-03-01, effective_to: null, status: VERIFIED, source: FA73061}
+
+  # --- NSE Investor Protection Fund Trust contribution, each side ---------------------------
+  - {component: IPFT, exchange: NSE, segments: [EQ_DELIVERY, EQ_INTRADAY, FUT], side: BOTH, base: TURNOVER, rate: "0.000000001",
+     effective_from: 2010-01-01, effective_to: 2023-03-31, status: SECONDARY, source: FA56129,
+     note: "Rs 0.01 per crore before the 2023 increase; start date not read"}
+  - {component: IPFT, exchange: NSE, segments: [EQ_DELIVERY, EQ_INTRADAY, FUT], side: BOTH, base: TURNOVER, rate: "0.000001",
+     effective_from: 2023-04-01, effective_to: 2026-02-28, status: VERIFIED, source: FA56129}
+  - {component: IPFT, exchange: NSE, segments: [EQ_DELIVERY, EQ_INTRADAY, FUT], side: BOTH, base: TURNOVER, rate: "0.000000001",
+     effective_from: 2026-03-01, effective_to: null, status: VERIFIED, source: FA73061}
+  - {component: IPFT, exchange: NSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.000000001",
+     effective_from: 2010-01-01, effective_to: 2023-03-31, status: SECONDARY, source: FA56129,
+     note: "Rs 0.01 per crore before the 2023 increase; start date not read"}
+  - {component: IPFT, exchange: NSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.000005",
+     effective_from: 2023-04-01, effective_to: 2026-02-28, status: VERIFIED, source: FA56129}
+  - {component: IPFT, exchange: NSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.000000001",
+     effective_from: 2026-03-01, effective_to: null, status: VERIFIED, source: FA73061}
+
+  # --- BSE transaction charges (from a broker bulletin; nothing earlier is listed) ---------
+  - {component: EXCHANGE_TXN, exchange: BSE, segments: [EQ_DELIVERY, EQ_INTRADAY], side: BOTH, base: TURNOVER, rate: "0.0000375",
+     effective_from: 2024-10-01, effective_to: null, status: SECONDARY, source: ZERODHA_391488}
+  - {component: EXCHANGE_TXN, exchange: BSE, segments: [FUT], side: BOTH, base: TURNOVER, rate: "0",
+     effective_from: 2024-10-01, effective_to: null, status: SECONDARY, source: ZERODHA_391488}
+  - {component: EXCHANGE_TXN, exchange: BSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.000325",
+     effective_from: 2024-10-01, effective_to: null, status: SECONDARY, source: ZERODHA_391488}
+  # No BSE investor-protection levy was found; a zero row keeps the BSE schedule usable and flagged.
+  - {component: IPFT, exchange: BSE, segments: [EQ_DELIVERY, EQ_INTRADAY, FUT], side: BOTH, base: TURNOVER, rate: "0",
+     effective_from: 2024-10-01, effective_to: null, status: UNVERIFIED, source: NOT_RESEARCHED}
+  - {component: IPFT, exchange: BSE, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0",
+     effective_from: 2024-10-01, effective_to: null, status: UNVERIFIED, source: NOT_RESEARCHED}
+
+  # --- SEBI turnover fee, each side ------------------------------------------------------------
+  - {component: SEBI_FEE, exchange: ALL, segments: [EQ_DELIVERY, EQ_INTRADAY, FUT], side: BOTH, base: TURNOVER, rate: "0.0000015",
+     effective_from: 2010-01-01, effective_to: 2019-03-31, status: UNVERIFIED, source: FA40632,
+     note: "Rs 15 per crore from memory; the earlier circular NSE/FA/34501 was not read"}
+  - {component: SEBI_FEE, exchange: ALL, segments: [EQ_DELIVERY, EQ_INTRADAY, FUT], side: BOTH, base: TURNOVER, rate: "0.000001",
+     effective_from: 2019-04-01, effective_to: 2020-05-31, status: VERIFIED, source: FA40632}
+  - {component: SEBI_FEE, exchange: ALL, segments: [EQ_DELIVERY, EQ_INTRADAY, FUT], side: BOTH, base: TURNOVER, rate: "0.0000005",
+     effective_from: 2020-06-01, effective_to: 2021-03-31, status: VERIFIED, source: FA44514}
+  - {component: SEBI_FEE, exchange: ALL, segments: [EQ_DELIVERY, EQ_INTRADAY, FUT], side: BOTH, base: TURNOVER, rate: "0.000001",
+     effective_from: 2021-04-01, effective_to: null, status: SECONDARY, source: SPEC_07,
+     note: "the halving ended 2021-03-31 (FA44514); Rs 10 per crore today per the broker charge list in spec 07"}
+  - {component: SEBI_FEE, exchange: ALL, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.0000015",
+     effective_from: 2010-01-01, effective_to: 2019-03-31, status: UNVERIFIED, source: FA40632}
+  - {component: SEBI_FEE, exchange: ALL, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.000001",
+     effective_from: 2019-04-01, effective_to: 2020-05-31, status: SECONDARY, source: FA40632,
+     note: "the rate is verified; that an option's turnover is its premium is the broker convention"}
+  - {component: SEBI_FEE, exchange: ALL, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.0000005",
+     effective_from: 2020-06-01, effective_to: 2021-03-31, status: SECONDARY, source: FA44514}
+  - {component: SEBI_FEE, exchange: ALL, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.000001",
+     effective_from: 2021-04-01, effective_to: null, status: SECONDARY, source: SPEC_07}
+
+  # --- Stamp duty -------------------------------------------------------------------------------
+  # Before 2020-07-01 each state had its own rates and caps. These rows are a stand-in
+  # (Maharashtra-like, both sides) so that old backtests carry a cost of the right size.
+  - {component: STAMP_DUTY, exchange: ALL, segments: [EQ_DELIVERY], side: BOTH, base: TURNOVER, rate: "0.0001",
+     effective_from: 2010-01-01, effective_to: 2020-06-30, status: ASSUMPTION, source: ZERODHA_STAMP}
+  - {component: STAMP_DUTY, exchange: ALL, segments: [EQ_INTRADAY, FUT], side: BOTH, base: TURNOVER, rate: "0.00002",
+     effective_from: 2010-01-01, effective_to: 2020-06-30, status: ASSUMPTION, source: ZERODHA_STAMP}
+  - {component: STAMP_DUTY, exchange: ALL, segments: [OPT], side: BOTH, base: PREMIUM, rate: "0.00002",
+     effective_from: 2010-01-01, effective_to: 2020-06-30, status: ASSUMPTION, source: ZERODHA_STAMP}
+  # Uniform duty, buyer only. Date and one-side rule: PIB. Rates: Deloitte and Zerodha agree.
+  - {component: STAMP_DUTY, exchange: ALL, segments: [EQ_DELIVERY], side: BUY, base: TURNOVER, rate: "0.00015",
+     effective_from: 2020-07-01, effective_to: null, status: SECONDARY, source: DELOITTE_STAMP}
+  - {component: STAMP_DUTY, exchange: ALL, segments: [EQ_INTRADAY], side: BUY, base: TURNOVER, rate: "0.00003",
+     effective_from: 2020-07-01, effective_to: null, status: SECONDARY, source: DELOITTE_STAMP}
+  - {component: STAMP_DUTY, exchange: ALL, segments: [FUT], side: BUY, base: TURNOVER, rate: "0.00002",
+     effective_from: 2020-07-01, effective_to: null, status: SECONDARY, source: DELOITTE_STAMP}
+  - {component: STAMP_DUTY, exchange: ALL, segments: [OPT], side: BUY, base: PREMIUM, rate: "0.00003",
+     effective_from: 2020-07-01, effective_to: null, status: SECONDARY, source: DELOITTE_STAMP}
+  # Delivery under a stock derivative: taken as the delivery rate (not read anywhere).
+  - {component: STAMP_DUTY, exchange: ALL, segments: [DERIV_PHYSICAL], side: BOTH, base: SETTLEMENT_VALUE, rate: "0.0001",
+     effective_from: 2018-07-26, effective_to: 2020-06-30, status: ASSUMPTION, source: ZERODHA_STAMP}
+  - {component: STAMP_DUTY, exchange: ALL, segments: [DERIV_PHYSICAL], side: BUY, base: SETTLEMENT_VALUE, rate: "0.00015",
+     effective_from: 2020-07-01, effective_to: null, status: UNVERIFIED, source: NOT_RESEARCHED}
+
+# Pairs with no charge by design. Any other component with no row in force on a date
+# is an error (RuleNotCovered), never a silent zero.
+no_charge:
+  - {component: EXCHANGE_TXN, segments: [OPT_EXERCISE, DERIV_PHYSICAL], status: UNVERIFIED,
+     note: "exchange charges are on trades; none is listed for exercise or delivery settlement"}
+  - {component: IPFT, segments: [OPT_EXERCISE, DERIV_PHYSICAL], status: UNVERIFIED}
+  - {component: SEBI_FEE, segments: [OPT_EXERCISE, DERIV_PHYSICAL], status: UNVERIFIED}
+  - {component: STAMP_DUTY, segments: [OPT_EXERCISE], status: UNVERIFIED}
+
+# Tax on the charges themselves: a fraction of the sum of the listed components plus
+# brokerage. GST since 2017-07-01; service tax (with cesses) before.
+tax_on_charges:
+  - {name: SERVICE_TAX, rate: "0.1236", applies_to: [BROKERAGE, EXCHANGE_TXN, IPFT, SEBI_FEE],
+     effective_from: 2010-01-01, effective_to: 2015-05-31, status: UNVERIFIED, source: SPEC_07}
+  - {name: SERVICE_TAX, rate: "0.14", applies_to: [BROKERAGE, EXCHANGE_TXN, IPFT, SEBI_FEE],
+     effective_from: 2015-06-01, effective_to: 2015-11-14, status: UNVERIFIED, source: SPEC_07}
+  - {name: SERVICE_TAX, rate: "0.145", applies_to: [BROKERAGE, EXCHANGE_TXN, IPFT, SEBI_FEE],
+     effective_from: 2015-11-15, effective_to: 2016-05-31, status: UNVERIFIED, source: SPEC_07}
+  - {name: SERVICE_TAX, rate: "0.15", applies_to: [BROKERAGE, EXCHANGE_TXN, IPFT, SEBI_FEE],
+     effective_from: 2016-06-01, effective_to: 2017-06-30, status: UNVERIFIED, source: SPEC_07}
+  - {name: GST, rate: "0.18", applies_to: [BROKERAGE, EXCHANGE_TXN, IPFT, SEBI_FEE],
+     effective_from: 2017-07-01, effective_to: null, status: SECONDARY, source: SPEC_07,
+     note: "18% on brokerage, transaction charge and SEBI fee per the broker charge list in spec 07"}

@@ -32,3 +32,11 @@ class NotASessionError(CalendarError, ValueError):
 
 class NoExpiryRuleError(CalendarError, LookupError):
     """No observed expiry and no dated rule covers the requested contract/date."""
+
+
+class RuleNotCovered(BTError, LookupError):
+    """No dated market rule covers the question asked (date, venue or instrument).
+
+    The registry never extrapolates a rule to a date it does not cover and never
+    answers zero for a charge it has no row for.
+    """

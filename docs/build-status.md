@@ -39,6 +39,14 @@ Plan: `docs/spec/14-build-plan.md`. Decisions: `docs/spec/00-README.md` and `doc
 
 Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spine-choices.md` (P1-01 to P1-05) `docs/adr/0024-p1-delivery-fo-bse-choices.md` (P1-06 to P1-08) `docs/adr/0025-p1-corporate-actions-choices.md` (P1-09) `docs/adr/0026-p1-adjustment-engine-choices.md` (P1-10) `docs/adr/0027-p1-delisting-returns-choices.md` (P1-11) `docs/adr/0028-p1-index-membership-choices.md` (P1-12) `docs/adr/0029-p1-releases-choices.md` (P1-19) and `docs/adr/0030-p1-data-quality-choices.md` (P1-18).
 
+## P2 Research core
+
+| Ticket | Status | Evidence |
+|---|---|---|
+| P2-01 MarketRules registry | Done; 53 of 141 rule rows read in a primary document | Dated rules in `config/market_rules/` (charges, settlement cycle, tick size, price bands and circuit breakers, index lots, extreme loss margin, dated SEBI measures, position limits) plus the expiry-weekday rules of P0-04, answered as of a date by `bt/common/rules/`. A date or venue no row covers raises `RuleNotCovered`; every answer names its row and that row's status. Acceptance: hand-typed expected values on 2022-02-25, 2023-01-27, 2024-10-01, 2024-11-20 and 2026-04-01, each with the day before (`tests/unit/rules/test_fixture_dates.py`), including one futures sale costed by hand. Of the 76 rows in force today, 34 are VERIFIED, 33 SECONDARY, 8 UNVERIFIED, 1 ASSUMPTION. Not covered: per-security phase-in dates (T+1, physical settlement), initial margin (SPAN, P6-07), BSE charges before 2024-10-01, entity limits before 2025 |
+
+Choices, verified facts and what is still UNVERIFIED: `docs/adr/0031-p2-market-rules-choices.md` (P2-01).
+
 ## Needs the user
 
 - Telegram bot token and chat id (finishes P0-08).
@@ -51,4 +59,4 @@ Choices, verified facts and what is still UNVERIFIED: `docs/adr/0023-p1-data-spi
 
 ## Next
 
-Every remaining P1 ticket needs real source files: P1-13 to P1-17 (fundamentals, shareholding, deals, macro, FII/DII flows), P1-20 (backfill, with the end-to-end daily job) and P1-21 (licensed feed), as do populating the security master from history and keying F&O contracts by `underlying_security_id`. Without them the next source-independent work is phase P2 (research core), which the spec places after P1.
+Every remaining P1 ticket needs real source files: P1-13 to P1-17 (fundamentals, shareholding, deals, macro, FII/DII flows), P1-20 (backfill, with the end-to-end daily job) and P1-21 (licensed feed), as do populating the security master from history and keying F&O contracts by `underlying_security_id`. Phase P2 (research core) is being built on synthetic data in the meantime: P2-02 (cost model) is next, then P2-03 (point-in-time data portal).
