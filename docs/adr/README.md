@@ -40,3 +40,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0033](0033-p2-data-portal-choices.md) | P2 research core choices (third batch: point-in-time data portal) | Accepted |
 | [0034](0034-p2-vectorised-engine-choices.md) | P2 research core choices (fourth batch: vectorised engine) | Accepted |
 | [0035](0035-p2-event-engine-choices.md) | P2 research core choices (fifth batch: event-driven engine, cash equities) | Accepted |
+| [0036](0036-p2-metrics-choices.md) | P2 research core choices (sixth batch: metrics library) | Accepted |
