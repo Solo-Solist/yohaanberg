@@ -1,13 +1,13 @@
-"""Schema of ``config/members.yaml``: the ML members of spec 04 s4.5 and the rule that
-lets one into the blend (T14)."""
+"""Schemas of ``config/members.yaml`` (the ML members of spec 04 s4.5 and the rule that
+lets one into the blend, T14) and ``config/ensemble.yaml`` (stage D, s4.6)."""
 
 from __future__ import annotations
 
 import datetime as dt
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from bt.common.config import ConfigModel, Fraction, PositiveInt, load_yaml_model
 
@@ -74,3 +74,59 @@ class MembersConfig(ConfigModel):
 
 def load_members(config_dir: Path) -> MembersConfig:
     return load_yaml_model(config_dir / "members.yaml", MembersConfig)
+
+
+# ------------------------------------------------------------------------------- stage D
+
+
+class MemberFilterConfig(ConfigModel):
+    trailing_months: PositiveInt
+    min_share_of_median: Annotated[float, Field(ge=0, le=1)]
+    min_months: PositiveInt
+
+    @model_validator(mode="after")
+    def _fits(self) -> Self:
+        if self.min_months > self.trailing_months:
+            raise ValueError("min_months is longer than the trailing window")
+        return self
+
+
+class NeutralisationConfig(ConfigModel):
+    sector_strength: Annotated[float, Field(ge=0, le=1)]
+    style_strength: Annotated[float, Field(ge=0, le=1)]
+    styles: tuple[str, ...]
+    pending_styles: tuple[str, ...]
+    max_style_exposure: Annotated[float, Field(gt=0, le=1)]
+    min_sector_names: Annotated[int, Field(ge=2)]
+
+    @model_validator(mode="after")
+    def _pending_are_styles(self) -> Self:
+        unknown = sorted(set(self.pending_styles) - set(self.styles))
+        if unknown:
+            raise ValueError(f"pending styles {unknown} are not in styles")
+        return self
+
+
+class CrowdingConfig(ConfigModel):
+    window_sessions: PositiveInt
+    cap_percentile: Annotated[float, Field(gt=50, lt=100)]
+    basket_size: PositiveInt
+
+
+class EnsembleConfig(ConfigModel):
+    families: dict[str, str]  # member -> family
+    baseline: str
+    member_filter: MemberFilterConfig
+    neutralisation: NeutralisationConfig
+    blend_shrinkage: Annotated[float, Field(ge=0, le=1)]
+    crowding_guard: CrowdingConfig
+
+    @model_validator(mode="after")
+    def _baseline_is_a_member(self) -> Self:
+        if self.baseline not in self.families:
+            raise ValueError("the baseline is not a member")
+        return self
+
+
+def load_ensemble(config_dir: Path) -> EnsembleConfig:
+    return load_yaml_model(config_dir / "ensemble.yaml", EnsembleConfig)
