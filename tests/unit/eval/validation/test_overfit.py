@@ -94,6 +94,9 @@ def test_pbo_sampling_trimming_and_refusals() -> None:
     copies = overfit.pbo_cscv(np.tile(matrix[:, :1], (1, 10)))
     assert copies.pbo == 1.0
     assert copies.logits == pytest.approx(np.zeros(12_870))
+    # also when the copies differ in the last digit, as after rounding
+    nearly = matrix[:, :1] * (1 + np.arange(10) * 2.0**-52)
+    assert overfit.pbo_cscv(nearly).logits == pytest.approx(np.zeros(12_870))
     # Two identical halves: the winner's in-sample Sharpe is the same in both
     # combinations, so no degradation line can be fitted.
     twice = overfit.pbo_cscv(np.vstack([matrix[:600], matrix[:600]]), blocks=2)
