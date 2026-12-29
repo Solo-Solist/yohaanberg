@@ -55,3 +55,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0048](0048-p3-mlp-ensemble-choices.md) | P3 signal choices (fourth batch: MLP ensemble on numpy) | Accepted |
 | [0049](0049-p3-ensemble-choices.md) | P3 signal choices (fifth batch: ensemble, neutralisation, smoothing, crowding guard) | Accepted |
 | [0050](0050-p3-regime-model-choices.md) | P3 signal choices (sixth batch: regime model) | Accepted |
+| [0051](0051-p3-risk-model-choices.md) | P3 risk choices (risk model BT-IND1) | Accepted |

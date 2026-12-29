@@ -1,0 +1,82 @@
+# Risk model BT-IND1 (spec 07 s5). Schema: bt/risk/model_config.py.
+
+universe:
+  min_history_sessions: 120
+  min_price: 10.0
+  adv_sessions: 20
+  min_adv_inr: 5000000            # Rs 50 lakh
+  estimation_names: 500
+  traded_sessions: 126            # 6 months
+  min_traded_share: 0.90
+  min_industry_names: 8           # below either bound an industry joins its macro-sector
+  min_industry_effective: 5.0
+
+# Style factors in order. A factor is the weighted sum of its descriptors, made
+# orthogonal to the factors named (which must stand earlier in the list).
+# pending: its inputs do not exist yet, the model runs without it.
+# candidate: kept only if it passes the retention test.
+styles:
+  - {name: BETA, descriptors: {BETA: 1.0}}
+  - {name: SIZE, descriptors: {LNCAP: 1.0}}
+  - {name: NLSIZE, descriptors: {SIZE_CUBED: 1.0}, orthogonal_to: [SIZE]}
+  - {name: MOMENTUM, descriptors: {RSTR: 1.0}}
+  - {name: STREV, descriptors: {STREV: 1.0}}
+  # Weights UNVERIFIED in the spec.
+  - {name: RESVOL, descriptors: {DASTD: 0.74, CMRA: 0.16, HSIGMA: 0.10}, orthogonal_to: [BETA, SIZE]}
+  - {name: LIQUIDITY, descriptors: {STOM: 0.35, STOQ: 0.35, STOA: 0.30}, orthogonal_to: [SIZE]}
+  - {name: VALUE, descriptors: {BTOP: 1.0}, pending: true}
+  - {name: EARNYLD, descriptors: {ETOP: 0.5, CETOP: 0.5}, pending: true}
+  - {name: GROWTH, descriptors: {SGRO: 0.5, EGRO: 0.5}, pending: true}
+  - {name: LEVERAGE, descriptors: {MLEV: 0.4, BLEV: 0.4, DTOA: 0.2}, pending: true}
+  - {name: QUALITY, descriptors: {ROE: 0.5, GPROF: 0.3, NEG_ACCRUALS: 0.2}, pending: true}
+  - {name: DIVYLD, descriptors: {DTOP: 1.0}, pending: true}
+  - {name: PSU, descriptors: {GOVT_SHARE: 1.0}, pending: true}
+  - {name: PLEDGE, descriptors: {PLEDGED_SHARE: 1.0}, pending: true}
+  - {name: FII, descriptors: {FPI_SHARE: 0.5, FPI_CHANGE: 0.5}, pending: true, candidate: true}
+  - {name: INR, descriptors: {USDINR_BETA: 1.0}, pending: true, candidate: true}
+  - {name: CRUDE, descriptors: {BRENT_BETA: 1.0}, pending: true, candidate: true}
+
+exposures:
+  # ASSUMPTION: a window needs this share of its sessions (120 sessions of history is
+  # the coverage rule, and 120 / 252 has to be enough).
+  min_window_share: 0.40
+  winsor_sd: 3.0
+  error_sd: 10.0                  # UNVERIFIED in the spec
+  return_winsor_robust_sd: 5.0
+
+covariance:
+  short: {volatility_half_life: 84, correlation_half_life: 504, volatility_lags: 5, correlation_lags: 2, vra_half_life: 42}
+  long: {volatility_half_life: 252, correlation_half_life: 504, volatility_lags: 5, correlation_lags: 2, vra_half_life: 168}
+
+eigenfactor:
+  simulations: 1000
+  # 1.0: the simulated adjustment (what production applies). 1.4: the scaled variant.
+  scale: 1.0
+  # ASSUMPTION: the simulated bias is recomputed this often, not daily.
+  refresh_sessions: 21
+  seed: 3
+
+specific:
+  lags: 5
+  autocorrelation_half_life: 252
+  good_history_sessions: 252
+  blend_from_sessions: 60
+  blend_over_sessions: 120
+  shrinkage_q: 0.1
+  size_groups: 10                 # UNVERIFIED in the spec
+  event_multiple: 1.5
+
+# ASSUMPTIONS: estimates look back this far at most; the first covariance needs this many
+# factor returns; the regime adjustment is 1 until it has this many days.
+history:
+  window_sessions: 1008
+  min_sessions: 252
+  vra_min_sessions: 42
+
+validation:
+  bias_window: 252
+  bias_band: [0.91, 1.09]
+  min_stability: 0.80
+  max_vif: 5.0
+  candidate_sessions: 1260
+  candidate_min_abs_t: 1.5
