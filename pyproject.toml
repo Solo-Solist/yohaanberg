@@ -23,6 +23,7 @@ dependencies = [
     "scipy>=1.14",
     "arch>=7.2",
     "mlflow-skinny>=3.1",
+    "cvxpy>=1.6",
 ]
 
 [project.optional-dependencies]
@@ -105,6 +106,12 @@ ignore_missing_imports = true
 # scipy ships no type information (used for Ward linkage in bt/eval/validation/overfit.py).
 module = ["scipy", "scipy.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# cvxpy's annotations do not cover its operators.
+module = ["cvxpy", "cvxpy.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [[tool.mypy.overrides]]
 # pyarrow ships no type information.
