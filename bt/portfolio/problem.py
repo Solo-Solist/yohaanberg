@@ -27,6 +27,7 @@ IntArray = NDArray[np.int64]
 
 SESSIONS_PER_YEAR = 252
 NO_GROUP = -1
+TIGHT_BAND = 0.05  # a name with this price band or a tighter one counts double (s6.6)
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ class Inputs:
     business_group: IntArray | None = None  # NO_GROUP: none
     collateral: FloatArray | None = None  # margin credit per unit of pledged shares
     benchmark: FloatArray | None = None  # weights, for the long-only book
+    band: FloatArray | None = None  # daily price band (0.05: 5%); F&O names have none
     exposure: float = 1.0  # share of the full size the book may have (``sizing.py``)
 
     def __post_init__(self) -> None:
@@ -87,7 +89,7 @@ class Inputs:
         for name in ("alpha", "beta", "adv", "sector", "fno", "restricted", "frozen", "margin"):
             if getattr(self, name).shape != (n,):
                 raise ValueError(f"{name} needs one entry per name of the risk model")
-        for name in ("business_group", "collateral", "benchmark"):
+        for name in ("business_group", "collateral", "benchmark", "band"):
             values = getattr(self, name)
             if values is not None and values.shape != (n,):
                 raise ValueError(f"{name} needs one entry per name of the risk model")
@@ -270,6 +272,12 @@ def capital_used(inputs: Inputs, book: Holdings) -> float:
     return float(book.cash.sum() + margin) - credit
 
 
+def outside_futures(inputs: Inputs) -> FloatArray:
+    """How much a position counts towards the limit on names without futures."""
+    tight = np.zeros(len(inputs.fno), bool) if inputs.band is None else inputs.band <= TIGHT_BAND
+    return np.where(inputs.fno, 0.0, np.where(tight, 2.0, 1.0))
+
+
 def is_style(factor: str) -> bool:
     """Style factors of BT-IND1; the others are the country and the industries."""
     return factor != "COUNTRY" and not factor.startswith(("SECTOR_", "MACRO_"))
@@ -338,7 +346,7 @@ def build_constraints(
         net.append(("net", ones, size * limits.net_exposure_abs.soft))
         net.append(("beta", inputs.beta, size * limits.predicted_beta_abs.soft))
         gross.append(("gross", ones, 1.0, size * limits.gross.soft))
-        outside = (~inputs.fno).astype(np.float64)
+        outside = outside_futures(inputs)
         gross.append(("non_fno_gross", outside, 0.0, size * limits.non_fno_gross.soft))
     for code, row in zip(*_dummies(inputs.sector), strict=True):
         bound = size * limits.sector_net_abs.soft * relaxed.sector_net

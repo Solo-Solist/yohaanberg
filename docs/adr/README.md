@@ -60,3 +60,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0053](0053-p3-optimiser-choices.md) | P3 portfolio choices (optimiser) | Accepted |
 | [0054](0054-p3-pca-challenger-choices.md) | P3 risk choices (PCA challenger, shrinkage benchmark) | Accepted |
 | [0055](0055-p3-sizing-choices.md) | P3 portfolio choices (sizing and drawdown control) | Accepted |
+| [0056](0056-p3-var-stress-limits-choices.md) | P3 risk choices (VaR, stress scenarios, limits) | Accepted |

@@ -43,10 +43,11 @@ class Exposure:
     scale: float  # volatility target, smoothed
     drawdown: float
     kelly: float
+    limits: float = 1.0  # further cut for VaR, stress and margin (``limits.plan_day``)
 
     @property
     def total(self) -> float:
-        return self.scale * self.drawdown * self.kelly
+        return self.scale * self.drawdown * self.kelly * self.limits
 
 
 def size_book(
