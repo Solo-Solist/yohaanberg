@@ -367,6 +367,8 @@ def test_what_the_engine_must_not_do_is_refused(
         EventConfig(hypothesis_id=H, initial_cash=CASH, delay_days=0)
     with pytest.raises(ValueError, match="cannot be filled by this engine"):
         EventConfig(hypothesis_id=H, initial_cash=CASH, exec_style="CLOSE_SAME_DIAGNOSTIC")
+    with pytest.raises(ValueError, match="needs a limit price"):
+        EventConfig(hypothesis_id=H, initial_cash=CASH, exec_style="LIMIT")
     with pytest.raises(ValueError, match="dividend_payment_lag"):
         EventConfig(hypothesis_id=H, initial_cash=CASH, dividend_payment_lag=-1)
     with pytest.raises(BacktestError, match="cannot be short overnight"):

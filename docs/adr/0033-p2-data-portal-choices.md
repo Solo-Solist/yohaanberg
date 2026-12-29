@@ -14,7 +14,7 @@
 7. **One row per security and date**: the price series and the exchange order of `config/adjustment.yaml` (NSE before BSE; equity series only).
 8. **Universe as announced.** A member counts from its effective date if the entry was announced by the decision time. An exit announced after the decision time has not happened yet for that decision, even if its effective date has passed. Dummy constituents are left out. An interval with no announcement time on record is taken as known from its effective date.
 9. **Option chain**: the option rows of the latest session known at the decision time, looked for in the last six sessions.
-10. **Vault**: `VaultWindow.before(registered_on, months)` is the last N calendar months at registration (spec 08 s5.2: 12, or 6 for options). A decision whose session is inside an unopened vault raises `VaultAccessError`, and so does a request for bars ending inside it. Who may open a vault, and the log of openings, belong to the trial registry (P2-08); until then `vault_open` is a constructor argument.
+10. **Vault**: `VaultWindow.before(registered_on, months)` is the last N calendar months at registration (spec 08 s5.2: 12, or 6 for options). A decision whose session is inside an unopened vault raises `VaultAccessError`, and so does a request for bars of which any session is inside it, or an option chain whose latest known session is. Who may open a vault, and the log of openings, belong to the trial registry (P2-08); until then `vault_open` is a constructor argument.
 11. **Tables are Arrow tables**, not pandas frames as in the spec's sketch. pandas is not a dependency; the engines convert where they need to.
 12. **`fundamentals` raises `DataNotAvailable`** until P1-13 exists. Nothing is returned empty.
 13. **Snapshot id** of a portal built from a release: `release-<id>:<first 16 hex of the manifest hash>`.
@@ -26,7 +26,7 @@
 | Pitfall P1 | On 50 random decision times (four times of day) over 8 securities and 369 sessions, the signal and every bar it read are byte-identical when all rows, corporate actions and index changes not known at the decision time are replaced by noise, and when they are removed. The sample is checked to contain late-published rows, a corporate action published after its ex-date and pending index changes | `tests/unit/portal/test_portal.py` |
 | The test catches bugs | Three planted bugs each fail it: knowledge time taken from the trade date, universe by effective date only, adjustment with corporate actions published later | same file |
 | Pitfall P2 | A future row forced past the filter raises `LookaheadError`; so do a request beyond the decision date and a row without a knowledge time | same file |
-| Vault | Decisions inside the window and bars ending inside it raise `VaultAccessError`; an opened vault reads normally | same file |
+| Vault | Decisions inside the window and bars overlapping it raise `VaultAccessError`; an opened vault reads normally | same file |
 
 ## Not done
 

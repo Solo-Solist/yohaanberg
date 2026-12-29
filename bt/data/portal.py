@@ -72,8 +72,8 @@ class VaultWindow:
         if self.start > self.end:
             raise ValueError("vault start must not be after its end")
 
-    def covers(self, day: dt.date) -> bool:
-        return self.start <= day <= self.end
+    def overlaps(self, first: dt.date, last: dt.date) -> bool:
+        return first <= self.end and last >= self.start
 
     @classmethod
     def before(cls, registered_on: dt.date, months: int) -> VaultWindow:
@@ -186,10 +186,13 @@ class DataPortal:
         self.check_vault(session)
         return PortalView(self, decision, session)
 
-    def check_vault(self, day: dt.date) -> None:
-        if self._vault is not None and not self._vault_open and self._vault.covers(day):
+    def check_vault(self, first: dt.date, last: dt.date | None = None) -> None:
+        """Refuse a read of any day from ``first`` to ``last`` inside an unopened vault."""
+        last = first if last is None else last
+        if self._vault is not None and not self._vault_open and self._vault.overlaps(first, last):
+            asked = f"{first} is" if first == last else f"{first}..{last} is at least partly"
             raise VaultAccessError(
-                f"{day} is inside the holdout vault {self._vault.start}..{self._vault.end}, "
+                f"{asked} inside the holdout vault {self._vault.start}..{self._vault.end}, "
                 "which has not been opened"
             )
 
@@ -277,7 +280,7 @@ class PortalView:
             raise LookaheadError(f"bars up to {last} asked at the decision date {self.session}")
         last = portal._calendar.session_on_or_before(last)
         first = portal._calendar.shift(last, -(lookback - 1))
-        portal.check_vault(last)
+        portal.check_vault(first, last)
         wanted = pc.is_in(
             portal._eq.column("security_id"), value_set=pa.array(security_ids, type=pa.int64())
         )
@@ -339,6 +342,7 @@ class PortalView:
         rows = portal._select(fo.filter(mask), self.decision_ts, first, self.session)
         if rows.num_rows:
             latest = pc.max(rows.column("trade_date"))
+            portal.check_vault(latest.as_py())
             rows = rows.filter(pc.equal(rows.column("trade_date"), latest))
         keep = [n for n in rows.schema.names if n not in (*_PROVENANCE, KNOWLEDGE)]
         return rows.select(keep).sort_by(

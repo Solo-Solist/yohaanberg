@@ -79,6 +79,8 @@ class EventConfig:
             )
         if self.exec_style not in PHASE_OF:
             raise ValueError(f"exec_style {self.exec_style!r} cannot be filled by this engine")
+        if self.exec_style == "LIMIT":
+            raise ValueError("exec_style LIMIT needs a limit price, which no strategy can give yet")
         if self.dividend_payment_lag < 0:
             raise ValueError("dividend_payment_lag must not be negative")
 

@@ -456,6 +456,14 @@ def test_option_chain_is_the_latest_known_session(portal: DataPortal) -> None:
     assert portal.at(at(dt.date(2024, 2, 1))).option_chain("NIFTY").num_rows == 0
 
 
+def test_an_option_chain_from_inside_the_vault_is_refused(nse: TradingCalendar) -> None:
+    vault = VaultWindow(dt.date(2024, 2, 1), dt.date(2024, 3, 5))
+    portal = make_portal(nse, eq_rows(nse)[:5], fo=fo_rows(nse), vault=vault)
+    with pytest.raises(VaultAccessError, match="2024-03-05 is inside"):
+        portal.at(at(DAY, dt.time(9, 15))).option_chain("NIFTY")
+    assert portal.at(at(DAY)).option_chain("NIFTY").num_rows == 4
+
+
 def test_no_derivatives_table_and_no_fundamentals(nse: TradingCalendar) -> None:
     view = make_portal(nse, [one(DAY)]).at(at(DAY))
     with pytest.raises(DataNotAvailable, match="no fo_eod table"):
@@ -491,7 +499,20 @@ def test_a_later_decision_cannot_ask_for_bars_ending_inside_the_vault(
     with pytest.raises(VaultAccessError):
         view.bars([1], ["close"], 5, end=dt.date(2024, 2, 15))
     assert view.bars([1], ["close"], 5, end=dt.date(2023, 12, 29)).num_rows == 5
-    assert view.bars([1], ["close"], 5).num_rows == 5
+    assert view.bars([1], ["close"], 3).num_rows == 3
+
+
+def test_a_lookback_that_reaches_into_or_across_the_vault_is_refused(
+    nse: TradingCalendar, rows: list[dict[str, Any]]
+) -> None:
+    vault = VaultWindow(dt.date(2024, 2, 1), dt.date(2024, 3, 1))
+    view = make_portal(nse, rows, vault=vault).at(at(dt.date(2024, 3, 4)))
+    assert view.bars([1], ["close"], 1).num_rows == 1
+    for lookback in (3, 40):  # starts inside the vault, starts before it
+        with pytest.raises(VaultAccessError, match="at least partly inside"):
+            view.bars([1], ["close"], lookback)
+    opened = make_portal(nse, rows, vault=vault, vault_open=True).at(at(dt.date(2024, 3, 4)))
+    assert opened.bars([1], ["close"], 40).num_rows == 40
 
 
 def test_the_vault_is_the_last_months_before_registration() -> None:
@@ -501,8 +522,8 @@ def test_the_vault_is_the_last_months_before_registration() -> None:
     assert (window.start, window.end) == (dt.date(2024, 3, 1), dt.date(2024, 3, 31))
     window = VaultWindow.before(dt.date(2025, 1, 15), 3)
     assert (window.start, window.end) == (dt.date(2024, 10, 16), dt.date(2025, 1, 15))
-    assert window.covers(dt.date(2024, 10, 16))
-    assert not window.covers(dt.date(2024, 10, 15))
+    assert window.overlaps(dt.date(2024, 10, 1), dt.date(2024, 10, 16))
+    assert not window.overlaps(dt.date(2024, 10, 1), dt.date(2024, 10, 15))
     with pytest.raises(ValueError, match="months must be at least 1"):
         VaultWindow.before(dt.date(2025, 1, 15), 0)
     with pytest.raises(ValueError, match="vault start must not be after its end"):
