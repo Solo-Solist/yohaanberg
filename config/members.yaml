@@ -30,6 +30,24 @@ rank:
   truncation_level: 60
   ndcg_at: 50
 
+# C3, the neural network: hidden layers, SiLU, batch-norm, one batch per date.
+mlp:
+  hidden: [64, 32, 16]
+  dropout: 0.2
+  l1_first_layer: 0.00001
+  learning_rate: 0.001
+  # ic: minus the correlation of output and label per date. mse: mean squared error.
+  loss: ic
+  # ASSUMPTIONS, not in the spec: how long to train, how many epochs without a better
+  # validation rank IC end it, and the weight of a batch in the running batch-norm
+  # statistics.
+  max_epochs: 100
+  patience_epochs: 10
+  batch_norm_momentum: 0.1
+  # The member is the average of this many networks, seeds first_seed onwards.
+  seeds: 10
+  first_seed: 0
+
 # Spec 04 T14: a member enters the blend only if all three hold. The schema lets these
 # be tightened, not loosened.
 promotion:

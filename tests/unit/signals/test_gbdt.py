@@ -15,80 +15,19 @@ from pydantic import ValidationError
 from bt.eval.validation import cv
 from bt.factors.preprocess import LeakageError, check_fit, rank_gauss
 from bt.signals import gbdt
-from bt.signals.config import MembersConfig, load_members
+from bt.signals import members as members_common
+from bt.signals.config import MembersConfig
 from bt.signals.linear import Samples, mean_date_rank_ic, ridge_coefficients
-from tests.conftest import CONFIG_DIR
-
-SPEC: MembersConfig = load_members(CONFIG_DIR)
-# The spec's window (7 years, 24 months) and tree settings need a market the tests do
-# not have; the copies below go around the schema, which refuses a shorter window.
-CONFIG = SPEC.model_copy(
-    update={
-        "window": SPEC.window.model_copy(
-            update={"min_train_sessions": 400, "validation_sessions": 200}
-        ),
-        "gbdt": SPEC.gbdt.model_copy(
-            update={
-                "learning_rate": 0.1,
-                "max_rounds": 150,
-                "early_stopping_rounds": 20,
-                "min_data_in_leaf": 100,
-            }
-        ),
-    }
+from tests.unit.signals.member_fixtures import (
+    AS_OF_ROW,
+    CONFIG,
+    FEATURES,
+    ROWS,
+    SPEC,
+    STEP,
+    Market,
+    weekdays,
 )
-H, ROWS, NAMES, STEP = 21, 1100, 150, 5
-FEATURES = ("A", "B", "C", "D", "E")
-AS_OF_ROW = 900
-
-
-def weekdays(count: int, start: dt.date = dt.date(2014, 1, 1)) -> tuple[dt.date, ...]:
-    out, day = [], start
-    while len(out) < count:
-        if day.weekday() < 5:
-            out.append(day)
-        day += dt.timedelta(days=1)
-    return tuple(out)
-
-
-class Market:
-    """Label = 0.2 A + 0.35 (B^2 - 1) / sqrt(2) + 0.3 C x D + noise: one linear term, a
-    U shape and an interaction. E pays nothing."""
-
-    def __init__(self) -> None:
-        rng = np.random.default_rng(17)
-        self.sessions = weekdays(ROWS)
-        self.scores = {name: rng.standard_normal((ROWS, NAMES)) for name in FEATURES}
-        s = self.scores
-        raw = (
-            0.2 * s["A"]
-            + 0.35 * (s["B"] ** 2 - 1) / math.sqrt(2)
-            + 0.3 * s["C"] * s["D"]
-            + rng.standard_normal((ROWS, NAMES))
-        )
-        self.label = np.vstack([rank_gauss(row) for row in raw])
-        self.scored = np.ones((ROWS, NAMES), dtype=bool)
-        self.scored[:, 0] = False
-
-    def samples(self, first: int, known_by: int) -> Samples:
-        """Every STEP-th session from ``first`` whose label is complete at ``known_by``."""
-        rows = [t for t in range(first, ROWS, STEP) if t + 1 + H <= known_by]
-        names = np.flatnonzero(self.scored[0])
-        t0 = np.repeat(np.array(rows, dtype=np.int64), len(names))
-        x = np.column_stack(
-            [np.concatenate([self.scores[f][t, names] for t in rows]) for f in FEATURES]
-        )
-        y = np.concatenate([self.label[t, names] for t in rows])
-        return Samples(
-            FEATURES,
-            x,
-            y,
-            np.ones(len(y)),
-            t0,
-            t0 + 1 + H,
-            self.sessions[rows[0]],
-            self.sessions[rows[-1] + 1 + H],
-        )
 
 
 @pytest.fixture(scope="module")
@@ -156,7 +95,7 @@ def test_config_is_the_spec() -> None:
 
 @pytest.mark.pitfall("P21")
 def test_p21_training_window_is_purged_before_validation(train: Samples) -> None:
-    window = gbdt.training_window(train, CONFIG.window)
+    window = members_common.training_window(train, CONFIG.window)
     last = int(train.t0.max())
     assert window.first_validation == last - 200 + 1
     assert train.t0[window.validation].min() >= window.first_validation
@@ -174,7 +113,7 @@ def test_p21_training_window_is_purged_before_validation(train: Samples) -> None
 
 @pytest.mark.pitfall("P21", catches=True)
 def test_p21_a_window_without_the_purge_is_caught(train: Samples) -> None:
-    window = gbdt.training_window(train, CONFIG.window)
+    window = members_common.training_window(train, CONFIG.window)
     unpurged = np.flatnonzero(train.t0 < window.first_validation).astype(np.int64)
     spans = ((int(train.t0[window.validation].min()), int(train.t1[window.validation].max())),)
     with pytest.raises(cv.CVLeakError, match="overlaps the test span"):
@@ -183,16 +122,16 @@ def test_p21_a_window_without_the_purge_is_caught(train: Samples) -> None:
 
 def test_window_needs_its_history(train: Samples) -> None:
     with pytest.raises(ValueError, match="1764 are needed"):
-        gbdt.training_window(train, SPEC.window)  # the real setting: 7 years
+        members_common.training_window(train, SPEC.window)  # the real setting: 7 years
     order = np.arange(len(train.y))[::-1]
     shuffled = replace(train, x=train.x[order], y=train.y[order], t0=train.t0[order])
     with pytest.raises(ValueError, match="date order"):
-        gbdt.training_window(shuffled, CONFIG.window)
+        members_common.training_window(shuffled, CONFIG.window)
 
 
 def test_relevance_and_groups() -> None:
     dates = np.repeat(np.array([3, 8, 9], dtype=np.int64), [10, 5, 20])
-    assert gbdt.group_sizes(dates).tolist() == [10, 5, 20]
+    assert members_common.group_sizes(dates).tolist() == [10, 5, 20]
     rng = np.random.default_rng(0)
     y = rng.standard_normal(35)
     got = gbdt.relevance(y, dates, 5)
@@ -211,7 +150,7 @@ def test_regression_member_learns_what_a_line_cannot(
     train: Samples, later: Samples, members: gbdt.Members
 ) -> None:
     model = members.regression
-    window = gbdt.training_window(train, CONFIG.window)
+    window = members_common.training_window(train, CONFIG.window)
     assert (model.kind, model.metric, model.features) == ("regression", "rank_ic", FEATURES)
     assert (model.train_samples, model.validation_samples) == (
         len(window.train),
@@ -249,7 +188,7 @@ def test_rank_member_has_a_long_and_a_short_model(
     for model, wanted in ((long, 4), (short, 0)):
         predicted = model.predict(later.x)
         hits, start = [], 0
-        for size in gbdt.group_sizes(later.t0):
+        for size in members_common.group_sizes(later.t0):
             rows = slice(start, start + int(size))
             top = np.argsort(-predicted[rows])[:20]
             hits.append(float((levels[rows][top] == wanted).mean()))
@@ -269,12 +208,12 @@ def test_members_are_reproducible(market: Market, train: Samples, members: gbdt.
         len({members.regression.digest, members.rank_long.digest, members.rank_short.digest}) == 3
     )
     other = CONFIG.model_copy(update={"gbdt": CONFIG.gbdt.model_copy(update={"seed": 8})})
-    window = gbdt.training_window(train, CONFIG.window)
+    window = members_common.training_window(train, CONFIG.window)
     assert gbdt.fit_model(train, window, other, "regression").digest != members.regression.digest
 
 
 def test_monotone_option(train: Samples) -> None:
-    window = gbdt.training_window(train, CONFIG.window)
+    window = members_common.training_window(train, CONFIG.window)
     held = CONFIG.model_copy(update={"gbdt": CONFIG.gbdt.model_copy(update={"monotone": {"A": 1}})})
     grid = np.zeros((41, len(FEATURES)))
     grid[:, 0] = np.linspace(-3, 3, 41)
@@ -339,7 +278,7 @@ def test_promotion_rule() -> None:
     better = common + rng.normal(0.00025, 0.001, len(days))
     rule = SPEC.promotion
 
-    good = gbdt.promotion(better, baseline, days, 0.1, rule)
+    good = members_common.promotion(better, baseline, days, 0.1, rule)
     assert good.enabled
     assert good.reasons == ()
     assert good.sessions == since
@@ -349,35 +288,35 @@ def test_promotion_rule() -> None:
     kept = np.array([day >= dt.date(2018, 1, 1) for day in days])
     expected = better[kept].mean() / better[kept].std(ddof=1) * math.sqrt(252)
     assert good.member_ir == pytest.approx(expected)
-    assert gbdt.promotion(better, baseline, days, 0.1, rule) == good  # the same draws
+    assert members_common.promotion(better, baseline, days, 0.1, rule) == good  # the same draws
 
     # the same book as the baseline: no gain, no evidence
-    same = gbdt.promotion(baseline, baseline, days, 0.1, rule)
+    same = members_common.promotion(baseline, baseline, days, 0.1, rule)
     assert not same.enabled
     assert same.gain == 0.0
     assert same.p_value == pytest.approx(1.0)
     assert len(same.reasons) == 2
     # a gain that is noise: an unrelated book that happens to do as well
     lucky = rng.normal(0.0002, 0.004, len(days))
-    noise = gbdt.promotion(lucky, baseline, days, 0.1, rule)
+    noise = members_common.promotion(lucky, baseline, days, 0.1, rule)
     assert not noise.enabled
     assert any("paired-bootstrap p" in reason for reason in noise.reasons)
     # overfitted grid
-    overfit = gbdt.promotion(better, baseline, days, 0.25, rule)
+    overfit = members_common.promotion(better, baseline, days, 0.25, rule)
     assert not overfit.enabled
     assert overfit.reasons == ("PBO 0.25 is not below 0.20",)
     # what happened before 2018 does not count
     early = better.copy()
     early[~kept] += 0.01
-    assert gbdt.promotion(early, baseline, days, 0.1, rule) == good
+    assert members_common.promotion(early, baseline, days, 0.1, rule) == good
 
     with pytest.raises(ValueError, match="equally long"):
-        gbdt.promotion(better[:-1], baseline, days, 0.1, rule)
+        members_common.promotion(better[:-1], baseline, days, 0.1, rule)
     with pytest.raises(ValueError, match="fewer than 252"):
-        gbdt.promotion(better[:600], baseline[:600], days[:600], 0.1, rule)
+        members_common.promotion(better[:600], baseline[:600], days[:600], 0.1, rule)
     with pytest.raises(ValueError, match="probability"):
-        gbdt.promotion(better, baseline, days, 1.5, rule)
+        members_common.promotion(better, baseline, days, 1.5, rule)
     with pytest.raises(ValueError, match="finite"):
-        gbdt.promotion(np.where(kept, better, np.nan), baseline, days, 0.1, rule)
+        members_common.promotion(np.where(kept, better, np.nan), baseline, days, 0.1, rule)
     with pytest.raises(ValueError, match="no variation"):
-        gbdt.information_ratio(np.zeros(300))
+        members_common.information_ratio(np.zeros(300))

@@ -41,6 +41,19 @@ class RankConfig(ConfigModel):
     ndcg_at: PositiveInt
 
 
+class MLPConfig(ConfigModel):
+    hidden: Annotated[tuple[PositiveInt, ...], Field(min_length=1, max_length=3)]
+    dropout: Annotated[float, Field(ge=0, lt=1)]
+    l1_first_layer: Annotated[float, Field(ge=0)]
+    learning_rate: Annotated[float, Field(gt=0, le=1)]
+    loss: Literal["ic", "mse"]
+    max_epochs: PositiveInt
+    patience_epochs: PositiveInt
+    batch_norm_momentum: Annotated[float, Field(gt=0, le=1)]
+    seeds: PositiveInt
+    first_seed: Annotated[int, Field(ge=0)]
+
+
 class PromotionConfig(ConfigModel):
     since: dt.date
     min_ir_gain: Annotated[float, Field(ge=0.10)]
@@ -55,6 +68,7 @@ class MembersConfig(ConfigModel):
     window: WindowConfig
     gbdt: GBDTConfig
     rank: RankConfig
+    mlp: MLPConfig
     promotion: PromotionConfig
 
 
