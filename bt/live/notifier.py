@@ -142,6 +142,22 @@ class TelegramNotifier:
         return True
 
 
+def send_alert(alert: Alert, settings: Settings) -> Outcome:
+    """One alert from a batch job; logged only in a dry run."""
+
+    async def send() -> Outcome:
+        async with httpx.AsyncClient() as client:
+            notifier = TelegramNotifier(
+                settings.telegram_bot_token,
+                settings.telegram_chat_id,
+                settings.telegram_dry_run,
+                client,
+            )
+            return await notifier.send(alert)
+
+    return asyncio.run(send())
+
+
 # ---------------------------------------------------------------- Alertmanager webhook
 
 

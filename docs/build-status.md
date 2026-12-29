@@ -79,6 +79,14 @@ Choices, verified facts and what is still UNVERIFIED: `docs/adr/0031-p2-market-r
 
 Choices: `docs/adr/0045-p3-targets-choices.md` (P3-01), `docs/adr/0046-p3-linear-baseline-choices.md` (P3-02), `docs/adr/0047-p3-tree-members-choices.md` (P3-03), `docs/adr/0048-p3-mlp-ensemble-choices.md` (P3-04), `docs/adr/0049-p3-ensemble-choices.md` (P3-05), `docs/adr/0050-p3-regime-model-choices.md` (P3-07), `docs/adr/0051-p3-risk-model-choices.md` (P3-08), `docs/adr/0052-p3-calibration-and-labels-choices.md` (P3-06), `docs/adr/0053-p3-optimiser-choices.md` (P3-10), `docs/adr/0054-p3-pca-challenger-choices.md` (P3-09), `docs/adr/0055-p3-sizing-choices.md` (P3-11), `docs/adr/0056-p3-var-stress-limits-choices.md` (P3-12).
 
+## P4 Live platform in paper mode
+
+| Ticket | Status | Evidence |
+|---|---|---|
+| P4-02 Signal log | Done in the test database; not run against a real S3 bucket, no schedule yet (P4-13) | Migration `0010`, `bt/live/chain.py`, `bt/live/signal_log.py`, `bt/jobs/anchor_logs.py`: append-only table whose rows are chained by hashes, one writer function, a check with code of its own, and a nightly job that stores the head outside the database and raises a P1 alert when the log was changed. Acceptance (tamper test) passes: updates, deletes and truncation fail for the superuser too, and seven kinds of tampering are found. `tests/integration/test_signal_log.py`, `tests/unit/live/test_chain.py`, ADR 0057. |
+
+Choices: `docs/adr/0057-p4-signal-log-choices.md` (P4-02).
+
 ## Needs the user
 
 - Telegram bot token and chat id (finishes P0-08).
@@ -86,10 +94,11 @@ Choices: `docs/adr/0045-p3-targets-choices.md` (P3-01), `docs/adr/0046-p3-linear
 - The build environment's network policy blocks every data host (NSE, BSE, niftyindices, RBI, MOSPI, FRED). Real-data runs need either the jobs run on a machine in India, or these hosts allowed in the environment plus an Indian egress.
 - An Indian egress IP to run the `check_cm_bhavcopy`, `check_fo_bhavcopy` and `ingest_corporate_actions` commands above and, later, the backfill (P1-20). Until then no real exchange file or feed has been parsed.
 - A bucket and AWS credentials if RAW should live on S3 (optional; local disk is the default).
+- A second bucket, created with Object Lock, for the daily heads of the append-only logs (`BT_ANCHOR_S3_BUCKET`, P4-02). Without it they are only in a directory and in the daily message.
 - A source for delisting records (exchange lists, exit prices, merger swap ratios): exchange archives or a vendor. Without one, stopped securities get the -55% replacement return.
 - One real contract note per segment from the trading account (delivery, intraday, futures, options), to check the cost model against (P2-02).
 - Open decisions from the spec: long-short or long-only, target capital, legal entity, licensed NSE feed timing, PIT fundamentals vendor, options in year one.
 
 ## Next
 
-Every remaining P1 ticket needs real source files: P1-13 to P1-17 (fundamentals, shareholding, deals, macro, FII/DII flows), P1-20 (backfill, with the end-to-end daily job) and P1-21 (licensed feed), as do populating the security master from history and keying F&O contracts by `underlying_security_id`. Phase P2 (research core) is being built on synthetic data in the meantime: Every P2 ticket that can be built without new data is built; P2-12 and P2-13 wait for fundamentals and ownership data. Phase P3 has started on synthetic data: P3-01 (targets), P3-02 (linear baseline), P3-03 (tree members), P3-04 (MLP ensemble), P3-05 (ensemble and neutralisation), P3-06 (calibration and labels), P3-07 (regime model), P3-08 (risk model), P3-09 (PCA challenger), P3-10 (optimiser), P3-11 (sizing and drawdown control) and P3-12 (VaR, stress, limits) are built. P3-13 (full validation) and P3-14 (vault) need real data. The second half of P2-05 (futures, options, expiry, margin) needs F&O contracts keyed by underlying and a margin source, so it follows the F&O data work.
+Every remaining P1 ticket needs real source files: P1-13 to P1-17 (fundamentals, shareholding, deals, macro, FII/DII flows), P1-20 (backfill, with the end-to-end daily job) and P1-21 (licensed feed), as do populating the security master from history and keying F&O contracts by `underlying_security_id`. Phase P2 (research core) is being built on synthetic data in the meantime: Every P2 ticket that can be built without new data is built; P2-12 and P2-13 wait for fundamentals and ownership data. Phase P3 has started on synthetic data: P3-01 (targets), P3-02 (linear baseline), P3-03 (tree members), P3-04 (MLP ensemble), P3-05 (ensemble and neutralisation), P3-06 (calibration and labels), P3-07 (regime model), P3-08 (risk model), P3-09 (PCA challenger), P3-10 (optimiser), P3-11 (sizing and drawdown control) and P3-12 (VaR, stress, limits) are built. P3-13 (full validation) and P3-14 (vault) need real data. Phase P4 is built as far as it goes without a host, a broker link and a validated strategy: P4-02 (signal log) is built; P4-04 (paper ledger), P4-06 (tickets and checks), P4-07 (execution log), P4-08 (reconciliation from CSV files) and P4-09 (alarms) follow. The second half of P2-05 (futures, options, expiry, margin) needs F&O contracts keyed by underlying and a margin source, so it follows the F&O data work.

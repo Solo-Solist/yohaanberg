@@ -14,7 +14,7 @@ from bt.common import manifest as m
 from bt.common.errors import ConfigError, NaiveDatetimeError
 from bt.common.hashing import sha256_hex
 from bt.common.settings import Settings
-from bt.common.timeutil import IST, UTC
+from bt.common.timeutil import IST, UTC, SystemClock
 from bt.data.store import open_raw_store
 from bt.data.store.raw import (
     FetchOutcome,
@@ -322,6 +322,23 @@ def test_s3_backend_is_write_once(tmp_path: Path) -> None:
     assert store.uri(first.document) == f"s3://bucket/{key}"
     assert store.read(first.document) == BODY
     assert S3Backend(client, "b").uri("A/x") == "s3://b/A/x"
+
+
+def test_s3_backend_locks_what_must_be_kept() -> None:
+    calls: list[dict[str, Any]] = []
+
+    class Recorder(FakeS3):
+        def put_object(self, **kw: Any) -> Any:
+            calls.append(kw)
+            return super().put_object(**kw)
+
+    S3Backend(Recorder(), "b").write_new("A/x", b"1")
+    S3Backend(Recorder(), "b", retention=dt.timedelta(days=10)).write_new("A/x", b"1")
+    plain, locked = calls
+    assert plain == {"Bucket": "b", "Key": "A/x", "Body": b"1", "IfNoneMatch": "*"}
+    until = locked.pop("ObjectLockRetainUntilDate") - SystemClock().now()
+    assert dt.timedelta(days=9, hours=23) < until <= dt.timedelta(days=10)
+    assert locked == plain | {"ObjectLockMode": "COMPLIANCE", "ChecksumAlgorithm": "SHA256"}
 
 
 def test_s3_backend_surfaces_real_errors() -> None:

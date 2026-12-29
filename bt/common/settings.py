@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     raw_s3_bucket: str | None = None
     raw_s3_prefix: str = "raw"
 
+    # Heads of the append-only logs (P4-02): always in ``anchor_root``, which should be on
+    # another disk than the database, and in a bucket with Object Lock when one is set.
+    anchor_root: Path = _REPO_ROOT / "anchors"
+    anchor_s3_bucket: str | None = None
+
     postgres_dsn: PostgresDsn | None = None
     redis_url: RedisDsn | None = None
 

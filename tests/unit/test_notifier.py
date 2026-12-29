@@ -19,6 +19,7 @@ from bt.live.notifier import (
     TelegramNotifier,
     create_notifier_app,
     from_alertmanager,
+    send_alert,
 )
 
 TOKEN = "0000000000:" + "T" * 35  # built at run time; not a real token
@@ -213,3 +214,25 @@ def test_default_app_is_dry_run() -> None:
     client = TestClient(create_notifier_app(settings))
     assert client.get("/health").json()["dry_run"] is True
     assert client.post("/test", json={"severity": "P1"}).json() == {"outcomes": ["dry_run"]}
+
+
+def test_a_batch_job_sends_one_alert(monkeypatch: pytest.MonkeyPatch) -> None:
+    alert = Alert("k", Severity.P1, "Title")
+    settings = Settings(_env_file=None, env="test")  # type: ignore[call-arg]
+    assert send_alert(alert, settings) is Outcome.DRY_RUN
+    posted: list[str] = []
+
+    async def post(self: TelegramNotifier, text: str) -> bool:
+        posted.append(text)
+        return True
+
+    monkeypatch.setattr(TelegramNotifier, "_post", post)
+    live = settings.model_copy(
+        update={
+            "telegram_dry_run": False,
+            "telegram_bot_token": SecretStr("t"),
+            "telegram_chat_id": "1",
+        }
+    )
+    assert send_alert(alert, live) is Outcome.SENT
+    assert posted[0].startswith("[P1] Title")
