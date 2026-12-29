@@ -141,9 +141,26 @@ class LongOnlyLimits(ConfigModel):
     single_name_active_abs: SoftHard
 
 
+class VolatilityScaleConfig(ConfigModel):
+    realised_sessions: Annotated[int, Field(ge=2)]
+    realised_weight: Annotated[float, Field(ge=0, le=1)]
+    smoothing: Fraction  # weight of today's value
+    lowest: Fraction
+
+
+class SleeveConfig(ConfigModel):
+    window_sessions: PositiveInt
+    half_life: PositiveInt
+    max_weight_change: Fraction
+    drawdown_floor_fraction_of_hwm: Annotated[float, Field(gt=0, lt=1)]
+
+
 class SizingConfig(ConfigModel):
     kelly_fraction_ceiling: Annotated[float, Field(gt=0, lt=1)]  # never full Kelly
     drawdown_floor_fraction_of_hwm: Annotated[float, Field(gt=0, lt=1)]
+    drawdown_lowest_multiplier: Fraction
+    volatility_scale: VolatilityScaleConfig
+    sleeves: SleeveConfig
 
 
 class K0Ticket(ConfigModel):

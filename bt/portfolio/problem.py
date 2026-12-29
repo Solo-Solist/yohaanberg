@@ -80,6 +80,7 @@ class Inputs:
     business_group: IntArray | None = None  # NO_GROUP: none
     collateral: FloatArray | None = None  # margin credit per unit of pledged shares
     benchmark: FloatArray | None = None  # weights, for the long-only book
+    exposure: float = 1.0  # share of the full size the book may have (``sizing.py``)
 
     def __post_init__(self) -> None:
         n, m = len(self.risk.ids), self.index_weights.shape[1]
@@ -103,6 +104,8 @@ class Inputs:
             raise ValueError("every input must be a finite number")
         if (self.adv < 0).any():
             raise ValueError("adv must not be negative")
+        if not 0 <= self.exposure <= 1:
+            raise ValueError("exposure must be between 0 and 1")
 
 
 # ----------------------------------------------------------------------- alpha and costs
@@ -290,7 +293,8 @@ def build_constraints(
     inputs: Inputs, config: OptimiserConfig, risk: RiskConfig, relaxed: Relaxed | None = None
 ) -> Constraints:
     """The limits of the day. ``relaxed`` can loosen turnover, style and sector net, and
-    nothing else.
+    nothing else. ``inputs.exposure`` shrinks every limit on the size of the book, so
+    that the book gets smaller whichever of them holds it.
 
     A position over its cap (a price move, a fallen ADV) has to come down as fast as the
     participation limit allows (``forced_share`` of it: an exact amount could not be met
@@ -298,7 +302,7 @@ def build_constraints(
     room."""
     relaxed = relaxed or Relaxed()
     limits, long_only = risk.limits, risk.book_mode == "long_only"
-    held, n = inputs.current, len(inputs.alpha)
+    held, n, size = inputs.current, len(inputs.alpha), inputs.exposure
     trade_max = np.where(inputs.frozen, 0.0, config.participation_max * inputs.adv)
 
     # Futures: free in F&O names, reduce-only when restricted or gone from the list.
@@ -313,13 +317,13 @@ def build_constraints(
         if inputs.benchmark is None:
             raise ValueError("the long-only book needs benchmark weights")
         offset = inputs.benchmark
-        active = risk.long_only.single_name_active_abs.soft
+        active = size * risk.long_only.single_name_active_abs.soft
         high = np.minimum(offset + active, np.maximum(liquid, 0.0))
         low = np.minimum(np.maximum(offset - active, 0.0), high)
     else:
         offset = np.zeros(n)
-        high = np.minimum(limits.single_name_long.soft, liquid)
-        low = -np.minimum(limits.single_name_short.soft, liquid)
+        high = size * np.minimum(limits.single_name_long.soft, liquid)
+        low = -size * np.minimum(limits.single_name_short.soft, liquid)
     now = held.net
     # Where the bound cannot be reached today: most of the way a day allows.
     high = np.maximum(high, now - config.forced_share * trade_max)
@@ -328,28 +332,31 @@ def build_constraints(
     net: list[tuple[str, FloatArray, float]] = []
     gross: list[tuple[str, FloatArray, float, float]] = []
     ones = np.ones(n)
-    if long_only:
+    if long_only:  # its cash alone is an active beta, so this one stays
         net.append(("beta", inputs.beta, risk.long_only.active_beta_abs_hard))
     else:
-        net.append(("net", ones, limits.net_exposure_abs.soft))
-        net.append(("beta", inputs.beta, limits.predicted_beta_abs.soft))
-        gross.append(("gross", ones, 1.0, limits.gross.soft))
+        net.append(("net", ones, size * limits.net_exposure_abs.soft))
+        net.append(("beta", inputs.beta, size * limits.predicted_beta_abs.soft))
+        gross.append(("gross", ones, 1.0, size * limits.gross.soft))
         outside = (~inputs.fno).astype(np.float64)
-        gross.append(("non_fno_gross", outside, 0.0, limits.non_fno_gross.soft))
+        gross.append(("non_fno_gross", outside, 0.0, size * limits.non_fno_gross.soft))
     for code, row in zip(*_dummies(inputs.sector), strict=True):
-        bound = limits.sector_net_abs.soft * relaxed.sector_net
+        bound = size * limits.sector_net_abs.soft * relaxed.sector_net
         net.append((f"sector_net:{code}", row, bound))
         if not long_only:
-            gross.append((f"sector_gross:{code}", row, 0.0, limits.sector_gross.soft))
+            gross.append((f"sector_gross:{code}", row, 0.0, size * limits.sector_gross.soft))
     if inputs.business_group is not None:
         for code, row in zip(*_dummies(inputs.business_group, skip=NO_GROUP), strict=True):
-            net.append((f"group_net:{code}", row, limits.business_group_net_abs.soft))
+            net.append((f"group_net:{code}", row, size * limits.business_group_net_abs.soft))
             if not long_only:
-                gross.append((f"group_gross:{code}", row, 0.0, limits.business_group_gross.soft))
+                gross.append(
+                    (f"group_gross:{code}", row, 0.0, size * limits.business_group_gross.soft)
+                )
     for k, factor in enumerate(inputs.risk.factors):
         if is_style(factor):
             bound = config.style_overrides.get(factor, limits.style_exposure_abs_std.soft)
-            net.append((f"style:{factor}", inputs.risk.exposures[:, k], bound * relaxed.style))
+            bound = size * bound * relaxed.style
+            net.append((f"style:{factor}", inputs.risk.exposures[:, k], bound))
 
     rows = np.vstack([row for _, row, _ in net])
     annual = (
@@ -375,9 +382,9 @@ def build_constraints(
         gross_rows=np.array([row for _, row, _, _ in gross]).reshape(len(gross), n),
         gross_on_index=np.array([on for _, _, on, _ in gross]),
         gross_bound=np.array([bound for _, _, _, bound in gross]),
-        top_ten=None if long_only else limits.top10_gross.soft,
+        top_ten=None if long_only else size * limits.top10_gross.soft,
         index_gross=risk.long_only.overlay_gross_hard if long_only else None,
-        daily_volatility=annual / float(np.sqrt(SESSIONS_PER_YEAR)),
+        daily_volatility=size * annual / float(np.sqrt(SESSIONS_PER_YEAR)),
         capital=1.0 - buffer,
         turnover=config.turnover_max * relaxed.turnover,
         offset=offset,

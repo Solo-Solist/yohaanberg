@@ -24,7 +24,7 @@
 17. **Artifacts on the server's volume, served by the server** (`--artifacts-destination /mlartifacts`). A client sees `mlflow-artifacts:/...` and holds no storage credential.
 18. **Host-header check on**: `--allowed-hosts "mlflow:5000,localhost:*,127.0.0.1:*"`. Other containers reach the server by its service name; a foreign Host header is refused.
 19. **A research process builds its registry from settings**: `activate_registry()` reads `BT_MLFLOW_TRACKING_URI` and `BT_RESEARCHER`; either missing is a `ConfigError`.
-20. **MLflow's usage reporting is off** (added 2026-12-29), in the client (`mlflow_store.py`) and in the server image. It is on by default since MLflow 3.2 and calls the makers' servers from every research process.
+20. **MLflow's usage reporting is off** (added 2026-12-29), in the client (`mlflow_store.py`) and in the server image. It is on by default and calls the makers' servers from every research process.
 
 ## Deviation from the spec
 
