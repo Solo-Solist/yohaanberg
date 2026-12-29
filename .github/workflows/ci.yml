@@ -15,6 +15,7 @@ concurrency:
 env:
   UV_VERSION: "0.11.32"
   GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1
+  OPENBLAS_NUM_THREADS: "1" # the tests run in one process per CPU
 
 jobs:
   quality:
@@ -42,9 +43,9 @@ jobs:
       - name: Secret scan (gitleaks, full history)
         run: docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git /repo --redact --no-banner
       - name: Unit tests with coverage
-        run: uv run pytest --cov --cov-report=term --cov-report=xml
+        run: uv run pytest -n auto --cov --cov-report=term --cov-report=xml
       - name: Backtest pitfall suite (spec 08 s7)
-        run: uv run pytest -m pitfall
+        run: uv run pytest -n auto -m pitfall
       - name: Coverage gate (85% on bt/common, bt/eval, bt/costs)
         run: uv run coverage report --include='bt/common/*,bt/eval/*,bt/costs/*' --fail-under=85
       - name: Compose file is valid

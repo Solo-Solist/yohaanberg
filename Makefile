@@ -23,13 +23,13 @@ gate:  ## R17/R21/secrets grep gate
 	uv run python tools/grep_gate.py
 
 test:  ## unit tests
-	uv run pytest
+	OPENBLAS_NUM_THREADS=1 uv run pytest -n auto
 
 pitfalls:  ## the backtest pitfall suite (spec 08 s7): every test marked pitfall
 	uv run pytest -m pitfall
 
 cov:  ## unit tests with the 85% coverage gate on bt/common, bt/eval, bt/costs
-	uv run pytest --cov --cov-report=term --cov-report=xml
+	OPENBLAS_NUM_THREADS=1 uv run pytest -n auto --cov --cov-report=term --cov-report=xml
 	uv run coverage report --include='bt/common/*,bt/eval/*,bt/costs/*' --fail-under=85
 
 check: lint type gate cov  ## everything CI runs except integration

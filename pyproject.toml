@@ -51,6 +51,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "streamlit>=1.50",
     "lightgbm>=4.5",
+    "pytest-xdist>=3.8",
 ]
 
 [build-system]
