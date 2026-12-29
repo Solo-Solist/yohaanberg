@@ -397,6 +397,11 @@ class ExpiryCalendar:
         calendars = {ex: TradingCalendar.from_seed(calendars_dir, ex) for ex in ("NSE", "BSE")}
         return cls(calendars, rules, observed)
 
+    @property
+    def rules(self) -> tuple[ExpiryRule, ...]:
+        """The dated weekday rules, for listings; expiries themselves come from ``expiries``."""
+        return self._rules.rules
+
     def _matching_rules(self, exchange: str, underlying: str, cycle: Cycle) -> list[ExpiryRule]:
         key = underlying if underlying in self._index else STOCK_WILDCARD
         return [

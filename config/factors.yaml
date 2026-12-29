@@ -1,0 +1,129 @@
+# Factor settings. preprocess: spec 04 s2.4 (ticket P2-10), applied per date and per
+# factor. price_volume: spec 04 s3.1 (ticket P2-11). stage_a: spec 04 s4.3 (P2-14).
+preprocess:
+  # Step 1: a factor is computed on a date only if this share of the tradable names it
+  # applies to has a value.
+  min_coverage: 0.70
+  # Step 2: clip at median +/- robust_z x 1.4826 x MAD. Where the MAD is zero, clip at
+  # these percentiles instead.
+  robust_z: 5.0
+  fallback_percentiles: [1.0, 99.0]
+  # Step 5: a sector with fewer valid names than this is merged into its macro-sector.
+  min_sector_names: 8
+  # Step 7: a stock missing more than this share of the factors of its group (FIN or
+  # non-FIN) is not scored on that date.
+  max_missing_share: 0.40
+  # ASSUMPTION, not in the spec: a group (the universe, or FIN and non-FIN apart for
+  # accounting factors) with fewer valid names than this is not transformed at all;
+  # ranks and a regression on a handful of names mean nothing.
+  min_group_names: 20
+
+price_volume:
+  # ASSUMPTION, not in the spec: a rolling statistic needs this share of its window.
+  min_obs_share: 0.80
+  # ASSUMPTION, not in the spec: on days without a trade the last close is carried for
+  # at most this many sessions; the first return after a short gap spans the gap.
+  max_stale_sessions: 5
+  # F03, the NSE-style normalised momentum score. SECONDARY: the shape (return over
+  # one-year volatility of daily returns, equal weights on the 6 and 12 month z-scores,
+  # 1 + Z or 1 / (1 - Z)) is from a published summary of the index methodology.
+  # UNVERIFIED: the price dates (sessions here, the index may use calendar months and a
+  # cut-off date) and the cap on z; the methodology document could not be read.
+  momentum_score:
+    windows_sessions: [126, 252]
+    weights: [0.5, 0.5]
+    volatility_window_sessions: 252
+    z_cap: 3.0
+  # F11. VERIFIED in Frazzini and Pedersen, "Betting against beta", JFE 2014, equations
+  # 14 and 15: correlation over five years of overlapping 3-day log returns (at least
+  # 750 sessions), volatility over one year of daily log returns (at least 120), then
+  # 0.6 x beta + 0.4 x 1.
+  beta:
+    correlation_window_sessions: 1250
+    correlation_min_obs: 750
+    volatility_window_sessions: 252
+    volatility_min_obs: 120
+    overlap_sessions: 3
+    shrink_weight: 0.6
+    prior: 1.0
+  # F18: mean return of the same calendar month over this many past years.
+  seasonality:
+    years: 10
+    min_years: 5
+
+# Labels (spec 04 s4.2): residual return from close(t + skip) to close(t + skip + h).
+targets:
+  horizons_sessions: [5, 21, 63]
+  # Decision D2: every target skips one session. The schema refuses 0.
+  skip_sessions: 1
+  # ASSUMPTION, not in the spec: a name without an F11 beta yet (short history) is
+  # hedged with this beta. 1.0 is also the prior F11 shrinks towards.
+  missing_beta: 1.0
+  # ASSUMPTION: the sector term is removed only where the sector has this many names
+  # with a return on the date (same number as preprocessing); otherwise market only.
+  min_sector_names: 8
+  # Month-end sampling: month ends plus (phases - 1) offsets of h // phases sessions,
+  # each with weight 1 / phases. Spec: 4 for h = 21.
+  subsample_phases: 4
+
+stage_a:
+  # ASSUMPTION, not in the spec: a date gives an IC and deciles only if this many names
+  # of the universe have both the factor and the forward return.
+  min_names: 30
+  deciles: 10
+  # Cap-weighted deciles: market caps are cut at this percentile of the date.
+  cap_weight_percentile: 80.0
+  decay_lags_sessions: [1, 5, 21, 63, 126]
+  sub_periods:
+    - {name: "2008-12", start: 2008-01-01, end: 2012-12-31}
+    - {name: "2013-17", start: 2013-01-01, end: 2017-12-31}
+    - {name: "2018-22", start: 2018-01-01, end: 2022-12-31}
+    - {name: "2023-now", start: 2023-01-01, end: null}
+  # A factor is live if all three hold. These are the spec's numbers and the schema
+  # refuses anything lower.
+  live:
+    min_t: 3.0
+    recent_from: 2018-01-01
+    min_recent_t: 1.5
+    min_monotonicity: 0.7
+
+# Stage B, the linear baseline (spec 04 s4.4).
+linear:
+  horizon_sessions: 21
+  # Step 1: prior monthly rank IC by family.
+  prior_ic:
+    momentum: 0.03
+    quality: 0.025
+    low_risk: 0.025
+    value: 0.02
+    sue: 0.025
+    insider: 0.015
+    others: 0.01
+  # Step 2: the IC estimate is an exponentially weighted mean with this half-life; the
+  # variance of mean ICs across a family has this floor (as a standard deviation).
+  ic_half_life_months: 36
+  tau_floor: 0.01
+  # ASSUMPTION, not in the spec: a factor needs this many monthly ICs to get a weight,
+  # and the covariance needs this many months in which every such factor has one.
+  min_months: 24
+  # Step 3: caps as shares of the gross weight. The schema refuses higher values.
+  max_family_share: 0.35
+  max_factor_share: 0.15
+  # A negative weight is set to 0 for CORE factors of these families, and for these
+  # factors by name (the spec: momentum, quality, BAB, value, SUE).
+  strong_sign_families: [momentum, quality, value, sue]
+  strong_sign_factors: [BETA_BAB]
+  # Step 5: ridge penalty grid, on the weighted mean squared error (reading, ADR 0046).
+  ridge_alphas: [0.01, 0.1, 1.0, 10.0, 100.0, 1000.0]
+  # ASSUMPTION: number of purged folds the penalty is chosen on.
+  ridge_folds: 5
+  # Production weights: this share from step 3, the rest from the ridge (the spec: average).
+  ic_weight_share: 0.5
+  # Step 6: w_t = keep x w_(t-1) + (1 - keep) x w_new.
+  smoothing_keep: 0.8
+  # Fundamental law inputs that are planning values until measured (spec 04 s4.1;
+  # effective_bets is UNVERIFIED there).
+  planning:
+    transfer_coefficient: 0.45
+    effective_bets: 80
+    rebalances_per_year: 12

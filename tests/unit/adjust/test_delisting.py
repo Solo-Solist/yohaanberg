@@ -69,6 +69,7 @@ def test_the_replacement_return_is_configuration() -> None:
     assert event.delist_return == D("-0.3")
 
 
+@pytest.mark.pitfall("P5", catches=True)
 def test_every_stopped_security_gets_a_terminal_value_and_holdings_can_be_audited() -> None:
     """Validation pitfall P5 at the data level."""
     prices = book(

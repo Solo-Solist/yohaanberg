@@ -35,3 +35,26 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0028](0028-p1-index-membership-choices.md) | P1 data spine choices (sixth batch: index membership) | Accepted |
 | [0029](0029-p1-releases-choices.md) | P1 data spine choices (seventh batch: releases and the lake reader) | Accepted |
 | [0030](0030-p1-data-quality-choices.md) | P1 data spine choices (eighth batch: data-quality framework) | Accepted |
+| [0031](0031-p2-market-rules-choices.md) | P2 research core choices (first batch: market rules registry) | Accepted |
+| [0032](0032-p2-cost-model-choices.md) | P2 research core choices (second batch: cost model) | Accepted |
+| [0033](0033-p2-data-portal-choices.md) | P2 research core choices (third batch: point-in-time data portal) | Accepted |
+| [0034](0034-p2-vectorised-engine-choices.md) | P2 research core choices (fourth batch: vectorised engine) | Accepted |
+| [0035](0035-p2-event-engine-choices.md) | P2 research core choices (fifth batch: event-driven engine, cash equities) | Accepted |
+| [0036](0036-p2-metrics-choices.md) | P2 research core choices (sixth batch: metrics library) | Accepted |
+| [0037](0037-p2-validation-library-choices.md) | P2 research core choices (seventh batch: validation library and gates G1 to G6) | Accepted |
+| [0038](0038-p2-trial-registry-choices.md) | P2 research core choices (eighth batch: trial registry) | Accepted |
+| [0039](0039-p2-pitfall-suite-choices.md) | P2 research core choices (ninth batch: pitfall suite) | Accepted |
+| [0040](0040-p2-factor-preprocessing-choices.md) | P2 research core choices (tenth batch: factor preprocessing) | Accepted |
+| [0041](0041-p2-baseline-portfolios-choices.md) | P2 research core choices (eleventh batch: baseline portfolios) | Accepted |
+| [0042](0042-p2-price-volume-factor-choices.md) | P2 research core choices (twelfth batch: price and volume factors) | Accepted |
+| [0043](0043-p2-single-factor-validation-choices.md) | P2 research core choices (thirteenth batch: single-factor validation, Stage A) | Accepted |
+| [0044](0044-p2-research-ui-choices.md) | P2 research core choices (fourteenth batch: research UI, image build fix) | Accepted |
+| [0045](0045-p3-targets-choices.md) | P3 signal choices (first batch: targets and overlap weights) | Accepted |
+| [0046](0046-p3-linear-baseline-choices.md) | P3 signal choices (second batch: linear baseline, Stage B) | Accepted |
+| [0047](0047-p3-tree-members-choices.md) | P3 signal choices (third batch: LightGBM regression and LambdaRank members, promotion rule) | Accepted |
+| [0048](0048-p3-mlp-ensemble-choices.md) | P3 signal choices (fourth batch: MLP ensemble on numpy) | Accepted |
+| [0049](0049-p3-ensemble-choices.md) | P3 signal choices (fifth batch: ensemble, neutralisation, smoothing, crowding guard) | Accepted |
+| [0050](0050-p3-regime-model-choices.md) | P3 signal choices (sixth batch: regime model) | Accepted |
+| [0051](0051-p3-risk-model-choices.md) | P3 risk choices (risk model BT-IND1) | Accepted |
+| [0052](0052-p3-calibration-and-labels-choices.md) | P3 signal choices (seventh batch: calibration, expected returns, labels) | Accepted |
+| [0053](0053-p3-optimiser-choices.md) | P3 portfolio choices (optimiser) | Accepted |

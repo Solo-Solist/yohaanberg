@@ -1,0 +1,44 @@
+# Probabilities, expected returns and labels (spec 04 s5). Schema: bt/signals/config.py.
+
+probabilities:
+  trailing_sessions: 1260        # 60 months
+  sample_step_sessions: 21       # labels of 21 sessions, so the sampled ones do not overlap
+  isotonic_min_points: 5000      # below this: a logistic curve (Platt)
+  # ASSUMPTIONS, not in the spec: with fewer points than min_points there is no map at
+  # all; a date with fewer labelled names than min_names has no terciles; the isotonic
+  # fit runs on means of points_per_knot neighbouring points, so that a handful of
+  # extreme scores cannot claim a probability of 0 or 1.
+  min_points: 1000
+  min_names: 30
+  points_per_knot: 100
+  kernel_width: 0.05
+  min_mid: 0.05
+
+expected_return:
+  volatility_window: 63
+  # ASSUMPTION: valid daily residual returns a name needs in the window.
+  volatility_min_sessions: 42
+  max_abs_score: 3.0
+  # ASSUMPTION: monthly ICs of the score needed before it has an expected return.
+  min_ic_months: 12
+  buckets: 20
+  max_gap: 0.5                   # empirical map against IC x volatility x score
+  alert_months: 3
+
+labels:
+  # The spec's starting values. The values in force come from tune_thresholds, once, on
+  # tune_from..tune_to, then freeze_thresholds.
+  buy: {strong: 0.42, weak: 0.26}     # P(top) >= strong and P(bottom) <= weak
+  avoid: {strong: 0.42, weak: 0.26}   # P(bottom) >= strong and P(top) <= weak
+  cost_multiple: 1.5
+  target_share: 0.15
+  tune_from: 2010-01-01
+  tune_to: 2018-12-31
+  confidence_medium: 0.06
+  confidence_high: 0.12
+
+acceptance:                      # T16
+  max_ece: 0.03
+  min_brier_skill: 0.0
+  min_buy_hit_rate: 0.38
+  hit_rate_since: 2018-01-01

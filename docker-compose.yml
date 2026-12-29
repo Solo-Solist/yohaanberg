@@ -2,6 +2,7 @@
 #
 #   core   postgres, redis, migrate, api, caddy, prometheus, alertmanager, grafana
 #   batch  prefect-server, prefect-worker
+#   research  mlflow (trial registry)
 #   live   notifier (market-data gateway, reconciler etc. arrive in P4)
 #
 # There is no broker order gateway: trading is manual (R21).
@@ -213,6 +214,75 @@ services:
     depends_on:
       prefect-server: {condition: service_healthy}
 
+  # ------------------------------------------------------------------------- research
+  mlflow:
+    <<: *hardening
+    image: bharatterminal-mlflow:${BT_IMAGE_TAG:-dev}
+    build:
+      context: docker/mlflow
+    profiles: [research]
+    # The database URL holds the password: read it from the secret file into the
+    # environment at start, so it is neither in the compose file nor in the arguments.
+    # Artifacts (trial returns, hypothesis files) live on the server's volume and are
+    # served by it; clients need no storage credentials (ADR 0038: no MinIO).
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        export MLFLOW_BACKEND_STORE_URI="$$(cat /run/secrets/mlflow_db_url)" &&
+        exec mlflow server --host 0.0.0.0 --port 5000
+        --artifacts-destination /mlartifacts
+        --allowed-hosts "mlflow:5000,localhost:*,127.0.0.1:*"
+    secrets: [mlflow_db_url]
+    volumes: [mlflowdata:/mlartifacts]
+    tmpfs: [/tmp]
+    ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_MLFLOW_PORT:-5000}:5000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/health', timeout=4)"
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # Factor explorer and data-validation pages (P2-16). Read-only: the reports directory
+  # is mounted read-only and the page sets its database session to read-only.
+  research-ui:
+    <<: *app
+    image: bharatterminal-research-ui:${BT_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        GIT_SHA: ${BT_GIT_SHA:-unknown}
+        UV_EXTRAS: "--extra research-ui"
+    profiles: [research]
+    command: ["python", "-m", "bt.research_ui"]
+    environment:
+      <<: *app-env
+      BT_RESEARCH_UI_HOST: 0.0.0.0
+      BT_RUNS_ROOT: /runs
+      HOME: /tmp
+    secrets: [bt_postgres_dsn]
+    volumes: ["${BT_RUNS_ROOT:-./runs}:/runs:ro"]
+    ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_RESEARCH_UI_PORT:-8501}:8501"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4)"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
   # ----------------------------------------------------------------------------- live
   notifier:
     <<: *app
@@ -240,6 +310,8 @@ secrets:
     file: ${BT_SECRETS_DIR:-./.secrets}/bt_postgres_dsn
   prefect_db_url:
     file: ${BT_SECRETS_DIR:-./.secrets}/prefect_db_url
+  mlflow_db_url:
+    file: ${BT_SECRETS_DIR:-./.secrets}/mlflow_db_url
   grafana_admin_password:
     file: ${BT_SECRETS_DIR:-./.secrets}/grafana_admin_password
   bt_telegram_bot_token:
@@ -254,3 +326,4 @@ volumes:
   grafanadata:
   prefectdata:
   prefectworker:
+  mlflowdata:

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup fmt lint type gate test cov check up down integration dev-secrets
+.PHONY: help setup fmt lint type gate test pitfalls cov check up down integration dev-secrets
 
 help:  ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-14s %s\n", $$1, $$2}'
@@ -25,6 +25,9 @@ gate:  ## R17/R21/secrets grep gate
 test:  ## unit tests
 	uv run pytest
 
+pitfalls:  ## the backtest pitfall suite (spec 08 s7): every test marked pitfall
+	uv run pytest -m pitfall
+
 cov:  ## unit tests with the 85% coverage gate on bt/common, bt/eval, bt/costs
 	uv run pytest --cov --cov-report=term --cov-report=xml
 	uv run coverage report --include='bt/common/*,bt/eval/*,bt/costs/*' --fail-under=85
@@ -34,11 +37,11 @@ check: lint type gate cov  ## everything CI runs except integration
 dev-secrets:  ## generate throwaway local secrets into .secrets/ (never for the ops host)
 	./scripts/dev-secrets.sh
 
-up: dev-secrets  ## start the core profile and wait until healthy
-	docker compose --profile core up -d --build --wait
+up: dev-secrets  ## start the core and research profiles and wait until healthy
+	docker compose --profile core --profile research up -d --build --wait
 
 down:  ## stop everything (volumes are kept)
-	docker compose --profile core --profile batch --profile live down
+	docker compose --profile core --profile research --profile batch --profile live down
 
-integration:  ## integration tests against the running core profile
+integration:  ## integration tests against the running core and research profiles
 	uv run pytest -m integration

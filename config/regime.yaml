@@ -1,0 +1,53 @@
+# Macro regime model (spec 04 s7). Schema: bt/signals/regime_config.py.
+
+features:
+  return_weeks: 4                 # x1, log return of the broad index
+  volatility_weeks: 13            # x2, log realised volatility
+  change_weeks: 13                # x4 to x6
+  flow_weeks: 4                   # x7
+  moving_average_sessions: 200    # x8 and the rules
+
+hmm:
+  states: 3                       # the schema refuses more (spec: at most 3)
+  restarts: 20
+  first_date: 2006-01-01          # expanding window from here
+  # ASSUMPTIONS, not in the spec: weeks needed before the first fit; when to stop the
+  # EM iterations; a floor added to each state's variances (features scaled to sd 1) so
+  # that a state cannot collapse on a few weeks; the seed.
+  min_weeks: 260
+  max_iterations: 200
+  tolerance: 1.0e-4               # gain in log-likelihood
+  variance_floor: 0.01
+  seed: 5
+  # ASSUMPTION: "unstable" (spec: then the rules are used) means that a refit puts fewer
+  # than this share of the weeks both saw in the same state as the refit before, or that
+  # a state holds less than this share of the weeks.
+  min_agreement: 0.80
+  min_state_share: 0.05
+
+rules:
+  lookback_weeks: 156             # trailing 3 years
+  # ASSUMPTION: the VIX rules say nothing until this many weeks exist.
+  min_weeks: 52
+  stress_vix_percentile: 80.0
+  rebound_weeks: 8
+  rebound_return: 0.05
+  risk_on_breadth: 0.60
+
+# Diagnostic only: mean of z(x4), z(x5), z(x6), -z(x7) over trailing 5 years.
+macro_pressure:
+  lookback_weeks: 260
+  min_weeks: 104                  # ASSUMPTION
+
+momentum_guard:
+  volatility_sessions: 126
+  rebound_multiplier: 0.5
+  # ASSUMPTION: the target volatility is the median so far; until this many values exist
+  # the guard does nothing.
+  min_history_sessions: 252
+
+use:
+  stress_probability: 0.60        # above it: guidance to the portfolio section
+  min_state_weeks: 104            # 24 months before a regime may have its own estimates
+  evaluate_from: 2018-01-01
+  min_t: 2.0                      # T18; can be raised, not lowered

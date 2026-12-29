@@ -174,6 +174,7 @@ def test_q05_uses_the_last_close_before_the_session_however_old() -> None:
     assert not q.q05_prev_close(eq, eq, DAY, set()).judged
 
 
+@pytest.mark.pitfall("P9", catches=True)
 def test_q06_a_move_above_30_percent_goes_to_review() -> None:
     eq, previous = session(eq_row(DAY, 3, "66.00", "50.00"), drop=2)
     results = all_row_checks(eq, previous)

@@ -1,0 +1,11 @@
+# Point-in-time data access (spec 08 D3 and s3.3; ticket P2-03).
+#
+# A daily row is known from its `published_at`. Where the source gave none (history
+# loaded from archives), the row counts as known from this IST time on its trade date.
+# ASSUMPTION: the exchanges publish the final end-of-day files in the early evening;
+# the default decision time is 20:00 (spec 08 s3.1). An exchange not listed here must
+# carry `published_at` on every row.
+eod_known_at:
+  NSE: "19:00"
+  BSE: "19:00"
+status: ASSUMPTION

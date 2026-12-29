@@ -29,6 +29,7 @@ BT_SECRETS_DIR=/run/bt-secrets docker compose --profile core --profile batch --p
 | `postgres_password` | postgres | P0 |
 | `bt_postgres_dsn` | api, migrate, jobs | P0 |
 | `prefect_db_url` | prefect-server | P0 |
+| `mlflow_db_url` | mlflow (trial registry) | P2-08 |
 | `grafana_admin_password` | grafana | P0 |
 | `bt_telegram_bot_token` | notifier | when Telegram alerts go live |
 | `bt_kite_api_key`, `bt_kite_api_secret` | read-only broker link | P4-05 |

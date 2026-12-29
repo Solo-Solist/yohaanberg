@@ -1,0 +1,20 @@
+# Baseline, not an idea under test: registered so that its runs are on record like
+# every other backtest (ticket P2-15). Definition: config/baselines.yaml.
+hypothesis_id: H-BASE-0001
+title: "Baseline: equal weight in the index members"
+family: baselines
+author: system
+economic_rationale: "None claimed. A reference portfolio: what holding every member of the index in equal amounts earned after costs."
+universe: index_members_pit
+signal_definition: "Equal weight in the members of the index known at each rebalance that traded on the decision session; rebalanced every 21 sessions."
+horizon_days: 21
+expected_sign: positive
+primary_metric: net_return
+benchmark: none
+execution: CLOSE_NEXT
+planned_variants: {index: [NIFTY50, NIFTY500]}
+max_trials: 12
+data_period: {dev_start: 2010-01-01, dev_end: auto, vault_months: 18}
+kill_criteria: "None. A baseline is reported, never promoted."
+related_literature: []
+derived_from: null

@@ -1,0 +1,11 @@
+# Baseline portfolios (ticket P2-15): the reference portfolios every strategy report
+# shows. The build plan names them ("equal-weight, simple momentum, simple quality")
+# and gives no definition, so the numbers below are an ASSUMPTION until confirmed.
+rebalance_every_sessions: 21      # monthly, as the primary horizon (spec 04 D2)
+invested: 1.0                     # share of NAV held in the names
+decision_time_ist: "20:00"        # after the end-of-day files are known (spec 08 s3.1)
+momentum:
+  lookback_sessions: 252          # 12-1 month total return, as the IIMA WML factor
+  skip_sessions: 21
+  top_share: 0.20
+status: ASSUMPTION

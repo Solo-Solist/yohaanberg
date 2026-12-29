@@ -35,6 +35,7 @@ COMPOSE_ONLY_VARS: frozenset[str] = frozenset(
         "BT_HTTP_PORT",
         "BT_POSTGRES_PORT",
         "BT_PREFECT_PORT",
+        "BT_MLFLOW_PORT",
         "BT_IMAGE_TAG",
         "BT_GIT_SHA",
         "BT_GIT_DIRTY",
@@ -83,6 +84,12 @@ class Settings(BaseSettings):
     postgres_dsn: PostgresDsn | None = None
     redis_url: RedisDsn | None = None
 
+    # Trial registry (P2-08): the MLflow tracking server and the id logged as the
+    # researcher of every trial. Both are needed before a research process can run
+    # a backtest.
+    mlflow_tracking_uri: str | None = None
+    researcher: str | None = None
+
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
     # Dry run logs the alert instead of calling Telegram. Default on: sending needs opt-in.
@@ -90,6 +97,10 @@ class Settings(BaseSettings):
 
     api_host: str = "0.0.0.0"  # noqa: S104 - container-internal; Caddy and the VPN front it
     api_port: int = Field(default=8000, ge=1, le=65535)
+
+    # Research UI (P2-16). Loopback by default; the compose service sets the host.
+    research_ui_host: str = "127.0.0.1"
+    research_ui_port: int = Field(default=8501, ge=1, le=65535)
 
     @classmethod
     def settings_customise_sources(

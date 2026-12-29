@@ -1,0 +1,44 @@
+# Single-period optimiser (spec 07 s3). Schema: bt/portfolio/config.py. The limits come
+# from the soft column of config/risk.yaml; only what that file does not have is here.
+
+gamma_risk: 5.0
+gamma_trade: 6.0
+gamma_hold: 1.0
+
+style_overrides: {PSU: 0.10, FX: 0.10, OIL: 0.10}   # other styles: risk.yaml
+risk_cap_multiple: 1.2           # hard cap on the predicted volatility, times the target
+participation_max: 0.10          # of ADV per day
+# ASSUMPTION: a position over its cap must use this share of the day's participation to
+# come down, when the cap itself cannot be reached.
+forced_share: 0.9
+turnover_max: 0.20
+cash_buffer: 0.10
+# ASSUMPTION: the spec's 10% is there for margin shocks. A long-only book without
+# futures has none, and 10% in cash would use up its whole active-beta limit.
+cash_buffer_long_only: 0.02
+shorts_only_via_futures: false   # true: no long futures at all
+
+aim:                             # spec 07 s3.3 step 3
+  trading_rate: 0.2              # a / gamma
+
+holding:                         # cost of carrying a futures position
+  rolls_per_year: 12
+  # ASSUMPTIONS until calendar spreads and basis are measured, as fractions per roll.
+  half_calendar_spread: 0.0001
+  basis_cost: 0.0
+
+relaxation:                      # in this order, each on top of the one before
+  turnover: 2.0
+  style: 1.5
+  sector_net: 1.5
+# ASSUMPTION: in the last step ("reduce risk only") the risk term is this many times
+# stronger, or trading costs would leave the book as it is.
+reduce_only_risk_multiple: 100.0
+
+rounding:
+  min_trade_inr: 25000
+  min_trade_nav: 0.00005
+  passes: 3                      # of the lot search
+  resolves: 5
+
+solvers: [CLARABEL, SCS]         # ECOS, second in the spec, is no longer part of cvxpy

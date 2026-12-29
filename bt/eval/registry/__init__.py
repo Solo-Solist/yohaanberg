@@ -1,0 +1,52 @@
+"""Hypothesis registration and the trial registry (spec 08 D5, s5.4, s8.2)."""
+
+from bt.eval.registry.core import (
+    HypothesisClosed,
+    HypothesisFrozen,
+    InMemoryRegistry,
+    Note,
+    Provenance,
+    Registration,
+    RegistryError,
+    RegistryNotConfigured,
+    Ticket,
+    TrialBudgetExceeded,
+    TrialMatrix,
+    TrialRecord,
+    TrialRegistry,
+    UnknownHypothesis,
+    VaultAlreadyOpen,
+    active_registry,
+    set_registry,
+    summary_metrics,
+    use_registry,
+)
+from bt.eval.registry.factory import activate_registry, registry_from_settings
+from bt.eval.registry.hypothesis import DataPeriod, Hypothesis, load_hypothesis
+
+__all__ = [
+    "DataPeriod",
+    "Hypothesis",
+    "HypothesisClosed",
+    "HypothesisFrozen",
+    "InMemoryRegistry",
+    "Note",
+    "Provenance",
+    "Registration",
+    "RegistryError",
+    "RegistryNotConfigured",
+    "Ticket",
+    "TrialBudgetExceeded",
+    "TrialMatrix",
+    "TrialRecord",
+    "TrialRegistry",
+    "UnknownHypothesis",
+    "VaultAlreadyOpen",
+    "activate_registry",
+    "active_registry",
+    "load_hypothesis",
+    "registry_from_settings",
+    "set_registry",
+    "summary_metrics",
+    "use_registry",
+]

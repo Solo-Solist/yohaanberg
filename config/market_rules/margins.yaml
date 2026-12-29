@@ -1,0 +1,31 @@
+# Margin parameters of NSE Clearing, equity derivatives (spec 10 s1.5, spec 08 s3.7;
+# ticket P2-01).
+#
+# Initial margin is SPAN, computed from the daily risk-parameter file (ticket P6-07); it
+# is not in this file. These rows are the extreme loss margin (ELM) added on top, as a
+# fraction of notional value. No row exists before 2020-06-01: the registry raises there
+# instead of guessing a rate.
+
+sources:
+  NCL_CMPT44391: https://archives.nseindia.com/content/circulars/CMPT44391.pdf   # NSE Clearing 072/2020 (2020-05-15): ELM from 2020-06-01
+  NSE_FO_MARGINS: https://www.nseindia.com/static/products-services/equity-derivatives-margins   # the same rates, in force when read on 2026-12-08
+
+# `condition`: BASE for futures and short options in general; the two SHORT_OPTION rows
+# replace BASE for the options they describe. `otm_fraction`: the strike is further than
+# this from the previous close. `min_months`: residual maturity above this many months.
+extreme_loss:
+  - {id: ELM-INDEX, underlying_kind: INDEX, condition: BASE, rate: "0.02",
+     effective_from: 2020-06-01, effective_to: null, status: VERIFIED, source: NCL_CMPT44391}
+  - {id: ELM-INDEX-DEEP-OTM, underlying_kind: INDEX, condition: SHORT_OPTION_DEEP_OTM, rate: "0.03", otm_fraction: "0.10",
+     effective_from: 2020-06-01, effective_to: null, status: VERIFIED, source: NCL_CMPT44391}
+  - {id: ELM-INDEX-LONG-DATED, underlying_kind: INDEX, condition: SHORT_OPTION_LONG_DATED, rate: "0.05", min_months: 9,
+     effective_from: 2020-06-01, effective_to: null, status: VERIFIED, source: NCL_CMPT44391}
+  - {id: ELM-STOCK, underlying_kind: STOCK, condition: BASE, rate: "0.035",
+     effective_from: 2020-06-01, effective_to: null, status: VERIFIED, source: NCL_CMPT44391}
+  - {id: ELM-STOCK-DEEP-OTM, underlying_kind: STOCK, condition: SHORT_OPTION_DEEP_OTM, rate: "0.0525", otm_fraction: "0.30",
+     effective_from: 2020-06-01, effective_to: null, status: VERIFIED, source: NCL_CMPT44391}
+
+# A futures calendar spread pays ELM on `far_leg_divisor`-th of the far-month value.
+calendar_spread:
+  - {id: ELM-CALENDAR, far_leg_divisor: 3,
+     effective_from: 2020-06-01, effective_to: null, status: VERIFIED, source: NCL_CMPT44391}

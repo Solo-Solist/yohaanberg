@@ -1,0 +1,41 @@
+# Stage D of the signal: member filter, blend, neutralisation, smoothing, crowding guard
+# (spec 04 s4.6). Schema: bt/signals/config.py. Horizon weights and the smoothing
+# half-life are in horizons.yaml.
+
+# Which family each member belongs to. Families get equal weight; members of one family
+# are averaged first. The baseline needs no promotion, every other member does (T14).
+families:
+  linear: linear
+  gbdt_regression: gbdt_regression
+  gbdt_rank: gbdt_rank
+  mlp: mlp
+baseline: linear
+
+member_filter:
+  trailing_months: 24
+  min_share_of_median: 0.5
+  # ASSUMPTION, not in the spec: a member with fewer months of realised IC than this is
+  # neither judged nor counted in the median.
+  min_months: 12
+
+neutralisation:
+  sector_strength: 1.0
+  style_strength: 0.5
+  # Beside log market cap and beta, which every cross-section carries.
+  styles: [MOM_12_1, VOL_252, BP]
+  # Styles that do not exist yet: BP needs fundamentals (P1-13, P2-12). Remove it here
+  # once it is served; until then the neutralisation runs without it.
+  pending_styles: [BP]
+  # ASSUMPTION, not in the spec: half strength alone does not bound the exposure of a
+  # score that is mostly one style. Where the correlation of the score with a style is
+  # still above this, the style strength is raised until it is not.
+  max_style_exposure: 0.35
+  min_sector_names: 8
+
+# Yearly re-estimate of the horizon weights: shrunk this much towards the initial ones.
+blend_shrinkage: 0.5
+
+crowding_guard:
+  window_sessions: 15
+  cap_percentile: 90.0
+  basket_size: 30

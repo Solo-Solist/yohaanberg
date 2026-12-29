@@ -19,6 +19,11 @@ dependencies = [
     "redis>=5.2",
     "pyarrow>=18.0",
     "duckdb>=1.1",
+    "numpy>=2.1",
+    "scipy>=1.14",
+    "arch>=7.2",
+    "mlflow-skinny>=3.1",
+    "cvxpy>=1.6",
 ]
 
 [project.optional-dependencies]
@@ -26,6 +31,13 @@ dependencies = [
 s3 = ["boto3>=1.35.16"]
 # Browser TLS fingerprint for hosts that set `impersonate` in sources.yaml (P1-02).
 impersonate = ["curl_cffi>=0.7"]
+research-ui = [
+    "streamlit>=1.50",
+]
+# Tree members of the signal ensemble (P3-03). Needs the OpenMP runtime (libgomp1).
+ml = [
+    "lightgbm>=4.5",
+]
 
 [dependency-groups]
 dev = [
@@ -37,6 +49,8 @@ dev = [
     "types-pyyaml>=6.0.12",
     "pre-commit>=4.0",
     "pytest-asyncio>=0.24",
+    "streamlit>=1.50",
+    "lightgbm>=4.5",
 ]
 
 [build-system]
@@ -89,6 +103,17 @@ module = ["exchange_calendars", "pandas_market_calendars", "pandas"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# scipy ships no type information (used for Ward linkage in bt/eval/validation/overfit.py).
+module = ["scipy", "scipy.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# cvxpy's annotations do not cover its operators.
+module = ["cvxpy", "cvxpy.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[[tool.mypy.overrides]]
 # pyarrow ships no type information.
 module = ["pyarrow", "pyarrow.*"]
 ignore_missing_imports = true
@@ -99,8 +124,13 @@ addopts = "-q --strict-markers --strict-config -m 'not integration'"
 markers = [
     "integration: needs running services (docker compose --profile core)",
     "contract: checks a live external source; never run in CI by default",
+    "pitfall(id, catches=False): a test of the backtest pitfall suite (spec 08 s7); catches: it shows a broken fixture being caught",
 ]
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # Raised inside MLflow's database store with SQLAlchemy 2.1; not our code.
+    "ignore:The ``noload`` loader strategy is deprecated:sqlalchemy.exc.SADeprecationWarning",
+]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
