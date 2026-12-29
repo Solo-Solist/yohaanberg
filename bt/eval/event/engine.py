@@ -27,7 +27,7 @@ import datetime as dt
 import hashlib
 import uuid
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_FLOOR, Decimal
 from typing import Any, Protocol
@@ -201,7 +201,7 @@ class DayRecord:
     unsettled: Decimal
     costs: Decimal  # explicit costs charged today
     slip: Decimal  # spread and impact paid in fill prices today
-    state_hash: str
+    state_hash: str = ""
     stale: tuple[int, ...] = ()  # held securities with no bar today, kept at the last mark
 
 
@@ -251,6 +251,30 @@ class EventResult:
         return out
 
 
+@dataclass
+class Book:
+    """Everything that goes from one session to the next."""
+
+    ledger: Ledger
+    marks: dict[int, Decimal] = field(default_factory=dict)  # last close of each security
+    orders: list[Order] = field(default_factory=list)  # open
+
+    @classmethod
+    def opened(cls, config: EventConfig) -> Book:
+        return cls(Ledger(config.initial_cash, usable_sale_proceeds=config.usable_sale_proceeds))
+
+
+OnDay = Callable[[DayRecord, Book, TargetPortfolio | None], None]
+
+
+@dataclass(frozen=True)
+class _Given:
+    targets: Mapping[dt.date, TargetPortfolio]
+
+    def on_decision(self, ctx: Context) -> TargetPortfolio | None:
+        return self.targets.get(ctx.session)
+
+
 class EventEngine:
     def __init__(
         self,
@@ -269,8 +293,8 @@ class EventEngine:
             raise BacktestError(
                 f"the market data has sessions on days the exchange was closed: {closed[:5]}"
             )
-        self._market = market
-        self._calendar = calendar
+        self.market = market
+        self.calendar = calendar
         self._rules = rules
         self._costs = cost_model
         self._events: dict[dt.date, list[Event]] = {}
@@ -292,6 +316,7 @@ class EventEngine:
         universe_id: str = "",
         parent_trial_id: str = "",
         registry: TrialRegistry | None = None,
+        on_day: OnDay | None = None,
     ) -> EventResult:
         """Step through every session of the market data and put the run on record.
         ``decide_on`` limits the decision step to those sessions (default: every
@@ -302,8 +327,10 @@ class EventEngine:
         returns. A strategy that exposes ``params`` (a mapping of plain values) is one
         trial per distinct ``params`` and settings; one that does not is a new trial on
         every run, so that an unknown configuration is never counted as a repeat.
+        ``on_day`` is called at the end of each session with its record, the book and
+        the target decided on it; it must not change the book.
         """
-        sessions = self._market.sessions
+        sessions = self.market.sessions
         if not sessions:
             raise BacktestError("the market data has no session")
         book = registry if registry is not None else active_registry()
@@ -331,7 +358,9 @@ class EventEngine:
         )
         ENGINE_INVOCATIONS.labels(engine="event").inc()
         try:
-            result = self._run(strategy, config, decide_on)
+            # no decision whose orders could only fill after the last session
+            fills_from = dict(zip(sessions, sessions[config.delay_days :], strict=False))
+            result = self._run(strategy, config, decide_on, fills_from, on_day)
         except Exception as error:
             book.log_failure(ticket, cfg=cfg, error=error)
             raise
@@ -352,164 +381,204 @@ class EventEngine:
         result.trial_id = record.trial_id
         return result
 
-    def _run(
-        self, strategy: Strategy, config: EventConfig, decide_on: Sequence[dt.date] | None
+    def replay(
+        self,
+        targets: Mapping[dt.date, TargetPortfolio],
+        config: EventConfig,
+        on_day: OnDay | None = None,
     ) -> EventResult:
-        sessions = self._market.sessions
+        """The run that follows from decisions already on record. No trial: nothing is
+        chosen here. Only for the shadow of a paper book (``bt.live.paper``)."""
+        fills_from = {day: self.calendar.shift(day, config.delay_days) for day in targets}
+        return self._run(_Given(targets), config, list(targets), fills_from, on_day)
+
+    def _run(
+        self,
+        strategy: Strategy,
+        config: EventConfig,
+        decide_on: Sequence[dt.date] | None,
+        fills_from: Mapping[dt.date, dt.date],
+        on_day: OnDay | None,
+    ) -> EventResult:
+        sessions = self.market.sessions
         schedule = set(sessions if decide_on is None else decide_on)
         unknown = sorted(schedule - set(sessions))
         if unknown:
             raise ValueError(f"decision dates that are not sessions of the data: {unknown[:5]}")
+        book = Book.opened(config)
+        counts: Counter[str] = Counter()
+        result = EventResult(config.hypothesis_id, [], [], [])
+        chain = hashlib.sha256(hash_object(config.settings()).encode())
+
+        for session in sessions:
+            day = self.trade(book, session, config, result, counts)
+            target = None
+            # 13. decision
+            if session in schedule and session in fills_from:
+                target = strategy.on_decision(self.context(book, session, day.nav, config))
+                if target is not None:
+                    counts["decisions"] += 1
+                    counts["orders_cancelled_by_new_decision"] += len(book.orders)
+                    self.decide(book, session, fills_from[session], target, day.nav, config)
+            # 14. state
+            state = hash_object(
+                {
+                    "session": session.isoformat(),
+                    "ledger": book.ledger.state(),
+                    "orders": [
+                        [o.order_id, o.security_id, o.side.value, o.quantity] for o in book.orders
+                    ],
+                    "nav": repr(day.nav),
+                }
+            )
+            chain.update(state.encode())
+            result.days.append(replace(day, state_hash=state))
+            if on_day is not None:
+                on_day(day, book, target)
+
+        result.diagnostics = {
+            **config.settings(),
+            **dict(sorted(counts.items())),
+            "open_orders_at_end": len(book.orders),
+            "delisting_pnl": str(sum((p.pnl for p in result.payouts), ZERO)),
+            "fills": len(result.fills),
+        }
+        result.result_hash = chain.hexdigest()
+        return result
+
+    # --------------------------------------------- one session; also the paper ledger's
+
+    def trade(
+        self,
+        book: Book,
+        session: dt.date,
+        config: EventConfig,
+        result: EventResult,
+        counts: Counter[str],
+    ) -> DayRecord:
+        """Steps 2 to 12: what happens to the book until the close. Fills, corporate
+        actions and payouts are added to ``result``."""
+        ledger, marks = book.ledger, book.marks
         fill_model = FillModel(
             self._costs,
             exchange=config.exchange,
             lock_fill_fraction=config.lock_fill_fraction,
             cost_multiplier=config.cost_multiplier,
         )
-        ledger = Ledger(config.initial_cash, usable_sale_proceeds=config.usable_sale_proceeds)
-        marks: dict[int, Decimal] = {}
-        orders: list[Order] = []
-        counts: Counter[str] = Counter()
-        result = EventResult(config.hypothesis_id, [], [], [])
         multiplier = Decimal(repr(config.cost_multiplier))
-        chain = hashlib.sha256(hash_object(config.settings()).encode())
-        sequence = 0
-
-        for index, session in enumerate(sessions):
-            bars = self._market.bars(session)
-            # 2. corporate actions
-            for event in self._events.get(session, ()):
-                cum_close = marks.get(event.security_id)
-                if cum_close is None:
-                    continue
-                lag = config.dividend_payment_lag if event.ca_type in DIVIDEND_TYPES else 1
-                due = self._calendar.shift(session, lag) if lag else session
-                done = ledger.apply_action(event, cum_close, cash_due=due)
-                if done is not None:
-                    result.actions.append(done)
-                    counts["corporate_actions"] += 1
-                if event.ca_type not in DIVIDEND_TYPES and event.price_factor is not None:
-                    marks[event.security_id] = cum_close * event.price_factor
-                    orders = [self._rescale(o, event) for o in orders]
-            # 3. delistings
-            for security_id, ending in self._terminal.items():
-                if ending.last_trade_date < session and ledger.quantity(security_id):
-                    value = ending.last_close * (ONE + ending.delist_return)
-                    held = ledger.quantity(security_id)
-                    cash = ledger.delist(
-                        security_id, value, cash_due=max(session, ending.effective_date)
-                    )
-                    result.payouts.append(
-                        Payout(security_id, session, held, ending.last_close, value, cash)
-                    )
-                    counts["delistings"] += 1
-                    orders = [o for o in orders if o.security_id != security_id]
-            # 4. settlement
-            ledger.settle(session)
-
-            # 8-10. fills
-            costs_today, slip_today = ZERO, ZERO
-            sold_today: set[int] = set()
-            liquidity = self._market.liquidity(session)
-            for phase in _PHASES:
-                due_now = [
-                    o for o in orders if PHASE_OF[o.style] == phase and o.eligible_from <= session
-                ]
-                due_now.sort(key=lambda o: (o.side is Side.BUY, o.order_id))
-                for order in due_now:
-                    orders.remove(order)
-                    fill, remaining, reason = self._execute(
-                        order, session, bars, liquidity, ledger, fill_model, multiplier, sold_today
-                    )
-                    counts[f"orders_{reason.lower()}"] += 1
-                    if fill is not None:
-                        result.fills.append(fill)
-                        costs_today += fill.costs.total * multiplier
-                        slip_today += abs(fill.price - fill.reference_price) * fill.quantity
-                    if remaining and order.carry_remainder:
-                        orders.append(replace(order, quantity=remaining))
-                    elif remaining:
-                        counts["orders_cancelled_unfilled"] += 1
-
-            # 11-12. marks and the record
-            for security_id, bar in bars.items():
-                marks[security_id] = bar.close
-            stale = [sid for sid in ledger.positions if sid not in bars]
-            counts["stale_position_days"] += len(stale)
-            nav = ledger.nav({sid: float(marks[sid]) for sid in ledger.positions})
-            if nav <= 0:
-                raise BacktestError(f"NAV is not positive on {session}")
-
-            # 13. decision
-            if session in schedule and index + config.delay_days < len(sessions):
-                decision_ts = dt.datetime.combine(session, config.decision_time, tzinfo=IST)
-                context = Context(
-                    session=session,
-                    decision_ts=decision_ts,
-                    nav=nav,
-                    positions=dict(ledger.positions),
-                    closes={sid: bar.close for sid, bar in bars.items()},
-                    buying_power=ledger.buying_power(),
-                    view=None if self._portal is None else self._portal.at(decision_ts),
+        bars = self.market.bars(session)
+        # 2. corporate actions
+        for event in self._events.get(session, ()):
+            cum_close = marks.get(event.security_id)
+            if cum_close is None:
+                continue
+            lag = config.dividend_payment_lag if event.ca_type in DIVIDEND_TYPES else 1
+            due = self.calendar.shift(session, lag) if lag else session
+            done = ledger.apply_action(event, cum_close, cash_due=due)
+            if done is not None:
+                result.actions.append(done)
+                counts["corporate_actions"] += 1
+            if event.ca_type not in DIVIDEND_TYPES and event.price_factor is not None:
+                marks[event.security_id] = cum_close * event.price_factor
+                book.orders = [self._rescale(o, event) for o in book.orders]
+        # 3. delistings
+        for security_id, ending in self._terminal.items():
+            if ending.last_trade_date < session and ledger.quantity(security_id):
+                value = ending.last_close * (ONE + ending.delist_return)
+                held = ledger.quantity(security_id)
+                cash = ledger.delist(
+                    security_id, value, cash_due=max(session, ending.effective_date)
                 )
-                target = strategy.on_decision(context)
-                if target is not None:
-                    counts["decisions"] += 1
-                    counts["orders_cancelled_by_new_decision"] += len(orders)
-                    eligible = sessions[index + config.delay_days]
-                    orders = []
-                    for security_id, side, quantity in self._deltas(target, ledger, marks, nav):
-                        sequence += 1
-                        orders.append(
-                            Order(
-                                order_id=f"{session:%Y%m%d}-{sequence:06d}",
-                                security_id=security_id,
-                                side=side,
-                                quantity=quantity,
-                                style=config.exec_style,
-                                decided_on=session,
-                                eligible_from=eligible,
-                                max_participation=config.max_participation,
-                                carry_remainder=config.carry_remainder,
-                                reason="rebalance",
-                            )
-                        )
-
-            # 14. state
-            state = hash_object(
-                {
-                    "session": session.isoformat(),
-                    "ledger": ledger.state(),
-                    "orders": [
-                        [o.order_id, o.security_id, o.side.value, o.quantity] for o in orders
-                    ],
-                    "nav": repr(nav),
-                }
-            )
-            chain.update(state.encode())
-            result.days.append(
-                DayRecord(
-                    session=session,
-                    nav=nav,
-                    free=ledger.free,
-                    blocked=ledger.blocked,
-                    unsettled=ledger.unsettled,
-                    costs=costs_today,
-                    slip=slip_today,
-                    state_hash=state,
-                    stale=tuple(sorted(stale)),
+                result.payouts.append(
+                    Payout(security_id, session, held, ending.last_close, value, cash)
                 )
-            )
+                counts["delistings"] += 1
+                book.orders = [o for o in book.orders if o.security_id != security_id]
+        # 4. settlement
+        ledger.settle(session)
 
-        result.diagnostics = {
-            **config.settings(),
-            **dict(sorted(counts.items())),
-            "open_orders_at_end": len(orders),
-            "delisting_pnl": str(sum((p.pnl for p in result.payouts), ZERO)),
-            "fills": len(result.fills),
-        }
-        result.result_hash = chain.hexdigest()
-        return result
+        # 8-10. fills
+        costs_today, slip_today = ZERO, ZERO
+        sold_today: set[int] = set()
+        liquidity = self.market.liquidity(session)
+        for phase in _PHASES:
+            due_now = [
+                o for o in book.orders if PHASE_OF[o.style] == phase and o.eligible_from <= session
+            ]
+            due_now.sort(key=lambda o: (o.side is Side.BUY, o.order_id))
+            for order in due_now:
+                book.orders.remove(order)
+                fill, remaining, reason = self._execute(
+                    order, session, bars, liquidity, ledger, fill_model, multiplier, sold_today
+                )
+                counts[f"orders_{reason.lower()}"] += 1
+                if fill is not None:
+                    result.fills.append(fill)
+                    costs_today += fill.costs.total * multiplier
+                    slip_today += abs(fill.price - fill.reference_price) * fill.quantity
+                if remaining and order.carry_remainder:
+                    book.orders.append(replace(order, quantity=remaining))
+                elif remaining:
+                    counts["orders_cancelled_unfilled"] += 1
+
+        # 11-12. marks and the record
+        for security_id, bar in bars.items():
+            marks[security_id] = bar.close
+        stale = [sid for sid in ledger.positions if sid not in bars]
+        counts["stale_position_days"] += len(stale)
+        nav = ledger.nav({sid: float(marks[sid]) for sid in ledger.positions})
+        if nav <= 0:
+            raise BacktestError(f"NAV is not positive on {session}")
+        return DayRecord(
+            session=session,
+            nav=nav,
+            free=ledger.free,
+            blocked=ledger.blocked,
+            unsettled=ledger.unsettled,
+            costs=costs_today,
+            slip=slip_today,
+            stale=tuple(sorted(stale)),
+        )
+
+    def context(self, book: Book, session: dt.date, nav: float, config: EventConfig) -> Context:
+        """What a strategy sees after the close of ``session``."""
+        decision_ts = dt.datetime.combine(session, config.decision_time, tzinfo=IST)
+        return Context(
+            session=session,
+            decision_ts=decision_ts,
+            nav=nav,
+            positions=dict(sorted(book.ledger.positions.items())),
+            closes={sid: bar.close for sid, bar in self.market.bars(session).items()},
+            buying_power=book.ledger.buying_power(),
+            view=None if self._portal is None else self._portal.at(decision_ts),
+        )
+
+    def decide(
+        self,
+        book: Book,
+        session: dt.date,
+        eligible: dt.date,
+        target: TargetPortfolio,
+        nav: float,
+        config: EventConfig,
+    ) -> None:
+        """Step 13: orders towards ``target`` take the place of all open ones."""
+        deltas = self._deltas(target, book.ledger, book.marks, nav)
+        book.orders = [
+            Order(
+                order_id=f"{session:%Y%m%d}-{number:05d}",
+                security_id=security_id,
+                side=side,
+                quantity=quantity,
+                style=config.exec_style,
+                decided_on=session,
+                eligible_from=eligible,
+                max_participation=config.max_participation,
+                carry_remainder=config.carry_remainder,
+                reason="rebalance",
+            )
+            for number, (security_id, side, quantity) in enumerate(deltas, 1)
+        ]
 
     # ------------------------------------------------------------------ pieces
 
@@ -525,7 +594,7 @@ class EventEngine:
         cycle = self._rules.settlement_cycle(
             "CASH", session, t1_from=self._t1_from.get(security_id)
         )
-        return self._calendar.shift(session, cycle.value)
+        return self.calendar.shift(session, cycle.value)
 
     def _execute(
         self,

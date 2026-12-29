@@ -17,9 +17,11 @@ unsettled sale proceeds.
 from __future__ import annotations
 
 import datetime as dt
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_FLOOR, Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from bt.common.errors import BTError
 from bt.common.hashing import hash_object
@@ -100,8 +102,9 @@ class Ledger:
         return self.free + self._usable * sales
 
     def nav(self, prices: dict[int, float]) -> float:
-        """Cash after everything pending settles, plus holdings at ``prices``."""
-        held = sum(quantity * prices[sid] for sid, quantity in self.positions.items())
+        """Cash after everything pending settles, plus holdings at ``prices``. The same to
+        the last bit in whatever order the positions were opened."""
+        held = math.fsum(quantity * prices[sid] for sid, quantity in self.positions.items())
         return float(self.cash("total")) + held
 
     # ----------------------------------------------------------------------- trading
@@ -242,6 +245,23 @@ class Ledger:
             "receivables": flows(self.receivables),
             "payables": flows(self.payables),
         }
+
+    @classmethod
+    def from_state(cls, state: Mapping[str, Any], *, usable_sale_proceeds: Decimal = ONE) -> Ledger:
+        """The ledger that gave this ``state()``."""
+
+        def flows(items: list[list[Any]]) -> list[CashFlow]:
+            return [
+                CashFlow(dt.date.fromisoformat(due), Decimal(amount), kind, security_id or None)
+                for due, amount, kind, security_id in items
+            ]
+
+        ledger = cls(ONE, usable_sale_proceeds=usable_sale_proceeds)
+        ledger.free, ledger.blocked = Decimal(state["free"]), Decimal(state["blocked"])
+        ledger.positions = {int(sid): held for sid, held in state["positions"].items()}
+        ledger.receivables = flows(state["receivables"])
+        ledger.payables = flows(state["payables"])
+        return ledger
 
     def state_hash(self) -> str:
         return hash_object(self.state())

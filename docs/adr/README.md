@@ -62,3 +62,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0055](0055-p3-sizing-choices.md) | P3 portfolio choices (sizing and drawdown control) | Accepted |
 | [0056](0056-p3-var-stress-limits-choices.md) | P3 risk choices (VaR, stress scenarios, limits) | Accepted |
 | [0057](0057-p4-signal-log-choices.md) | P4 live choices (signal log) | Accepted |
+| [0058](0058-p4-paper-ledger-choices.md) | P4 live choices (paper ledger) | Accepted |

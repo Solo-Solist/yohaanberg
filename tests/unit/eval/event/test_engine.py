@@ -14,12 +14,15 @@ from bt.costs.model import CostModel
 from bt.data.adjust.delisting import Method, TerminalEvent
 from bt.data.corpactions.subject import CaType
 from bt.eval.event.engine import (
+    Book,
     Context,
+    DayRecord,
     EventConfig,
     EventEngine,
     MarketData,
     TargetPortfolio,
 )
+from bt.eval.event.ledger import CashFlow, Ledger
 from bt.eval.registry import InMemoryRegistry
 from bt.eval.vector import BacktestError, VectorCosts, Weights, vector_backtest
 from tests.conftest import CONFIG_DIR
@@ -486,6 +489,46 @@ def test_buy_and_hold_parity_through_corporate_actions(
     assert len(held.fills) == 5
     before_payout = [i for i, day in enumerate(sessions) if day < PAYOUT]
     assert gap[before_payout].max() < 1e-9
+
+
+def test_a_replay_takes_every_decision_on_record(
+    nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
+) -> None:
+    """A run leaves out a decision that could only fill after its last session. A replay
+    takes it: it replaced the open orders when it was made."""
+    data = market(nse, {1: ["100"] * 4, 2: ["50"] * 4})
+    first, last = quantities(s2=10, s1=20), quantities(s1=5)
+    _, strategy = run(nse, rules, cost_model, data, {0: first, 2: last}, delay_days=2)
+    assert [ctx.session for ctx in strategy.seen] == list(data.sessions[:2])
+
+    engine = EventEngine(data, calendar=nse, rules=rules, cost_model=cost_model)
+    seen: list[tuple[TargetPortfolio | None, list[tuple[str, int, dt.date]]]] = []
+
+    def watch(day: DayRecord, book: Book, target: TargetPortfolio | None) -> None:
+        seen.append((target, [(o.order_id, o.quantity, o.eligible_from) for o in book.orders]))
+
+    config = EventConfig(hypothesis_id=H, initial_cash=CASH, delay_days=2)
+    engine.replay({data.sessions[0]: first, data.sessions[2]: last}, config, watch)
+    fifth = nse.shift(data.sessions[3], 1)
+    bought = [("20260401-00001", 20, data.sessions[2]), ("20260401-00002", 10, data.sessions[2])]
+    sold = [("20260406-00001", 15, fifth), ("20260406-00002", 10, fifth)]
+    assert seen == [(first, bought), (None, bought), (last, sold), (None, sold)]
+
+
+def test_a_decision_sees_the_book_and_the_closes(
+    nse: TradingCalendar, rules: MarketRules, cost_model: CostModel
+) -> None:
+    data = market(nse, {1: ["100", "101"], 2: ["50", None]})
+    engine = EventEngine(data, calendar=nse, rules=rules, cost_model=cost_model)
+    ledger = Ledger(CASH)
+    ledger.positions = {2: 10, 1: 20}
+    ledger.receivables = [CashFlow(data.sessions[1], D("7"), "SALE", 1)]
+    config = EventConfig(hypothesis_id=H, initial_cash=CASH)
+    seen = engine.context(Book(ledger), data.sessions[1], 123.5, config)
+    assert (seen.session, seen.nav, seen.buying_power) == (data.sessions[1], 123.5, CASH + 7)
+    assert seen.decision_ts == at(data.sessions[1])
+    assert list(seen.positions.items()) == [(1, 20), (2, 10)]  # always in the same order
+    assert seen.closes == {1: D("101")}
 
 
 @pytest.mark.pitfall("P1")

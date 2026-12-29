@@ -104,7 +104,7 @@ def test_a_year_and_a_half_of_monthly_rebalancing_passes_every_audit(
     result = engine.run(EqualWeight(), config, decide_on=sessions[40:-1:21])
     assert len(result.fills) > 50
     assert result.diagnostics["corporate_actions"] >= 3
-    audit = audit_event_run(result, engine._market, nse, rules=rules)
+    audit = audit_event_run(result, engine.market, nse, rules=rules)
     assert audit.violations == ()
     assert 0 < audit.notes["participation"]["max"] <= 0.05
     assert audit.notes["stale_position_days"] == 0
