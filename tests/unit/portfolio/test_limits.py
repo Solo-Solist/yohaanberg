@@ -62,7 +62,7 @@ def ready(seed: int = 0, risk: RiskConfig = RISK, **changes: object) -> RiskDay:
             inputs, benchmark=weights, current=Holdings(weights * 0.97, np.zeros(N), np.zeros(1))
         )
     market = Market(
-        np.full(N, 3e-4), np.ones(N), 1.5, locked=rng.uniform(0, 0.05, N),
+        np.full(N, 3e-4), np.ones(N), 1.5, np.full(1, 5e-5), locked=rng.uniform(0, 0.05, N),
         open_interest=np.where(inputs.fno, rng.uniform(0, 1, N), 0.0),
         macro_beta={k: rng.normal(0, 0.2, N) for k in SCENARIOS.hypothetical.macro.moves},
     )  # fmt: skip
@@ -89,8 +89,8 @@ def test_leaving_the_book() -> None:
     inputs = replace(day(N, 0), adv=np.full(N, 0.1), fno=fno, band=band)
     cash, futures = np.zeros(N), np.zeros(N)
     cash[40], cash[41], futures[2] = 0.02, 0.005, -0.04
-    book = Holdings(cash, futures, np.array([0.01]))
-    market = Market(np.full(N, 4e-4), np.full(N, 0.8), 1.5, locked=locked)
+    book = Holdings(cash, futures, np.array([-0.03]))
+    market = Market(np.full(N, 4e-4), np.full(N, 0.8), 1.5, np.array([1e-4]), locked=locked)
     got = leave(inputs, book, market, RULE)
     # 10% of the volume is 1% of NAV a day
     assert (got.days[40], got.days[41], got.days[2]) == pytest.approx((2, 0.5, 4))
@@ -108,10 +108,10 @@ def test_leaving_the_book() -> None:
             for i, size, p in parts
         )  # fmt: skip
 
-    assert got.cost == pytest.approx(by_model(0.05, 4e-4))
+    assert got.cost == pytest.approx(by_model(0.05, 4e-4) + 0.03 * 1e-4)
     dry = leave(inputs, book, market, RULE, adv_multiple=0.5, spread_multiple=3.0)
     assert dry.days == pytest.approx(2 * got.days)
-    assert dry.cost == pytest.approx(by_model(0.1, 12e-4))
+    assert dry.cost == pytest.approx(by_model(0.1, 12e-4) + 0.03 * 3e-4)
     # no volume: never, but the cost stays a number
     stuck = leave(replace(inputs, adv=np.zeros(N)), book, market, RULE)
     assert np.isinf(stuck.days).sum() == 3

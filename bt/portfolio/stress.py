@@ -30,6 +30,7 @@ class Market:
     half_spread: FloatArray
     impact: FloatArray  # y of the cost model
     cost_exponent: float
+    index_half_spread: FloatArray  # per index future; without impact, as in ``Costs``
     locked: FloatArray | None = None  # ``locked_share``
     open_interest: FloatArray | None = None  # futures-equivalent, over the market-wide limit
     macro_beta: Mapping[str, FloatArray] = field(default_factory=dict)  # return per unit move
@@ -78,13 +79,14 @@ def leave(
     common = ((risk.exposures @ risk.factor_covariance) * risk.exposures).sum(axis=1)
     volatility = np.sqrt(common + risk.specific_variance)
     impact = impact_fraction(participation, volatility, market.impact, market.cost_exponent)
+    spread = size @ market.half_spread + np.abs(book.index) @ market.index_half_spread
     locked = 0.0
     if market.locked is not None and inputs.band is not None:
         locked = float((size * inputs.band * market.locked)[~inputs.fno].sum())
     return Exit(
         np.asarray(days, dtype=np.float64),
         1.0 - sold / total if total > 0 else 0.0,
-        float(size @ (spread_multiple * market.half_spread + impact)),
+        float(size @ impact + spread_multiple * spread),
         locked,
     )
 

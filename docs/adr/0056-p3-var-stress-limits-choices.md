@@ -18,7 +18,7 @@
 6. **Replay**: the book is bought on the eve and held, at today's exposures. An episode the history does not cover in full is left out and named in `missing`.
 7. **A name without a history** gets the 99th percentile shock of its sector and size. These shocks are combined as independent ones. Added up instead, 100 names of 1.6% each would lose 56% of NAV in the 56 sessions of S2; combined, 5.6%.
 8. **H1**: the specific move of twice the daily volatility goes against every F&O position at once. Names without futures lose one lower band, and what cannot be sold for three sessions is reported beside the loss.
-9. **H4** stretches the whole margin by 1.5, not the SPAN part only, because no split exists. **H5** is the cost of leaving the book. **H8** marks the shares of F&O names 3% lower and leaves the futures. **H9** takes the group that loses most.
+9. **H4** stretches the whole margin by 1.5, not the SPAN part only, because no split exists. **H5** is the cost of leaving the book, for index futures the spread only (as in the optimiser). **H8** marks the shares of F&O names 3% lower and leaves the futures. **H9** takes the group that loses most.
 10. **Liquidity VaR** = VaR + spread and impact of leaving at 10% of half the usual volume with three times the spread + band times the share of days a name closed at its lower band.
 11. Long-only: VaR, stress, sectors and styles are measured on the weights less the benchmark.
 
