@@ -58,3 +58,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0051](0051-p3-risk-model-choices.md) | P3 risk choices (risk model BT-IND1) | Accepted |
 | [0052](0052-p3-calibration-and-labels-choices.md) | P3 signal choices (seventh batch: calibration, expected returns, labels) | Accepted |
 | [0053](0053-p3-optimiser-choices.md) | P3 portfolio choices (optimiser) | Accepted |
+| [0054](0054-p3-pca-challenger-choices.md) | P3 risk choices (PCA challenger, shrinkage benchmark) | Accepted |
