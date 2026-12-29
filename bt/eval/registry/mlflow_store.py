@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import os
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +22,9 @@ from typing import Any
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+# MLflow reports its use to its makers unless this is set before the first import.
+os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
 from mlflow.entities import Metric, Run, RunTag, ViewType
 from mlflow.tracking import MlflowClient
 

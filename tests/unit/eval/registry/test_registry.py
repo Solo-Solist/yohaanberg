@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from mlflow.telemetry import get_telemetry_client
 from prometheus_client import REGISTRY
 
 from bt.common.errors import ConfigError, VaultAccessError
@@ -315,6 +316,10 @@ def test_the_mlflow_store_survives_a_new_client(mlflow_uri: tuple[str, str]) -> 
     assert found.returns_uri == logged.returns_uri
     assert reader.trial_matrix(hid).returns[:, 0] == pytest.approx(np.linspace(-0.01, 0.02, 8))
     assert reader.n_raw(hid) == 1
+
+
+def test_mlflow_does_not_report_its_use() -> None:
+    assert get_telemetry_client() is None
 
 
 def test_provenance_and_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
