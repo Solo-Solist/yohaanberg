@@ -17,6 +17,7 @@ from pydantic import TypeAdapter
 from bt.common.rules.models import Side
 from bt.common.timeutil import IST, UTC
 from bt.live.chain import Connection, verify_chain
+from bt.live.executions import override
 from bt.live.signal_log import append_signals
 from bt.live.tickets import Sheet, TicketError, issue
 from tests.integration.test_signal_log import alembic, new_database, signals
@@ -57,6 +58,7 @@ def test_the_record_is_the_sheet(conn: Connection) -> None:
         assert (row["code_git_sha"], row["data_snapshot_id"]) == ("a" * 40, "release-7")
         first, second = cursor.execute("SELECT * FROM live.tickets ORDER BY rank").fetchall()
     assert first.pop("instrument")["price"] == "3000.00"
+    assert first.pop("given_at") == row["created_at"]
     assert first == {
         "ticket_id": "E1-20310602-1-01", "book": "E1", "session": SESSION, "number": 1,
         "run_id": RUN, "current": True, "symbol": "M&M", "rank": 1, "side": "SELL",
@@ -72,13 +74,9 @@ def test_the_record_is_the_sheet(conn: Connection) -> None:
 def test_the_last_sheet_of_a_session_counts(conn: Connection) -> None:
     afternoon = replace(TODAY, tickets=(replace(SHORT, rank=1, side=Side.BUY),))
     tomorrow = replace(TODAY, session=SESSION + dt.timedelta(days=1))
-    given = [
-        give_out(conn),
-        give_out(conn, afternoon),
-        give_out(conn, tomorrow),
-        give_out(conn, book="E2"),
-    ]
-    assert given == [1, 2, 1, 1]
+    given = [give_out(conn), give_out(conn, afternoon), give_out(conn, book="E2")]
+    override(conn, "E1-20310602-2-01", "no buyers")
+    assert [*given, give_out(conn, tomorrow)] == [1, 2, 1, 1]
     query = "SELECT ticket_id FROM live.tickets WHERE current ORDER BY ticket_id"
     assert [row[0] for row in conn.execute(query)] == [
         "E1-20310602-2-01",

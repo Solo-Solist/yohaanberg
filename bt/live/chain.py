@@ -31,6 +31,8 @@ LOGS = (
     "live.paper_nav_daily",
     "live.paper_decisions",
     "live.ticket_sheets",
+    "live.fills",
+    "live.overrides",
 )
 
 _ROWS = """

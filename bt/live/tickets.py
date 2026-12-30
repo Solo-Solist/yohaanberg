@@ -312,10 +312,19 @@ def issue(
     data_snapshot_id: str,
 ) -> int:
     """Put the sheet on record and return its number within the session. It takes the place
-    of the one before it. No tickets go out while a log is broken (spec 11 s4.2)."""
+    of the one before it. No tickets go out while a log is broken (spec 11 s4.2), or while
+    nobody knows what became of the tickets of an earlier session."""
     broken = [log for log in LOGS if verify_chain(conn, log).breaks]
     if broken:
         raise TicketError(f"no tickets: {', '.join(broken)} is not what was written to it")
+    waiting = conn.execute(
+        "SELECT ticket_id FROM live.ticket_results "
+        "WHERE book = %s AND session < %s AND status = 'open' ORDER BY ticket_id",
+        [book, sheet.session],
+    ).fetchall()
+    if waiting:
+        names = ", ".join(ticket_id for (ticket_id,) in waiting)
+        raise TicketError(f"no tickets: {names} without a result")
     cells = _SHEET.dump_python(sheet, mode="json")
     row = conn.execute(
         """

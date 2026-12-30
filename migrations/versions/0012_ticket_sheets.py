@@ -45,7 +45,7 @@ def upgrade() -> None:
         CREATE VIEW live.tickets AS
         SELECT format('%s-%s-%s-%s', s.book, to_char(s.session, 'YYYYMMDD'), s.number,
                       lpad(t.rank::text, 2, '0')) AS ticket_id,
-               s.book, s.session, s.number, s.run_id,
+               s.book, s.session, s.number, s.run_id, s.created_at AS given_at,
                NOT EXISTS (SELECT FROM live.ticket_sheets AS later
                             WHERE (later.book, later.session) = (s.book, s.session)
                               AND later.number > s.number) AS current,
