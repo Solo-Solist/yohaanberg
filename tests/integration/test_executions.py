@@ -127,7 +127,7 @@ def own() -> Iterator[str]:
         yield at(dsn, clock(16))
 
 
-def run(dsn: str, *words: str, kite: Ask = lambda _: "[]") -> tuple[int, list[Alert]]:
+def run(dsn: str, *words: str, kite: Ask = lambda *_: "[]") -> tuple[int, list[Alert]]:
     sent: list[Alert] = []
     settings = Settings(_env_file=None, env="test", postgres_dsn=dsn)
     now = FixedClock(clock(16, 20))
@@ -496,7 +496,7 @@ def test_the_command_line(own: str, tmp_path: Path, capsys: pytest.CaptureFixtur
     late = TRADE | {"trade_id": "74", "quantity": 7, "fill_timestamp": "2026-06-02 15:29:59"}
     asked = []
 
-    def kite(what: Question) -> str:
+    def kite(what: Question, *names: str) -> str:
         asked.append(what)
         return json.dumps([TRADE, late])
 

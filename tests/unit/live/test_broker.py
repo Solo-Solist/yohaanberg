@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
+import subprocess
+from dataclasses import replace
 from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
@@ -12,7 +15,16 @@ import pytest
 
 from bt.common.rules.models import Side
 from bt.common.timeutil import IST
-from bt.live.broker import COMMANDS, BrokerError, ask_kite, held, trades_of_today
+from bt.live.broker import (
+    COMMANDS,
+    BrokerError,
+    Question,
+    Quote,
+    ask_kite,
+    held,
+    quotes,
+    trades_of_today,
+)
 from bt.live.executions import Trade, read_tradebook
 from tests.unit.live.test_executions import FUTURE, HEAD, SHARE
 
@@ -25,21 +37,36 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
 
 
 def test_only_these_commands_are_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    program(tmp_path, monkeypatch, 'echo "$@"')
+    program(tmp_path, monkeypatch, "printf '%s|' \"$@\"")
     assert {what: ask_kite(what) for what in COMMANDS} == {
-        "holdings": "--json portfolio holdings\n",
-        "positions": "--json portfolio positions\n",
-        "trades": "--json orders trades\n",
+        "holdings": "--json|portfolio|holdings|",
+        "positions": "--json|portfolio|positions|",
+        "trades": "--json|orders|trades|",
+        "quotes": "--json|market|quote|",
     }
+    names = ("NSE:M&M", "NFO:BAJAJ-AUTO26JUNFUT", "NSE:INDIA VIX")
+    assert ask_kite("quotes", *names) == f"--json|market|quote|{'|'.join(names)}|"
+    for odd in ("--help", "INFY", "nse:INFY", "NSE:", "NSE:INFY\n", "NSE:$HOME", ""):
+        with pytest.raises(BrokerError, match="is not the name of an instrument"):
+            ask_kite("quotes", "NSE:INFY", odd)
 
 
 def test_no_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    program(tmp_path, monkeypatch, "echo half an answer; echo 'log in again' >&2; exit 1")
-    with pytest.raises(BrokerError, match=r"^kite --json orders trades: log in again$"):
+    # with --json the program writes most errors to standard output
+    program(tmp_path, monkeypatch, "echo '{\"error\":'; echo '\"log in\"}'; echo old >&2; exit 1")
+    text = 'kite --json orders trades: old {"error": "log in"}'
+    with pytest.raises(BrokerError, match=f"^{re.escape(text)}$"):
         ask_kite("trades")
     monkeypatch.setenv("PATH", "/nowhere")
     with pytest.raises(BrokerError, match=r"kite --json orders trades: .*No such file"):
         ask_kite("trades")
+
+    def asleep(*_: object, timeout: float, **__: object) -> None:
+        raise subprocess.TimeoutExpired("kite", timeout)
+
+    monkeypatch.setattr(subprocess, "run", asleep)
+    with pytest.raises(BrokerError, match=r"^kite --json market quote: no answer in a minute$"):
+        ask_kite("quotes", "NSE:INFY")
 
 
 def holding(symbol: str, **parts: Any) -> dict[str, Any]:
@@ -121,3 +148,67 @@ def test_trades_that_are_not_understood(change: dict[str, Any]) -> None:
         trades_of_today(json.dumps([TRADE | change]))
     with pytest.raises(BrokerError, match="KeyError"):
         trades_of_today(json.dumps([{"trade_id": "71"}]))
+
+
+# https://kite.trade/docs/connect/v3/market-quotes
+QUOTE = {
+    "instrument_token": 408065, "timestamp": "2026-06-02 10:15:31",
+    "last_trade_time": "2026-06-02 10:15:30", "last_price": 1412.95, "last_quantity": 5,
+    "average_price": 1412.47, "volume": 7360198, "oi": 0,
+    "ohlc": {"open": 1396, "high": 1421.75, "low": 1395.55, "close": 1389.65},
+    "lower_circuit_limit": 1250.7, "upper_circuit_limit": 1528.6, "depth": {"buy": [], "sell": []},
+}  # fmt: skip
+# an index is not traded and has no price band
+INDEX = {
+    "instrument_token": 264969, "timestamp": "2026-06-02 10:15:29", "last_price": 14.5,
+    "ohlc": {"open": 10, "high": 14.5, "low": 10, "close": 10},
+}  # fmt: skip
+
+
+def test_quotes() -> None:
+    asked = []
+    answer = {
+        "NSE:INFY": QUOTE,
+        "NSE:INDIA VIX": INDEX,
+        "NSE:ZERO": QUOTE | {"last_price": 0},
+        "NSE:NEW": QUOTE | {"lower_circuit_limit": 0, "upper_circuit_limit": 0},
+        "NSE:NEVER": QUOTE | {"last_trade_time": None},
+    }
+
+    def ask(what: Question, *names: str) -> str:
+        asked.append((what, names))
+        return json.dumps(answer)
+
+    def at(second: int) -> dt.datetime:
+        return dt.datetime(2026, 6, 2, 10, 15, second, tzinfo=IST)
+
+    infy = Quote(D("1412.95"), D("1389.65"), at(31), at(30), (D("1250.7"), D("1528.6")), 1594)
+    assert quotes(ask, {*answer, "NSE:GONE"}) == {
+        "NSE:INFY": infy,
+        "NSE:INDIA VIX": Quote(D("14.5"), D(10), at(29), at(29), None, 1035),
+        "NSE:NEW": replace(infy, band=None),
+        "NSE:NEVER": replace(infy, traded_at=at(31)),
+    }
+    assert asked == [("quotes", tuple(sorted([*answer, "NSE:GONE"])))]
+
+
+def test_many_quotes() -> None:
+    asked = []
+
+    def ask(_: Question, *names: str) -> str:
+        asked.append(len(names))
+        return json.dumps(dict.fromkeys(names, QUOTE))
+
+    names = [f"NSE:N{i}" for i in range(1001)]
+    assert quotes(ask, names).keys() == set(names)
+    assert asked == [500, 500, 1]  # Kite answers no more at once
+    assert quotes(ask, []) == {}
+    assert len(asked) == 3
+
+
+@pytest.mark.parametrize(
+    "answer", ["", "null", "[]", '{"NSE:INFY": null}', '{"NSE:INFY": {"last_price": 1412.95}}']
+)
+def test_quotes_that_are_not_understood(answer: str) -> None:
+    with pytest.raises(BrokerError, match="quotes are not as documented"):
+        quotes(lambda *_: answer, ["NSE:INFY"])

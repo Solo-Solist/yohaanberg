@@ -34,6 +34,9 @@ LOGS = (
     "live.fills",
     "live.overrides",
     "live.recon_runs",
+    "live.money",
+    "live.nav_daily",
+    "live.alarms",
 )
 
 _ROWS = """

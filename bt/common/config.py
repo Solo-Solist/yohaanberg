@@ -6,6 +6,7 @@ fails at load time with ``<file>: <dotted.field.path>: <reason>``.
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Hashable
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
@@ -173,6 +174,8 @@ class K1SleeveIntraday(ConfigModel):
     position_mismatch_seconds: PositiveInt
     stale_quote_seconds: PositiveInt
     stale_quote_held_fraction: Fraction
+    urgent_fill_fraction: Fraction
+    urgent_fill_from: dt.time
 
 
 class K2BookIntraday(ConfigModel):

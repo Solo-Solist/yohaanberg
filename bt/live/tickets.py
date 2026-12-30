@@ -1,15 +1,17 @@
 """Trade tickets: what the trader places by hand (README R21; spec 07 s7.2, spec 11 s4.4;
-ticket P4-06).
+tickets P4-06, P4-09).
 
 ``make_sheet`` turns the plan of a day into ranked tickets with quantity, price limits,
 expected cost and reason. ``check`` says why a ticket must not be traded: when it is made,
 and again with the facts and prices of a later moment. ``issue`` puts the sheet on record;
-only then may the trader see it. Nothing here talks to a broker.
+only then may the trader see it. ``way_out`` lists the trades that make a book smaller
+after an alarm. Nothing here talks to a broker.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -96,7 +98,7 @@ class Ticket:
     low: Decimal  # no order at a price outside these two
     high: Decimal
     urgency: Urgency
-    opens: bool  # the position gets larger
+    opens: bool  # the position gets larger or changes sides
     before: float  # position in this instrument, as a share of NAV
     after: float
     cost_inr: float  # expected: charges, half the spread and impact
@@ -228,7 +230,7 @@ def _draft(day: RiskDay, move: Move, listed: Listed) -> Ticket:
         low=low,
         high=high,
         urgency="normal",
-        opens=abs(move.to) > abs(move.now),
+        opens=abs(move.to) > abs(move.now) or move.to * move.now < 0,
         before=move.now,
         after=move.to,
         cost_inr=_cost(day.inputs.costs, move) * listed.nav_inr,
@@ -297,15 +299,71 @@ def make_sheet(
     )
 
 
+# ------------------------------------------------------------------------- after an alarm
+
+
+def way_out(
+    held: Mapping[str, int],
+    goal: Mapping[str, int],
+    listed: Mapping[str, Instrument],
+    session: dt.date,
+    at: dt.datetime,
+    risk: RiskConfig,
+) -> Sheet:
+    """The trades that bring every position down to its ``goal``, or to nothing when it has
+    none. The next one is always the largest on the side with more left to trade, so that a
+    book of longs and shorts stays balanced. ``check`` and the cap on an order as a share of
+    NAV do not apply: nothing may be held back but what has no price. Shares of NAV and cost
+    are not worked out."""
+    todo = {}
+    for symbol, quantity in held.items():
+        keep = goal.get(symbol, 0) if goal.get(symbol, 0) * quantity > 0 else 0
+        if abs(keep) < abs(quantity):
+            todo[symbol] = keep - quantity
+    left_out = tuple(
+        LeftOut(symbol, Side.BUY if change > 0 else Side.SELL, abs(change), "no price")
+        for symbol, change in todo.items()
+        if symbol not in listed
+    )
+    value = {s: abs(change) * listed[s].price for s, change in todo.items() if s in listed}
+    largest = sorted(value, key=lambda symbol: -value[symbol])
+    buys, sells = ([s for s in largest if (todo[s] > 0) == buy] for buy in (True, False))
+    tickets: list[Ticket] = []
+    while buys or sells:
+        symbol = max(buys, sells, key=lambda side: sum(value[s] for s in side)).pop(0)
+        instrument, quantity = listed[symbol], abs(todo[symbol])
+        low, high = _limits(instrument, risk)
+        ticket = Ticket(
+            rank=len(tickets) + 1,
+            instrument=instrument,
+            side=Side.BUY if todo[symbol] > 0 else Side.SELL,
+            quantity=quantity,
+            orders=_orders(instrument, quantity, high, math.inf, risk) or (quantity,),
+            limit=instrument.price,
+            low=low,
+            high=high,
+            urgency="risk",
+            opens=False,
+            before=math.nan,
+            after=math.nan,
+            cost_inr=math.nan,
+            reason="",
+        )
+        tickets.append(replace(ticket, limit=start_price(ticket, instrument, risk)))
+    return Sheet(session, at, tuple(tickets), left_out, 1.0)
+
+
 # -------------------------------------------------------------------------------- record
 
 _SHEET = TypeAdapter(Sheet)
 
 
-def obstacles(conn: Connection, book: str, session: dt.date) -> list[str]:
+def obstacles(conn: Connection, book: str, session: dt.date, *, smaller: bool = False) -> list[str]:
     """Why ``book`` gets no tickets for ``session``: a log is broken (spec 11 s4.2), nobody
-    knows what became of the tickets of an earlier session, or the book is not known to agree
-    with the broker (spec 11 s4.6)."""
+    knows what became of the tickets of an earlier session, the book is not known to agree
+    with the broker (spec 11 s4.6), or an alarm has stopped it (``bt/live/alarms.py``). Only
+    the trader's own stop, K5, also holds back tickets that all make positions
+    ``smaller``."""
     broken = [log for log in LOGS if verify_chain(conn, log).breaks]
     found = [f"{log} is not what was written to it" for log in broken]
     waiting = conn.execute(
@@ -329,6 +387,10 @@ def obstacles(conn: Connection, book: str, session: dt.date) -> list[str]:
         found.append(f"differences with the broker: {differences}")
     elif traded is not None and (compared is None or compared < traded):
         found.append("not compared with the broker since the last trade")
+    stops = conn.execute(
+        "SELECT level, detail FROM live.stops WHERE book = %s ORDER BY seq", [book]
+    ).fetchall()
+    found += [f"{level}: {why}" for level, why in stops if level == "K5" or not smaller]
     return found
 
 
@@ -343,7 +405,8 @@ def issue(
 ) -> int:
     """Put the sheet on record and return its number within the session. It takes the place
     of the one before it. No tickets go out while there are ``obstacles``."""
-    if found := obstacles(conn, book, sheet.session):
+    smaller = not any(ticket.opens for ticket in sheet.tickets)
+    if found := obstacles(conn, book, sheet.session, smaller=smaller):
         raise TicketError(f"no tickets: {'; '.join(found)}")
     cells = _SHEET.dump_python(sheet, mode="json")
     row = conn.execute(

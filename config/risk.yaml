@@ -66,9 +66,11 @@ kill_ladder:                        # spec 07 s8; manual actions per README R21
     max_signal_age_minutes: 15
   k1_sleeve_intraday:
     pnl_sigma_multiple: 2.5         # sleeve P&L below -2.5 x sleeve daily sigma budget
-    position_mismatch_seconds: 60
-    stale_quote_seconds: 5
+    position_mismatch_seconds: 60   # by hand: three comparisons a day (bt.jobs.reconcile)
+    stale_quote_seconds: 30         # spec 11 s4.5; the 5 s of spec 07 are for a stream
     stale_quote_held_fraction: 0.10
+    urgent_fill_fraction: 0.30      # of the risk tickets, by value ...
+    urgent_fill_from: "15:15"       # ... from this time on
   k2_book_intraday:
     loss_nav: 0.015
     loss_daily_vol_multiple: 2.5

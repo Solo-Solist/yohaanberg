@@ -56,16 +56,18 @@ class Account:
         self.today: list[Trade] = []
         self.count = 0
 
-    def trade(self, symbol: str, side: Side, quantity: int, now: dt.datetime) -> None:
+    def trade(
+        self, symbol: str, side: Side, quantity: int, now: dt.datetime, price: str = "1500.5"
+    ) -> None:
         self.count += 1
-        self.today.append(Trade(symbol, side, quantity, D("1500.5"), now, str(self.count)))
+        self.today.append(Trade(symbol, side, quantity, D(price), now, str(self.count)))
 
     def night(self) -> None:
         for trade in self.today:
             self.carried[trade.symbol] += trade.signed
         self.today = []
 
-    def __call__(self, what: Question) -> str:
+    def __call__(self, what: Question, *names: str) -> str:
         """Shares that were carried are in the holdings, less what is sold today. The net
         positions have today's trades in shares, and all futures."""
         if what == "trades":
@@ -73,6 +75,7 @@ class Account:
                 TRADE | {
                     "trade_id": trade.ref, "tradingsymbol": trade.symbol,
                     "transaction_type": trade.side, "quantity": trade.quantity,
+                    "average_price": float(trade.price),
                     "exchange": "NFO" if trade.symbol.endswith("FUT") else "NSE",
                     "fill_timestamp": f"{trade.traded_at:%Y-%m-%d %H:%M:%S}",
                 }
@@ -333,7 +336,7 @@ def test_what_goes_on_record(conn: Connection) -> None:
 
 
 def test_no_answer_and_the_way_out(own: str, capsys: pytest.CaptureFixture[str]) -> None:
-    def asleep(_: Question) -> str:
+    def asleep(what: Question, *names: str) -> str:
         raise BrokerError("kite --json orders trades: log in again")
 
     trades(own, clock(8), Account(), "adjust", "E1", "INFY", "300", "1500", "balance")

@@ -127,7 +127,8 @@ def test_no_ticket_takes_the_book_over_a_limit(state: str, seed: int) -> None:
             assert quantity <= (instrument.largest_order or RISK.tickets.max_order_shares)
         assert ticket.low <= ticket.limit <= ticket.high
         assert {price % instrument.tick for price in (ticket.low, ticket.limit, ticket.high)} == {0}
-        assert ticket.opens == (abs(ticket.after) > abs(ticket.before))
+        larger = abs(ticket.after) > abs(ticket.before) or ticket.after * ticket.before < 0
+        assert ticket.opens == larger
         assert (ticket.after > ticket.before) == (ticket.side is BUY)
         assert ticket.reason
     if sheet.left_out:
@@ -160,6 +161,7 @@ def test_the_sizes_a_plan_is_made_with() -> None:
 def test_what_a_ticket_says() -> None:
     held = {("cash", 3): 9000, ("futures", 7): -2100, ("index", 0): -650}
     wanted = {("cash", 3): 4000, ("futures", 7): -4900, ("index", 0): -130, ("cash", 9): 5000}
+    held[("futures", 11)], wanted[("futures", 11)] = -1400, 700  # changes sides
     sheet = by_hand(wanted, held)
     got = {
         t.instrument.symbol: (t.side, t.quantity, t.orders, t.opens, t.urgency)
@@ -170,6 +172,7 @@ def test_what_a_ticket_says() -> None:
         "N8FUT": (SELL, 2800, (2800,), True, "normal"),
         "INDEXFUT": (BUY, 520, (520,), False, "normal"),
         "N10": (BUY, 5000, (5000,), True, "normal"),
+        "N12FUT": (BUY, 2100, (2100,), True, "normal"),
     }
     assert (sheet.session, sheet.made_at, sheet.left_out) == (SESSION, EVENING, ())
     assert sheet.done == pytest.approx(1)
