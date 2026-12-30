@@ -52,3 +52,13 @@ date,expected,note,source
 2026-11-10,HOLIDAY_NO_TRADE,Diwali Balipratipada,https://zerodha.com/z-connect/?p=2740
 2026-11-24,HOLIDAY_NO_TRADE,Guru Nanak Jayanti,https://zerodha.com/z-connect/?p=2740
 2026-12-25,HOLIDAY_NO_TRADE,Christmas,https://zerodha.com/z-connect/?p=2740
+2027-01-26,HOLIDAY_NO_TRADE,Republic Day,https://zerodha.com/marketintel/holiday-calendar/
+2027-03-10,HOLIDAY_NO_TRADE,Id-ul-Fitr,https://zerodha.com/marketintel/holiday-calendar/
+2027-03-22,HOLIDAY_NO_TRADE,Holi,https://zerodha.com/marketintel/holiday-calendar/
+2027-03-26,HOLIDAY_NO_TRADE,Good Friday,https://zerodha.com/marketintel/holiday-calendar/
+2027-04-14,HOLIDAY_NO_TRADE,Ambedkar Jayanti,https://zerodha.com/marketintel/holiday-calendar/
+2027-04-15,HOLIDAY_NO_TRADE,Ram Navami,https://zerodha.com/marketintel/holiday-calendar/
+2027-04-19,HOLIDAY_NO_TRADE,Mahavir Jayanti,https://zerodha.com/marketintel/holiday-calendar/
+2027-05-17,HOLIDAY_NO_TRADE,Bakri Eid,https://zerodha.com/marketintel/holiday-calendar/
+2027-06-16,HOLIDAY_NO_TRADE,Moharram,https://zerodha.com/marketintel/holiday-calendar/
+2027-10-29,MUHURAT,Diwali Laxmi Pujan (Muhurat session),https://zerodha.com/marketintel/holiday-calendar/

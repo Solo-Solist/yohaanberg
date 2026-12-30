@@ -111,5 +111,5 @@ uv run python -m bt.jobs.check_cm_bhavcopy --exchange BSE --from 2024-06-24 --to
 ## Maintaining the trading calendar
 
 - Yearly: when NSE publishes next year's holiday list, add the dates to `config/calendars/nse_holidays.csv`, add Muhurat and weekend sessions to `nse_special_sessions.csv`, and move `coverage_end` in `calendar.yaml`.
-- `tools/build_holiday_seed.py` rebuilds the 2010-2026 seed from two open-source calendars and fails on any disagreement that is not explicitly resolved.
+- `tools/build_holiday_seed.py` rebuilds the seed: 2010-2026 from two open-source calendars (it fails on any disagreement that is not explicitly resolved), 2027 from NSE's circular (`PUBLISHED` in the script; add the next year there too).
 - After the P1 backfill, bhavcopy presence is the truth and the seed is only a forward-looking list.

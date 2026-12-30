@@ -40,16 +40,16 @@ def _known_days() -> list[tuple[dt.date, SessionType, str]]:
 
 
 @pytest.mark.parametrize(("day", "expected", "note"), _known_days())
-def test_known_days_2010_2026(
+def test_known_days_2010_2027(
     nse: TradingCalendar, day: dt.date, expected: SessionType, note: str
 ) -> None:
     assert nse.session_type(day) is expected, note
 
 
-def test_fixture_covers_two_full_published_years(nse: TradingCalendar) -> None:
-    """Every weekday closure in the seed for 2025 and 2026 is in the published lists."""
+def test_fixture_covers_three_full_published_years(nse: TradingCalendar) -> None:
+    """Every weekday closure in the seed for 2025 to 2027 is in the published lists."""
     known = {d for d, kind, _ in _known_days() if kind is not SessionType.REGULAR}
-    for year in (2025, 2026):
+    for year in (2025, 2026, 2027):
         day = D(year, 1, 1)
         while day.year == year:
             if day.weekday() < 5 and not nse.is_regular_session(day):
@@ -65,23 +65,23 @@ def test_weekends_closed_unless_special(nse: TradingCalendar) -> None:
 
 
 def test_session_counts_per_year_are_plausible(nse: TradingCalendar) -> None:
-    for year in range(2010, 2027):
+    for year in range(2010, 2028):
         n = nse.count_sessions(D(year, 1, 1), D(year, 12, 31))
         assert 242 <= n <= 256, (year, n)
 
 
 def test_no_silent_extrapolation_outside_coverage(nse: TradingCalendar) -> None:
-    for day in (D(2009, 12, 31), D(2027, 1, 1)):
+    for day in (D(2009, 12, 31), D(2028, 1, 1)):
         with pytest.raises(CalendarRangeError):
             nse.session_type(day)
         with pytest.raises(CalendarRangeError):
             nse.is_session(day)
     with pytest.raises(CalendarRangeError):
-        nse.next_session(D(2026, 12, 31))
+        nse.next_session(D(2027, 12, 31))
     with pytest.raises(CalendarRangeError):
         nse.previous_session(D(2010, 1, 1))
     with pytest.raises(CalendarRangeError):
-        nse.shift(D(2026, 12, 30), 5)
+        nse.shift(D(2027, 12, 30), 5)
     with pytest.raises(CalendarRangeError):
         nse.shift(D(2010, 1, 4), -1)
     with pytest.raises(CalendarRangeError):
@@ -133,7 +133,7 @@ def test_shift_is_invertible(nse: TradingCalendar) -> None:
 
 def test_day_rows_for_ref_trading_calendar(nse: TradingCalendar) -> None:
     rows = list(nse.days())
-    assert len(rows) == (D(2026, 12, 31) - D(2010, 1, 1)).days + 1
+    assert len(rows) == (D(2027, 12, 31) - D(2010, 1, 1)).days + 1
     assert rows[0].session_date == D(2010, 1, 1)
     muhurat = nse.day(D(2025, 10, 21))
     assert (muhurat.session_type, muhurat.evidence) == (SessionType.MUHURAT, Evidence.CIRCULAR)
@@ -144,6 +144,7 @@ def test_day_rows_for_ref_trading_calendar(nse: TradingCalendar) -> None:
         Evidence.HOLIDAY_MASTER,
         False,
     )
+    assert nse.day(D(2027, 1, 26)).evidence is Evidence.CIRCULAR
 
 
 def test_bse_alias_and_unknown_exchange() -> None:
@@ -288,9 +289,9 @@ def test_rules_never_extrapolate(expiry_calendar: ExpiryCalendar) -> None:
     with pytest.raises(NoExpiryRuleError, match="unknown exchange"):
         expiry_calendar.expiries("MCX", "GOLD", D(2026, 1, 1), D(2026, 1, 31))
     with pytest.raises(CalendarRangeError):
-        expiry_calendar.expiries("NSE", "NIFTY", D(2026, 12, 1), D(2027, 1, 31))
+        expiry_calendar.expiries("NSE", "NIFTY", D(2027, 12, 1), D(2028, 1, 31))
     with pytest.raises(NoExpiryRuleError, match="no MONTHLY expiry"):
-        expiry_calendar.next_expiry("NSE", "NIFTY", D(2026, 12, 30), Cycle.MONTHLY)
+        expiry_calendar.next_expiry("NSE", "NIFTY", D(2027, 12, 29), Cycle.MONTHLY)
 
 
 def test_observed_expiries_override_rules(nse: TradingCalendar) -> None:

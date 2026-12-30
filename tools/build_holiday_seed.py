@@ -8,7 +8,8 @@ Run (the two libraries are deliberately NOT project dependencies):
 Method: take weekday closures 2010-2026 from exchange_calendars (XBOM) and from
 pandas_market_calendars (NSE). Where both agree the date is written as a holiday.
 Disagreements must be listed in RESOLVED below with a primary/secondary source,
-otherwise the script fails. Muhurat and weekend sessions live in
+otherwise the script fails. The libraries follow the exchange's list with a delay, so a
+newer year is copied from the circular into PUBLISHED. Muhurat and weekend sessions live in
 nse_special_sessions.csv, which is maintained by hand with a source per row.
 
 The seed is evidence class HOLIDAY_MASTER. Ticket P1-20 reconciles it against
@@ -42,6 +43,21 @@ RESOLVED: dict[dt.date, tuple[bool, str]] = {
         "https://www.businesstoday.in/markets/stocks/story/stock-markets-closed-for-muharram-on-november-15-not-14-43430-2013-11-13",
     ),
 }
+
+# Weekday closures after END, from the exchange's own circular.
+CIRCULAR = "https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf"
+PUBLISHED = (
+    dt.date(2027, 1, 26),
+    dt.date(2027, 3, 10),
+    dt.date(2027, 3, 22),
+    dt.date(2027, 3, 26),
+    dt.date(2027, 4, 14),
+    dt.date(2027, 4, 15),
+    dt.date(2027, 4, 19),
+    dt.date(2027, 5, 17),
+    dt.date(2027, 6, 16),
+    dt.date(2027, 10, 29),
+)
 
 
 def main() -> int:
@@ -79,7 +95,9 @@ def main() -> int:
         w.writerow(["holiday_date", "evidence", "source"])
         for d, source in rows:
             w.writerow([d.isoformat(), "HOLIDAY_MASTER", source])
-    print(f"wrote {len(rows)} weekday closures to {OUT}")
+        for d in PUBLISHED:
+            w.writerow([d.isoformat(), "CIRCULAR", CIRCULAR])
+    print(f"wrote {len(rows) + len(PUBLISHED)} weekday closures to {OUT}")
     return 0
 
 

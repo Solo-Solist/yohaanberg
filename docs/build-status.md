@@ -9,7 +9,7 @@ Plan: `docs/spec/14-build-plan.md`. Decisions: `docs/spec/00-README.md` and `doc
 | P0-01 Repo skeleton | Done | `uv run pytest` and `uv run mypy` pass |
 | P0-02 CI pipeline | Done | `.github/workflows/ci.yml`; every grep-gate rule has a failing fixture in `tests/unit/test_grep_gate.py` |
 | P0-03 Settings and config | Done | `tests/unit/test_config.py`: 10 invalid-config cases each fail with file and field path |
-| P0-04 Time and calendars | Done | `tests/unit/test_calendars.py`: 53 known days 2010-2026, Thursday to Tuesday switch on 2025-09-01, holiday shifts |
+| P0-04 Time and calendars | Done | `tests/unit/test_calendars.py`: 63 known days 2010-2027 (2027 from NSE's circular of 2026-12-22), Thursday to Tuesday switch on 2025-09-01, holiday shifts |
 | P0-05 Run manifest | Done | `test_two_identical_runs_give_identical_manifests_and_outputs` |
 | P0-06 Compose skeleton | Done | `docker compose --profile core up --wait` healthy; `tests/integration/test_core_stack.py` |
 | P0-07 Secrets | Done except the real key | Round trip tested with a throwaway age key; `scripts/scan-image.sh` passes. The real age key and `secrets.enc.yaml` need the user (see `docs/secrets.md`) |

@@ -26,6 +26,6 @@
 - `horizons.yaml: blend_manual_mode` spreads the weight freed by R21's "5d sleeve weight 0.1" pro-rata over 21d and 63d. This is an assumption; confirm before P3-05.
 - Spec 07 D4 says a 15% tracking-error cap for the long-only variant while the limits table in 07 s6.1 says 6% target / 8% hard. `risk.yaml` follows the table (README R7 points to it).
 - `risk.yaml: book_mode` is `neutral` (the spec default). Long-short versus long-only is an open user decision.
-- Calendar coverage ends 2026-12-31. Extend when NSE publishes the 2027 holiday list.
+- Calendar coverage ends 2027-12-31. 2027 comes from NSE circular NSE/CMTR/78111 of 2026-12-22 (evidence CIRCULAR); extend when the 2028 list is out.
 - Expiry rules marked UNVERIFIED in `config/calendars/expiry_rules.yaml` (pre-September-2025 Thursday rules, Nifty weekly start date) are replaced by observed data in P1-07.
 - Session open and close times, including Muhurat timings, belong to MarketRules (P2-01).
