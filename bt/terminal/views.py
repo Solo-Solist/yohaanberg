@@ -14,6 +14,9 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+import httpx2 as httpx
+from pydantic import AnyHttpUrl
+
 from bt.common.metrics import git_sha
 from bt.common.numbers import grouped, percent
 from bt.common.settings import Settings
@@ -21,7 +24,7 @@ from bt.common.timeutil import ist_date, ist_datetime, to_ist
 from bt.jobs.alarms import Desk
 from bt.jobs.signals import KINDS
 from bt.live import nav, plans, schedule
-from bt.live.alarms import STEPS, Do
+from bt.live.alarms import STEPS, STOPS, Do
 from bt.live.broker import Ask
 from bt.live.chain import LOGS, Connection
 from bt.live.executions import REPLACED
@@ -183,7 +186,11 @@ def _day_curve(at: Context) -> dict[str, Any] | None:
     points = data.minutes(at.conn, at.book, at.day)
     if len(points) < 2:
         return None
-    limits = {row["level"]: row["limit"] for row in at.seen.readings if row["measure"] == "loss"}
+    limits = {
+        row["level"]: row["limit"]
+        for row in at.seen.readings
+        if row["measure"] == "loss" and row["do"] in STOPS
+    }
     times = [f"{to_ist(row['at']):%H:%M}" for row in points]
     return {
         "form": "percent",
@@ -567,22 +574,40 @@ def _at_the_broker(at: Context) -> Sequence[Check]:
     )
 
 
-def _room(folder: Path) -> float:
+def room(folder: Path) -> float:
     """The free share of the disk that ``folder`` is on, or will be."""
     there = next(path for path in (folder, *folder.parents) if path.exists())
     disk = shutil.disk_usage(there)
     return disk.free / disk.total
 
 
+def _monitoring(url: AnyHttpUrl | None) -> tuple[bool | None, str]:
+    """Whether Prometheus and all it asks are at work, and with them whoever passes its messages
+    on."""
+    if url is None:
+        return None, "not set up here"
+    try:
+        found = httpx.get(
+            f"{url}api/v1/query", params={"query": "up"}, timeout=2.0, trust_env=False
+        )
+        up = {row["metric"]["job"]: row["value"][1] for row in found.json()["data"]["result"]}
+    except (httpx.HTTPError, ValueError, KeyError) as error:
+        return False, f"no answer from Prometheus ({type(error).__name__})"
+    if silent := sorted(job for job, value in up.items() if value != "1"):
+        return False, f"no answer from {', '.join(silent)}"
+    return True, f"{', '.join(sorted(up))} answer"
+
+
 def _set_up(at: Context) -> Sequence[Check]:
     kite, end = shutil.which("kite"), at.desk.calendar.coverage_end
     folders = (at.settings.lake_root, at.settings.raw_root, at.settings.anchor_root)
-    room, folder = min((_room(folder), folder) for folder in folders)
+    free, folder = min((room(folder), folder) for folder in folders)
     telegram = bool(at.settings.telegram_bot_token and at.settings.telegram_chat_id)
     revision = data.rows(at.conn, "SELECT version_num FROM alembic_version")[0]["version_num"]
     messages = "messages go out" if telegram else "no bot is set up"
     if telegram and at.settings.telegram_dry_run:
         messages = "messages are only written to the log (BT_TELEGRAM_DRY_RUN)"
+    watched, by_whom = _monitoring(at.settings.prometheus_url)
     return (
         Check(
             "Kite on this machine",
@@ -597,6 +622,18 @@ def _set_up(at: Context) -> Sequence[Check]:
             "set BT_TELEGRAM_BOT_TOKEN and BT_TELEGRAM_CHAT_ID",
         ),
         Check(
+            "Monitoring",
+            watched,
+            by_whom,
+            "Prometheus tells when the schedule hangs or the disk fills up; docker compose ps",
+        ),
+        Check(
+            "When this machine is off",
+            None,
+            "a service outside tells it" if at.settings.alive_url else "nobody tells it",
+            "BT_ALIVE_URL is the address of that service",
+        ),
+        Check(
             "Login",
             None,
             "a code from the phone every morning"
@@ -606,8 +643,8 @@ def _set_up(at: Context) -> Sequence[Check]:
         ),
         Check(
             "Room on the disk",
-            room >= ROOM,
-            f"{room:.0%} free for {folder}",
+            free >= ROOM,
+            f"{free:.0%} free for {folder}",
             f"at least {ROOM:.0%} should be",
         ),
         Check(

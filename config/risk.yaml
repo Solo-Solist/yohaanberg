@@ -61,6 +61,7 @@ tickets:                            # README R21, spec 07 s7.2, spec 11 s4.4; an
   max_order_shares: 100000          # Kite refuses larger orders in shares when the depth is thin
 
 kill_ladder:                        # spec 07 s8; manual actions per README R21
+  warning_loss_nav: 0.010           # spec 11 s8.2: a day this bad is told (P2), nothing stops
   k0_ticket:
     max_price_deviation: 0.03       # ticket reference price vs last price
     max_signal_age_minutes: 15

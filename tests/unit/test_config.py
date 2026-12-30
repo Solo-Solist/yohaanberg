@@ -98,6 +98,11 @@ def test_hash_ignores_formatting_but_not_values(cfg_dir: Path) -> None:
             "k3_drawdown must trigger before k4_drawdown",
         ),
         (
+            "risk.yaml",
+            lambda d: d["kill_ladder"].update(warning_loss_nav=0.015),
+            "the warning must come before k2_book_intraday",
+        ),
+        (
             "horizons.yaml",
             lambda d: d["blend_initial"].update({5: 0.3}),
             "horizons.yaml: <root>: Value error, blend_initial weights must sum to 1",

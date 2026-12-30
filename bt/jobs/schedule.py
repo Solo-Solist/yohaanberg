@@ -33,7 +33,7 @@ from bt.data.store.release import latest_release
 from bt.jobs import WAIT
 from bt.live import schedule
 from bt.live.chain import Connection
-from bt.live.notifier import Alert, Outcome, Severity, send_alert
+from bt.live.notifier import Alert, Outcome, Severity, send_alert, sign_of_life
 from bt.live.schedule import DONE, TOLD, Run, Step, minute
 
 STOPPED = 124  # exit code of a job that took too long
@@ -130,13 +130,17 @@ class Program:
     clock: Clock
     run: Start
     send: Callable[[Alert], bool]  # whether it went out
+    outside: Callable[[bool], object]  # whether all is well
     gap: str = ""  # nobody knows of it yet
+    heard: bool = True  # nothing waits for a message that did not go out
 
     def alive(self) -> None:
         schedule.alive(self.conn, self.clock.now())
+        self.outside(self.heard)
 
     def say(self, severity: Severity, title: str, body: str) -> bool:
-        return self.send(Alert("schedule", severity, title, body, "schedule"))
+        self.heard = self.send(Alert("schedule", severity, title, body, "schedule"))
+        return self.heard
 
     def look(self) -> None:
         """Start what is due, one after another, and tell what is not as it should be."""
@@ -198,6 +202,7 @@ class Program:
             if step.run.code == DONE:
                 done.append(step.arguments)
         if not wrong and not self.gap:
+            self.heard = True
             return
         title = self.gap or f"{len(wrong)} jobs are not done"
         if not self.gap and len(wrong) == 1:
@@ -222,6 +227,7 @@ def main(
     clock: Clock | None = None,
     run: Start = child,
     sleep: Callable[[float], object] = time.sleep,
+    outside: Callable[..., object] = sign_of_life,
 ) -> int:
     argparse.ArgumentParser(prog="python -m bt.jobs.schedule").parse_args(argv)
     settings = settings or get_settings()
@@ -237,6 +243,9 @@ def main(
             log.exception("nobody_was_told", title=alert.title)
             return False
 
+    def knock(well: bool) -> None:
+        outside(settings, well=well)
+
     def wait() -> None:
         now = clock.now()
         sleep(MINUTE - now.second - now.microsecond / 1e6)
@@ -247,7 +256,7 @@ def main(
             with psycopg.connect(str(settings.postgres_dsn), autocommit=True) as conn:
                 if not evening.alone(conn, "bt.schedule"):
                     raise ScheduleError("another schedule is at work with this database")
-                program = Program(conn, settings, clock, run, out)
+                program = Program(conn, settings, clock, run, out, knock)
                 while True:
                     program.look()
                     down = told = None

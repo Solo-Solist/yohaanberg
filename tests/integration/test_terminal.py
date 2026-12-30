@@ -351,9 +351,9 @@ def test_the_day(shared: str, day: Market) -> None:
     assert page.row("INFY", "-1,20,000") == ["INFY", "-1,20,000", "M&M", "+30,000"]
     levels = [row for row in page.rows if row and row[0][:1] == "K"]
     assert levels == [
+        ["K0", "lost today", "0.90%", "1.00%", "90%", "a message, nothing stops"],
         ["K1", "lost today", "0.90%", "1.26%", "71%", "no position gets larger"],
         ["K2", "lost today", "0.90%", "1.50%", "60%", "no position gets larger"],
-        ["K3", "below the highest close", "0.90%", "10.00%", "9%", "cut every position by half"],
     ]
     [chart] = map(json.loads, page.charts)
     assert chart == {
@@ -870,6 +870,7 @@ def test_a_stop_and_the_way_on(shared: str, others: Mapping[str, Market]) -> Non
     assert page.row("K2", "lost today") == [
         "K2", "lost today", "1.60%", "1.50%", "107% reached", "no position gets larger",
     ]  # fmt: skip
+    assert page.row("K3")[-1] == "cut every position by half"
     # this level has no goal to cut the book to, and every page has told why there is no ticket
     assert [form.fields for form in page.forms if form.action.endswith("left")] == [{"all": "yes"}]
     assert f"K2: {why}" not in desk.open("/HALT/RECON").text

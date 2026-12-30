@@ -4,7 +4,15 @@ route:
   group_by: [alertname, dependency]
   group_wait: 10s
   group_interval: 1m
-  repeat_interval: 1h
+  repeat_interval: 30m            # P1, as often as the schedule repeats its own
+  routes:
+    - matchers: ['severity !~ "P1"']
+      repeat_interval: 24h
+
+inhibit_rules:
+  # Without the database nobody knows when the schedule was last alive.
+  - source_matchers: [alertname="BtDependencyDown", dependency="postgres"]
+    target_matchers: [alertname="BtScheduleSilent"]
 
 receivers:
   - name: bt-notifier

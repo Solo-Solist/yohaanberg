@@ -180,6 +180,17 @@ LEVELS = {
         [],
         {"INFY26JUNFUT": 0.021},
     ),
+    "K0 loss": Level(
+        "K0, a bad day, nothing stops yet",
+        [
+            "1.04% of NAV lost today, level 1.00%",
+            "Rs 98,96,000, today -1,04,000 (-1.04%), 1.04% below the highest close",
+            "lost most today: INFY -1,04,000",
+        ],
+        "loss",
+        [],
+        {"INFY": -26 / 1500},
+    ),
     "K1 loss": Level(
         "K1, stop, no position may get larger",
         [
@@ -296,7 +307,8 @@ LEVELS = {
 
 @pytest.mark.parametrize("name", LEVELS)
 def test_each_level_sends_a_message_with_what_to_do(shared: str, name: str) -> None:
-    """Acceptance (build plan P4-09): each threshold is a P1 alert with a list of actions."""
+    """Acceptance (build plan P4-09): each threshold is a P1 alert with a list of actions. Only
+    the warning of a bad day is a P2 (P4-14)."""
     level, book = LEVELS[name], name.replace(" ", "")
     kite = begin(shared, book)
     past(shared, book, level.past or {}, level.var)
@@ -306,7 +318,8 @@ def test_each_level_sends_a_message_with_what_to_do(shared: str, name: str) -> N
         assert alarms(shared, clock(9, 45), kite, "watch", book) == (0, [])
     kite.move(**level.move)
     code, (alert,) = alarms(shared, clock(*level.minute), kite, "watch", book)
-    assert (code, alert.key, alert.severity) == (1, f"alarm:{book}:{level.do}", Severity.P1)
+    severity = Severity.P2 if name == "K0 loss" else Severity.P1
+    assert (code, alert.key, alert.severity) == (1, f"alarm:{book}:{level.do}", severity)
     assert alert.title == f"{book}: {level.title}"
     steps = [step.format(book=book) for step in STEPS[level.do][1]]  # type: ignore[index]
     steps = [f"{i}. {step}" for i, step in enumerate(steps, start=1)]
@@ -867,7 +880,7 @@ def test_trades_of_the_day(shared: str, capsys: pytest.CaptureFixture[str]) -> N
     assert {"NSE:INDIA VIX", "BSE:SENSEX", "NSE:NIFTY 50"} < prices.keys()
     assert [(row["level"], row["measure"]) for row in readings] == [
         ("K4", "drawdown"), ("K3", "drawdown"), ("K2", "loss"), ("K2", "INDIA VIX"),
-        ("K2", "NIFTY 50"), ("K2", "SENSEX"), ("K1", "loss"),
+        ("K2", "NIFTY 50"), ("K2", "SENSEX"), ("K1", "loss"), ("K0", "loss"),
     ]  # fmt: skip
     assert (readings[1]["value"], readings[1]["limit"]) == (drawdown, 0.10)
     assert reached == []

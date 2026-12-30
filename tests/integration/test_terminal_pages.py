@@ -4,8 +4,11 @@ forms are in ``test_terminal``."""
 from __future__ import annotations
 
 import datetime as dt
+import json
+import threading
 from dataclasses import replace
 from decimal import Decimal as D
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from uuid import UUID
 
@@ -212,7 +215,7 @@ def test_gains_and_losses_of_the_day(shared: str) -> None:
     assert len(page.charts) == 1
     page = desk.open("/MIX/RISK")
     lost = [row[2:5] for row in page.rows if row[1:2] == ["lost today"]]
-    assert lost == [["1.20% gained", "1.50%", "0%"], ["1.20% gained", "1.26%", "0%"]]
+    assert lost == [["1.20% gained", level, "0%"] for level in ("1.50%", "1.26%", "1.00%")]
     assert page.row("move of INDIA VIX since yesterday")[2:5] == ["no price", "40.00%", ""]
 
 
@@ -582,6 +585,50 @@ def test_health_of_what_ran_long_ago(shared: str) -> None:
         "look at it", "messages are only written to the log (BT_TELEGRAM_DRY_RUN)",
     ]  # fmt: skip
     assert state("Telegram", **bot, telegram_dry_run="false") == ["good", "messages go out"]
+
+
+def test_health_of_the_monitoring(shared: str) -> None:
+    def state(name: str = "Monitoring", **more: str) -> list[str]:
+        return Terminal(shared, Market(), CLOSED, **more).open("/OLD/HLTH").row(name)[1:3]
+
+    class Prometheus(BaseHTTPRequestHandler):
+        answer = ""
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            right = self.path == "/api/v1/query?query=up"
+            self.wfile.write(self.answer.encode() if right else b"{}")
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    def up(**jobs: str) -> str:
+        found = [{"metric": {"job": job}, "value": [1.5, value]} for job, value in jobs.items()]
+        return json.dumps({"status": "success", "data": {"result": found}})
+
+    assert state() == ["", "not set up here"]
+    with ThreadingHTTPServer(("127.0.0.1", 0), Prometheus) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        for answer, good, text in (
+            (up(notifier="1", api="1"), "good", "api, notifier answer"),
+            (
+                up(prometheus="1", notifier="0", api="0"),
+                "look at it",
+                "no answer from api, notifier",
+            ),
+            ("<html>", "look at it", "no answer from Prometheus (JSONDecodeError)"),
+            ('{"status": "error"}', "look at it", "no answer from Prometheus (KeyError)"),
+        ):
+            Prometheus.answer = answer
+            assert state(prometheus_url=url) == [good, text]
+        server.shutdown()
+    text = "no answer from Prometheus (ConnectError)"
+    assert state(prometheus_url=url) == ["look at it", text]
+    name = "When this machine is off"
+    assert state(name) == ["", "nobody tells it"]
+    assert state(name, alive_url="https://hc-ping.com/x") == ["", "a service outside tells it"]
 
 
 def test_health_of_the_evening(shared: str) -> None:

@@ -74,6 +74,20 @@ def test_the_first_weights_come_with_the_twelfth_finished_label(
     assert embargo[5] < embargo[21] < embargo[63]
 
 
+def test_the_monthly_ics_are_those_that_are_known(signals: Signals) -> None:
+    assert signals.history.keys() == {5, 21, 63}
+    for horizon, (factors, score) in signals.history.items():
+        assert factors.factors == tuple(sorted(CORE))
+        assert score.factors == ("the score",)
+        assert factors.known_on == score.known_on
+        assert factors.known_on[-1] <= signals.sessions[-1]
+        assert np.isfinite(factors.ic[-1]).sum() == 8  # a beta needs three years of prices
+        # what the weights make of them can only be judged from the first weights on
+        first = signals.fits[horizon][0].as_of
+        judged = np.isfinite(score.ic[:, 0])
+        assert judged.tolist() == [day >= first for day in score.decided_on]
+
+
 def test_only_the_factors_that_were_asked_for_get_a_weight(signals: Signals) -> None:
     assert set(signals.factors) == set(CORE)
     for fits in signals.fits.values():

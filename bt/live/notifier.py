@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -142,8 +143,12 @@ class TelegramNotifier:
         return True
 
 
+unsent: list[str] = []  # titles of the alerts of this process that did not go out
+
+
 def send_alert(alert: Alert, settings: Settings) -> Outcome:
-    """One alert from a batch job; logged only in a dry run."""
+    """One alert from a job; logged only in a dry run. One that does not go out makes a failure
+    of the job (``bt/jobs/__main__.py``), so that the schedule starts it again."""
 
     async def send() -> Outcome:
         async with httpx.AsyncClient() as client:
@@ -155,7 +160,27 @@ def send_alert(alert: Alert, settings: Settings) -> Outcome:
             )
             return await notifier.send(alert)
 
-    return asyncio.run(send())
+    outcome = asyncio.run(send())
+    if outcome is Outcome.FAILED:
+        unsent.append(alert.title)
+    return outcome
+
+
+def sign_of_life(settings: Settings, *, well: bool) -> None:
+    """Tell the service outside that the schedule runs, or that nobody hears of what is wrong.
+    Nothing about a book goes there. In a thread, because it must not hold up a job."""
+    url = settings.alive_url
+    if not url:
+        return
+
+    def knock(address: str) -> None:
+        try:
+            httpx.get(address, timeout=10.0).raise_for_status()
+        except httpx.HTTPError as error:  # its text has the address
+            log.warning("nobody_outside_heard", error_type=type(error).__name__)
+
+    address = url.get_secret_value() + ("" if well else "/fail")
+    threading.Thread(target=knock, args=[address], daemon=True).start()
 
 
 # ---------------------------------------------------------------- Alertmanager webhook
@@ -193,10 +218,11 @@ def from_alertmanager(item: AmAlert) -> Alert:
     severity = Severity(raw) if raw in Severity.__members__ else Severity.P1
     prefix = "RESOLVED: " if item.status == "resolved" else ""
     title = prefix + item.annotations.get("summary", name)
-    body_parts = [item.annotations.get("description", "")]
-    action = item.annotations.get("action")
-    if action and item.status == "firing":
-        body_parts.append(f"Action: {action}")
+    body_parts = []
+    if item.status == "firing":  # neither of them is true any more when it is over
+        body_parts = [item.annotations.get("description")]
+        if action := item.annotations.get("action"):
+            body_parts.append(f"Action: {action}")
     key = f"{item.fingerprint or name}:{item.status}"
     return Alert(
         key=key,

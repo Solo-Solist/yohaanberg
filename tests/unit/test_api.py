@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import re
+import shutil
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -89,9 +93,14 @@ async def test_default_checks_report_unreachable_services_as_exceptions() -> Non
         await redis_check(settings)()
 
 
-def test_metrics_endpoint_exposes_build_and_dependency_metrics() -> None:
-    client = TestClient(create_app(_settings(), dep_checks={"postgres": _ok}))
+def test_metrics_endpoint_exposes_build_and_dependency_metrics(tmp_path: Path) -> None:
+    folders = {f"{name}_root": tmp_path / name for name in ("lake", "raw", "anchor")}
+    client = TestClient(create_app(_settings(**folders), dep_checks={"postgres": _ok}))
     client.get("/api/v1/health/deps")
     text = client.get("/metrics/").text
+    free = dict(re.findall(r'^bt_disk_free_ratio\{folder="(\w+)"\} (\S+)$', text, re.MULTILINE))
+    assert free.keys() == {"lake", "raw", "anchor"}
+    disk = shutil.disk_usage(tmp_path)
+    assert all(abs(float(share) - disk.free / disk.total) < 0.01 for share in free.values())
     assert 'bt_build_info{git_sha="' in text
     assert 'bt_dependency_up{dependency="postgres",service="api"} 1.0' in text

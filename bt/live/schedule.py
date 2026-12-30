@@ -199,9 +199,12 @@ def save(conn: Connection, step: Step) -> None:
     conn.execute(query, [step.day, step.name, *astuple(step.run)])
 
 
+LAST_SIGN = "SELECT at FROM ops.heartbeat WHERE name = 'schedule'"
+
+
 def last_sign(conn: Connection) -> dt.datetime | None:
     """When the program that starts the jobs was last alive."""
-    row = conn.execute("SELECT at FROM ops.heartbeat WHERE name = 'schedule'").fetchone()
+    row = conn.execute(LAST_SIGN).fetchone()
     return row[0] if row else None
 
 

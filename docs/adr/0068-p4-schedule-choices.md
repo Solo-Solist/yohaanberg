@@ -6,7 +6,7 @@
 ## Decisions
 
 1. **No Prefect (deviation from README R2).** A trading day here is thirteen lines, and each of them is a command that the trader can type as well. Prefect would put a server, a database and a worker between the clock and these commands, all of which have to run before a ticket appears, and a whole day could not be tried out in a minute. The jobs also have to run where the Kite CLI is, which at first is the trader's own computer. So one small program starts them (`python -m bt.jobs.schedule`) and writes down what became of them (`ops.job_run`). The way back is short: a flow that starts the same commands and reads the same exit codes. The services of the profile `batch` stay, unused.
-2. **A job says how it went by its exit code.** 0: done. 1: something is wrong, and the job has sent the message itself. 3: something is not there yet, start me again. Anything else: it broke off. No decision hangs on a text; what a job said last is only shown.
+2. **A job says how it went by its exit code.** 0: done. 1: something is wrong, and the job has sent the message itself. 3: something is not there yet, start me again. Anything else: it broke off, or a message of it did not go out (ADR 0069). No decision hangs on a text; what a job said last is only shown.
 3. **One job after another, in the order of the file,** each in a process of its own with a time limit. The comparison is always there before the value of the day, the files before the targets. Nothing long starts while the market is open, because it would hold up the watch.
 4. **What waits or broke off is tried again** every few minutes until it is of no more use: a decision has to be on record before 09:00, a comparison before the open is worth nothing after it.
 5. **Who is told what.** P1 when it cannot wait: a job that is not done by its `late`, a watch that breaks off. It comes again every half hour, for the login at the broker every five minutes (as the spec asks), and one message says that all is right again. P2, once, for the rest. All that is wrong in one minute is one message. A job that has told its trouble itself is not told twice, and one that was missed does not matter when a later one has done the same.
@@ -24,7 +24,7 @@ The timetable of the spec (11 s4.1) and where each line is:
 
 | Spec | Here |
 |---|---|
-| 05:30 preflight | `preflight`. The age of the last WAL push, NTP and the containers come with the monitoring (P4-14) and the server (P4-01) |
+| 05:30 preflight | `preflight`, with the containers as the monitoring sees them (ADR 0069). The age of the last WAL push comes with the backup (P4-15). A clock that is slow is found by the watch |
 | 06:00 instruments | new names come with the bhavcopy of the evening (ADR 0066, part 2) |
 | 07:00 documents, 07:30 overnight text, 20:30 report, 21:00 LLM batch | the text layer (P5) |
 | 08:00 login, P1 every five minutes from 08:40 | the comparison from 08:20 on finds out; P1 at 08:40, 08:45 and so on until 09:10 |
@@ -43,7 +43,7 @@ The timetable of the spec (11 s4.1) and where each line is:
 
 ## Not met
 
-- **Nobody tells when the whole machine is off,** or has no network. That needs a service outside that expects a sign of life (P4-14). The schedule tells it afterwards.
+- **Nobody tells when the whole machine is off,** or has no network, until the trader names a service outside that expects a sign of life (`BT_ALIVE_URL`, ADR 0069). The schedule tells it afterwards.
 - The Kite CLI is not in the Docker image. With a book at the broker, stop the container and run the schedule on the machine that has the CLI. How it logs in on a server without a screen is not known yet.
 - A message cannot be acknowledged (`/ack` in the spec). A P1 stops when its cause does.
 - A Muhurat session in the evening (the next Diwali is 29 October 2027) is over after the times of the file. Move them for that day, or start comparison, value and evening by hand.

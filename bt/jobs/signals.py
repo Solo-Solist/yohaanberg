@@ -52,6 +52,7 @@ from bt.live.paper import PaperBook
 from bt.live.plans import Level, Made, Position, Report, Run
 from bt.live.signal_log import Signal, append_signals
 from bt.live.tickets import Ticket, given, issue, obstacles
+from bt.signals.review import review
 from bt.strategies import e2
 
 PRE_OPEN = dt.time(9)  # the decision for a day has to be on record before
@@ -338,7 +339,7 @@ def lines_of(book: Book, plan: Made) -> list[str]:
     return lines
 
 
-def told(session: dt.date, done: Sequence[tuple[Book, Made]]) -> Alert:
+def told(session: dt.date, done: Sequence[tuple[Book, Made]], weak: Sequence[str] = ()) -> Alert:
     titles, lines, severity = [], list[str](), Severity.P3
     for book, plan in done:
         count = len(plan.report.sheet.tickets)
@@ -353,7 +354,8 @@ def told(session: dt.date, done: Sequence[tuple[Book, Made]]) -> Alert:
             severity = Severity.P2
         lines += lines_of(book, plan)
     title = f"{session:%a %d %b}: {', '.join(titles)}"
-    return Alert(f"signals:{session}", severity, title, "\n".join(lines), "signals")
+    text = "\n".join([*lines, *weak])
+    return Alert(f"signals:{session}", severity, title, text, "signals")
 
 
 def untold(
@@ -415,7 +417,7 @@ def run(conn: Connection, settings: Settings, clock: Clock, out: Callable[[Alert
         sys.stdout.write(f"nothing to do: {following} has its targets\n")
         return 0
     this = Run(uuid4(), now, e2.ID, config.strategy.version, git_sha(), snapshot)
-    problems, done = dict[str, BTError](), list[tuple[Book, Made]]()
+    problems, done, weak = dict[str, BTError](), list[tuple[Book, Made]](), list[str]()
     try:
         if release is None or evening.last_session(release) != session:
             raise SignalRunError(f"the data of {session} is not in: python -m bt.jobs.evening")
@@ -435,7 +437,10 @@ def run(conn: Connection, settings: Settings, clock: Clock, out: Callable[[Alert
         if books:
             tonight = prepare(conn, settings, rules, config, this, release, held)
             append_signals(conn, this.run_id, scores(tonight))
+            last = plans.last(conn, paper)  # made after the session before it
             conn.commit()
+            since = rules.calendar.previous_session(last) if last else dt.date.min
+            weak = review(tonight.outlook.signals.history[e2.HORIZON], since)
         for book in books:
             try:
                 plan = book.plan(tonight)
@@ -449,7 +454,7 @@ def run(conn: Connection, settings: Settings, clock: Clock, out: Callable[[Alert
         conn.rollback()
         problems |= {name: known(error) for name in names if name not in problems}
     if done:
-        out(told(following, done))
+        out(told(following, done, weak))
     if problems:
         out(untold(following, problems, {name: plans.last(conn, name) for name in problems}))
         for name, problem in problems.items():

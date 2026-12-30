@@ -195,6 +195,7 @@ class K4Drawdown(ConfigModel):
 
 
 class KillLadder(ConfigModel):
+    warning_loss_nav: Fraction
     k0_ticket: K0Ticket
     k1_sleeve_intraday: K1SleeveIntraday
     k2_book_intraday: K2BookIntraday
@@ -205,6 +206,8 @@ class KillLadder(ConfigModel):
     def _escalating(self) -> Self:
         if self.k3_drawdown.drawdown_from_hwm >= self.k4_drawdown.drawdown_from_hwm:
             raise ValueError("k3_drawdown must trigger before k4_drawdown")
+        if self.warning_loss_nav >= self.k2_book_intraday.loss_nav:
+            raise ValueError("the warning must come before k2_book_intraday")
         return self
 
 

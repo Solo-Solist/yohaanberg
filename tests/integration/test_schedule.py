@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -18,7 +19,10 @@ from typing import Any
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 
+from bt.api.app import create_app
 from bt.common.calendars import TradingCalendar
 from bt.common.rules.models import Side
 from bt.common.settings import Settings
@@ -67,6 +71,7 @@ class Machine:
     limits: dict[str, dt.timedelta] = field(default_factory=dict)
     sent: list[tuple[str, str, str]] = field(default_factory=list)
     said: list[str] = field(default_factory=list)  # what the messages say below the title
+    signs: list[tuple[str, bool]] = field(default_factory=list)  # to the service outside
     time: dt.datetime = field(init=False)
     end: dt.datetime = field(init=False)
 
@@ -112,6 +117,9 @@ class Machine:
         outcome: Outcome = self.outcome
         return outcome
 
+    def outside(self, _: Settings, *, well: bool) -> None:
+        self.signs.append((self.clock, well))
+
     def go(self, start: dt.datetime, end: dt.datetime, dsn: str = "") -> None:
         self.time, self.end = start, end
         settings = Settings(
@@ -119,7 +127,7 @@ class Machine:
             lake_root=self.home / "lake",
         )  # fmt: skip
         with pytest.raises(Over):
-            job.main([], settings, self.send, self, self.run, self.sleep)
+            job.main([], settings, self.send, self, self.run, self.sleep, self.outside)
 
     def day(self, day: dt.date = TUE, start: str = "08:30", end: str = "12:00") -> None:
         """It was at work until ``start``."""
@@ -556,6 +564,48 @@ def test_a_message_that_does_not_go_out_is_sent_again(machine: Machine, outcome:
     assert machine.sent == [("Tue 12:31", "P1", "The schedule does not run since 12:00")]
 
 
+def test_the_monitoring_sees_the_last_sign_of_life(own: str) -> None:
+    settings = Settings(_env_file=None, env="test", postgres_dsn=own)
+    client = TestClient(create_app(settings))
+
+    def seen() -> float | None:
+        client.get("/api/v1/health/deps")
+        name = "bt_heartbeat_timestamp_seconds"
+        return REGISTRY.get_sample_value(name, {"name": "schedule"})
+
+    assert seen() == 0
+    with psycopg.connect(own) as conn:
+        schedule.alive(conn, ist(TUE, "09:00"))
+    assert seen() == ist(TUE, "09:00").timestamp()
+
+
+def test_a_service_outside_hears_every_minute_whether_all_is_well(machine: Machine) -> None:
+    """Not while the database is down; and "not well" as long as a message waits that did not go
+    out: until it does, or until it is not needed any more."""
+    machine.jobs(ONE, LATE)
+    machine.codes["late"] = [WAIT]
+
+    def telegram(outcome: Outcome) -> None:
+        machine.outcome = outcome
+
+    machine.events = [
+        (ist(TUE, "09:18"), lambda: telegram(Outcome.FAILED)),
+        (ist(TUE, "09:24"), lambda: telegram(Outcome.SENT)),
+        (ist(TUE, "09:52"), lambda: telegram(Outcome.FAILED)),  # it is told again at 09:54
+        (ist(TUE, "09:57"), lambda: machine.codes.update(late=[0])),
+    ]
+    machine.day(start="09:10", end="10:03")
+    minutes = [f"Tue {hour:02}:{minute:02}" for hour in (9, 10) for minute in range(60)]
+    assert sorted({clock for clock, _ in machine.signs}) == minutes[10:63]
+    bad = {clock for clock, well in machine.signs if not well}
+    assert bad == {*minutes[21:25], *minutes[55:61]}
+    assert machine.sent == [("Tue 09:24", "P1", "Late: not done")]
+
+    machine.signs.clear()
+    machine.go(ist(TUE, "12:00"), ist(TUE, "12:10"), NOBODY)
+    assert machine.signs == []
+
+
 # ------------------------------------------------------------------- a job as a process
 
 
@@ -607,6 +657,22 @@ def test_a_job_that_breaks_off_as_a_process(monkeypatch: pytest.MonkeyPatch) -> 
     assert (code, said.count("\n")) == (BROKE, 0)
     assert said.startswith("OperationalError: connection failed: ")
     assert "Is the server running" in said
+
+
+def test_a_job_whose_message_does_not_go_out_has_failed(
+    own: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """So the schedule tells it in its place and starts it again."""
+    nowhere = "http://127.0.0.1:1"  # nothing goes to Telegram
+    changes = {
+        "BT_POSTGRES_DSN": own, "BT_TELEGRAM_DRY_RUN": "false", "BT_TELEGRAM_CHAT_ID": "1",
+        "BT_TELEGRAM_BOT_TOKEN": "1:x", "https_proxy": nowhere, "HTTPS_PROXY": nowhere,
+    }  # fmt: skip
+    for name, value in changes.items():
+        monkeypatch.setenv(name, value)
+    code, said = child(["preflight"], dt.timedelta(minutes=1), lambda: None)
+    assert code == BROKE
+    assert re.fullmatch(r"this message did not go out: Before the day: \d+ to look at", said)
 
 
 HANGS = """if True:

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
@@ -77,6 +77,7 @@ class Signals:
     score: FloatArray
     volatility: FloatArray  # of the daily residual return
     calibrated: Calibrated
+    history: dict[int, tuple[ICHistory, ICHistory]]  # by horizon: of the factors, of their score
 
     @cached_property
     def missing(self) -> str:
@@ -107,8 +108,8 @@ def _baseline(
     targets: Targets,
     sessions: Sequence[dt.date],
     config: FactorsConfig,
-) -> tuple[list[LinearFit], FloatArray]:
-    """The refits of one horizon and what they predict for each session."""
+) -> tuple[ICHistory, list[LinearFit], FloatArray]:
+    """The monthly ICs of one horizon, the refits and what they predict for each session."""
     horizon, min_names = targets.horizon, config.stage_a.min_names
     linear = config.linear.model_copy(update={"horizon_sessions": horizon})
     ends = np.zeros(len(sessions), dtype=bool)
@@ -120,7 +121,7 @@ def _baseline(
     history = monthly_ic_history(daily, sessions, horizon, skip=targets.skip)
     first = _first_refit(history, sessions, linear.min_months)
     if first is None:
-        return [], np.full(scored.shape, np.nan)
+        return history, [], np.full(scored.shape, np.nan)
     rows, weights = month_end_schedule(sessions, horizon, config.targets)
     fits = refit_monthly(
         history,
@@ -134,7 +135,7 @@ def _baseline(
         sample_weights=weights.tolist(),
         first_refit=first,
     )
-    return fits, walk_forward_composite(fits, factors, scored, sessions)
+    return history, fits, walk_forward_composite(fits, factors, scored, sessions)
 
 
 def work_out(panels: Panels, config: SignalsConfig, factors: Sequence[str]) -> Signals:
@@ -152,9 +153,9 @@ def work_out(panels: Panels, config: SignalsConfig, factors: Sequence[str]) -> S
     scored = panel.universe & (absent <= rules.preprocess.max_missing_share)
     targets = build_targets(panel, raw[BETA], rules.targets, max_stale_sessions=stale)
 
-    fits, predictions, records = {}, {}, {}
+    known, fits, predictions, records = {}, {}, {}, {}
     for horizon, target in targets.items():
-        fits[horizon], predicted = _baseline(z, scored, target, sessions, rules)
+        known[horizon], fits[horizon], predicted = _baseline(z, scored, target, sessions, rules)
         predictions[horizon] = {config.ensemble.baseline: predicted}
         daily = rank_ic_series(predicted, target.residual, scored, rules.stage_a.min_names)
         records[horizon] = monthly_ic_history(
@@ -178,4 +179,5 @@ def work_out(panels: Panels, config: SignalsConfig, factors: Sequence[str]) -> S
         lag(one.residual, one.skip + 1), config.calibration.expected_return
     )
     calibrated = calibrate(score, targets, volatility, sessions, config.calibration, rules.linear)
-    return Signals(sessions, panel.ids, z, scored, fits, score, volatility, calibrated)
+    history = {h: (known[h], replace(records[h], factors=("the score",))) for h in targets}
+    return Signals(sessions, panel.ids, z, scored, fits, score, volatility, calibrated, history)

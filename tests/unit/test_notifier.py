@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import queue
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx2 as httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from bt.common.logging import configure_logging
 from bt.common.settings import Settings
 from bt.common.timeutil import UTC
+from bt.live import notifier
 from bt.live.notifier import (
     Alert,
     AmAlert,
@@ -20,6 +26,7 @@ from bt.live.notifier import (
     create_notifier_app,
     from_alertmanager,
     send_alert,
+    sign_of_life,
 )
 
 TOKEN = "0000000000:" + "T" * 35  # built at run time; not a real token
@@ -104,8 +111,6 @@ async def test_rate_limit_is_one_message_per_second() -> None:
 async def test_failures_are_reported_retried_and_never_leak_the_token(
     kwargs: dict[str, object], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from bt.common.logging import configure_logging
-
     configure_logging(level="DEBUG", json=True)
     h = Harness(**kwargs)  # type: ignore[arg-type]
     assert await h.notifier.send(_alert()) is Outcome.FAILED
@@ -119,8 +124,6 @@ async def test_failures_are_reported_retried_and_never_leak_the_token(
 
 
 async def test_dry_run_never_calls_telegram(capsys: pytest.CaptureFixture[str]) -> None:
-    from bt.common.logging import configure_logging
-
     configure_logging(level="INFO", json=True)
     h = Harness(dry_run=True)
     assert await h.notifier.send(_alert()) is Outcome.DRY_RUN
@@ -164,12 +167,17 @@ def test_alertmanager_mapping() -> None:
         source="alertmanager/ReconDiff",
     )
     resolved = from_alertmanager(
-        AmAlert(status="resolved", labels={"alertname": "ReconDiff", "severity": "P2"})
+        AmAlert(
+            status="resolved",
+            labels={"alertname": "ReconDiff", "severity": "P2"},
+            annotations={"description": "2 symbols", "action": "Stop new tickets"},
+        )
     )
-    assert (resolved.key, resolved.severity, resolved.title) == (
+    assert (resolved.key, resolved.severity, resolved.title, resolved.body) == (
         "ReconDiff:resolved",
         Severity.P2,
         "RESOLVED: ReconDiff",
+        "",
     )
     # Unknown or missing severity escalates instead of being dropped.
     assert from_alertmanager(AmAlert(status="firing", labels={"severity": "info"})).severity is (
@@ -216,9 +224,61 @@ def test_default_app_is_dry_run() -> None:
     assert client.post("/test", json={"severity": "P1"}).json() == {"outcomes": ["dry_run"]}
 
 
+@pytest.fixture
+def outside() -> Iterator[tuple[str, queue.Queue[str]]]:
+    """A service that waits for a sign of life: its address and what was asked for."""
+    asked: queue.Queue[str] = queue.Queue()
+
+    class Service(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(500 if self.path.startswith("/broken") else 200)
+            self.end_headers()
+            asked.put(self.path)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Service) as server:
+        threading.Thread(target=server.serve_forever).start()
+        yield f"http://127.0.0.1:{server.server_port}", asked
+        server.shutdown()
+
+
+def test_a_sign_of_life(
+    outside: tuple[str, queue.Queue[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging(level="INFO", json=True)
+    address, asked = outside
+    settings = Settings(_env_file=None, env="test")  # type: ignore[call-arg]
+
+    def tell(url: str, *, well: bool) -> str:
+        """What the log says of it."""
+        there = settings.model_copy(update={"alive_url": SecretStr(url)})
+        before = {*threading.enumerate()}
+        sign_of_life(there, well=well)
+        for thread in {*threading.enumerate()} - before:
+            if thread.daemon:
+                thread.join(10)
+        return capsys.readouterr().out
+
+    assert (tell(f"{address}/key", well=True), asked.get(timeout=10)) == ("", "/key")
+    assert (tell(f"{address}/key", well=False), asked.get(timeout=10)) == ("", "/key/fail")
+    # what goes wrong is in the log, without the address
+    for url, error in ((f"{address}/broken", "HTTPStatusError"), ("http://127.0.0.1:1", "Connect")):
+        said = json.loads(tell(url, well=True))
+        assert said["event"] == "nobody_outside_heard"
+        assert said["error_type"].startswith(error)
+        assert "127.0.0.1" not in str(said)
+    asked.get(timeout=10)
+    assert tell("", well=True) == ""  # nobody waits for it
+    sign_of_life(settings, well=True)
+    assert asked.empty()
+
+
 def test_a_batch_job_sends_one_alert(monkeypatch: pytest.MonkeyPatch) -> None:
     alert = Alert("k", Severity.P1, "Title")
     settings = Settings(_env_file=None, env="test")  # type: ignore[call-arg]
+    monkeypatch.setattr(notifier, "unsent", [])
     assert send_alert(alert, settings) is Outcome.DRY_RUN
     posted: list[str] = []
 
@@ -236,3 +296,11 @@ def test_a_batch_job_sends_one_alert(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert send_alert(alert, live) is Outcome.SENT
     assert posted[0].startswith("[P1] Title")
+    assert notifier.unsent == []
+
+    async def refuse(self: TelegramNotifier, text: str) -> bool:
+        return False
+
+    monkeypatch.setattr(TelegramNotifier, "_post", refuse)
+    assert send_alert(alert, live) is Outcome.FAILED
+    assert notifier.unsent == ["Title"]

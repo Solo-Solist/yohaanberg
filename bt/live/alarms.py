@@ -36,7 +36,7 @@ from bt.live.tickets import MARKET_OPEN, Instrument, Sheet, Ticket, check
 from bt.risk.model import SESSIONS_PER_YEAR
 
 Level = Literal["K0", "K1", "K2", "K3", "K4", "K5"]
-Do = Literal["ticket", "urgent", "prices", "level", "reduce", "cut", "close", "everything"]
+Do = Literal["loss", "ticket", "urgent", "prices", "level", "reduce", "cut", "close", "everything"]
 STOPS: tuple[Do, ...] = ("reduce", "cut", "close", "everything")
 
 VIX, INDICES = "NSE:INDIA VIX", ("NSE:NIFTY 50", "BSE:SENSEX")
@@ -55,6 +55,10 @@ _LIST = (
     "In the evening: the page RECON, or trades adopt {book} REASON, takes them into the book.",
 )
 STEPS: dict[Do, tuple[str, tuple[str, ...]]] = {
+    "loss": (
+        "a bad day, nothing stops yet",
+        ("Nothing has to be done. The page RISK shows how far the next level is.",),
+    ),
     "ticket": (
         "do not place these tickets",
         (
@@ -148,8 +152,8 @@ class Reading:
 def read(
     now: Worth, prices: Mapping[str, Quote], breaker: Decimal, risk: RiskConfig
 ) -> list[Reading]:
-    """K1 to K4 for the book as a whole, of each measure the highest level first. ``breaker``:
-    the move of an index that halts the market."""
+    """The levels of the book as a whole, of each measure the highest first. ``breaker``: the
+    move of an index that halts the market."""
     ladder, lost = risk.kill_ladder, now.lost
     book, k4 = ladder.k2_book_intraday, ladder.k4_drawdown
     most = book.loss_nav
@@ -161,6 +165,7 @@ def read(
         Reading("K3", "drawdown", now.drawdown, ladder.k3_drawdown.drawdown_from_hwm, below, "cut"),
         Reading("K2", "loss", lost, most, today, "reduce"),
     ]
+    warning = Reading("K0", "loss", lost, ladder.warning_loss_nav, today, "loss")
     if now.var_red:
         text = f"{today} while the VaR model is red"
         rows.insert(0, Reading("K4", "loss", lost, k4.var_red_day_loss_nav, text, "close"))
@@ -180,11 +185,12 @@ def read(
         lost, today = lost + moves.get(INDICES[0], 0.0), f"{today}, less what the NIFTY 50 lost"
     budget = ladder.k1_sleeve_intraday.pnl_sigma_multiple * volatility
     limit = budget / math.sqrt(SESSIONS_PER_YEAR)
-    return [*rows, Reading("K1", "loss", lost, limit, today, "reduce")]
+    return [*rows, Reading("K1", "loss", lost, limit, today, "reduce"), warning]
 
 
 def judge(readings: Iterable[Reading]) -> list[Alarm]:
-    """Of each measure the highest level that is reached, and what has no price."""
+    """Of each measure the highest level that is reached, and what has no price. Next to a stop
+    the warning of a bad day says nothing new."""
     alarms, found = [], dict[str, Alarm]()
     for row in readings:
         name = row.measure
@@ -193,15 +199,21 @@ def judge(readings: Iterable[Reading]) -> list[Alarm]:
         elif row.value >= row.limit:
             text = f"{row.text.format(row.value)}, level {row.limit:.2%}"
             found.setdefault(name, Alarm(row.level, name, text, row.do))
-    return [*alarms, *found.values()]
+    return [*alarms, *([a for a in found.values() if a.stops] or found.values())]
 
 
 def judge_prices(
     symbols: Collection[str], prices: Mapping[str, Quote], now: dt.datetime, risk: RiskConfig
 ) -> list[Alarm]:
-    """K1 when too many of ``symbols`` have no price that is new enough."""
+    """K1 when too many of ``symbols`` have no price that is new enough, or when nobody can say
+    so because the clock of this machine is slow."""
     rule = risk.kill_ladder.k1_sleeve_intraday
-    old = stale(symbols, prices, now - dt.timedelta(seconds=rule.stale_quote_seconds))
+    oldest = dt.timedelta(seconds=rule.stale_quote_seconds)
+    ahead = max((quote.at for quote in prices.values()), default=now) - now
+    if ahead > oldest:
+        text = f"the clock of this machine is {ahead.total_seconds():,.0f} seconds slow"
+        return [Alarm("K1", "prices", f"{text}, so an old price looks new", "prices")]
+    old = stale(symbols, prices, now - oldest)
     if len(old) <= rule.stale_quote_held_fraction * len(symbols):
         return []
     some = ", ".join(old[:10]) + (" ..." if len(old) > 10 else "")
@@ -366,7 +378,7 @@ def message(
     stop. ``share``: of each position that is left after a cut."""
     headline, steps = STEPS[do]
     body = [alarm.text for alarm in alarms]
-    if now is not None and do in STOPS:
+    if now is not None and do in ("loss", *STOPS):
         body.append(str(now))
         worst = [f"{symbol} {grouped(inr)}" for symbol, inr in now.change.items() if inr < 0][:5]
         body.append(f"lost most today: {', '.join(worst) or 'nothing'}")
@@ -378,7 +390,8 @@ def message(
         if (more := len(way.tickets) + len(way.left_out) - SHOWN) > 0:
             body.append(f"and {more} more")
     title = f"{book}: {max(alarm.level for alarm in alarms)}, {headline.format(share=share)}"
-    return Alert(f"alarm:{book}:{do}", Severity.P1, title, "\n".join(body), "alarms")
+    severity = Severity.P2 if do == "loss" else Severity.P1
+    return Alert(f"alarm:{book}:{do}", severity, title, "\n".join(body), "alarms")
 
 
 def lines(way: Sheet) -> list[str]:

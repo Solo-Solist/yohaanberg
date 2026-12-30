@@ -91,6 +91,8 @@ services:
       BT_TERMINAL_HOST: ${BT_TERMINAL_HOST:-}
       BT_TELEGRAM_DRY_RUN: ${BT_TELEGRAM_DRY_RUN:-true}
       BT_TELEGRAM_CHAT_ID: ${BT_TELEGRAM_CHAT_ID:-}
+      BT_ALIVE_URL: ${BT_ALIVE_URL:-}
+      BT_PROMETHEUS_URL: http://prometheus:9090
     secrets: [bt_postgres_dsn, bt_telegram_bot_token, bt_login_key]
     volumes: ["anchors:/data/anchors:ro"]  # the page HLTH says when the last heads were stored
     depends_on:
@@ -326,6 +328,8 @@ services:
       <<: *app-env
       BT_TELEGRAM_DRY_RUN: ${BT_TELEGRAM_DRY_RUN:-true}
       BT_TELEGRAM_CHAT_ID: ${BT_TELEGRAM_CHAT_ID:-}
+      BT_ALIVE_URL: ${BT_ALIVE_URL:-}
+      BT_PROMETHEUS_URL: http://prometheus:9090
     secrets: [bt_postgres_dsn, bt_telegram_bot_token]
     volumes: ["lake:/data/lake", "raw:/data/raw", "anchors:/data/anchors"]
     depends_on:

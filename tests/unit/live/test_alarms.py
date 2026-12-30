@@ -64,8 +64,10 @@ def found(
     [
         (worth(), []),
         (worth(-0.05), []),  # a gain
+        (worth(0.0099), []),
+        (worth(0.01), [("K0", "loss", "loss")]),  # only a message
         # 2.5 times the daily volatility of 8% a year
-        (worth(0.01259), []),
+        (worth(0.01259), [("K0", "loss", "loss")]),
         (worth(0.0126), [("K1", "loss", "reduce")]),
         (worth(0.0149), [("K1", "loss", "reduce")]),
         (worth(0.015), [("K2", "loss", "reduce")]),
@@ -86,6 +88,7 @@ def found(
             worth(0.013, drawdown=0.11),
             [("K3", "drawdown", "cut"), ("K1", "loss", "reduce")],
         ),
+        (worth(0.012, drawdown=0.11), [("K3", "drawdown", "cut")]),
     ],
 )
 def test_the_levels_of_the_book(now: Worth, expected: list[tuple[str, str, str]]) -> None:
@@ -126,7 +129,7 @@ def test_a_long_only_book_is_held_against_the_market() -> None:
     risk = RISK.model_copy(update={"book_mode": "long_only"})
     limit = 2.5 * risk.long_only.tracking_error_annual.soft / math.sqrt(252)
     fallen = {INDICES[0]: (24900, 25000)}
-    assert found(worth(0.004 + limit - 1e-5), fallen, risk) == []
+    assert found(worth(0.004 + limit - 1e-5), fallen, risk) == [("K0", "loss", "loss")]
     assert found(worth(0.004 + limit + 1e-5), fallen, risk) == [("K1", "loss", "reduce")]
     risen = {INDICES[0]: (25250, 25000)}
     assert found(worth(limit - 0.01 + 1e-5), risen, risk) == [("K1", "loss", "reduce")]
@@ -154,6 +157,17 @@ def test_prices_that_are_too_old() -> None:
     assert alarm.text.endswith(" ...")
     assert alarm.text.count("N") == 10
     assert stale(["N0", "M&M"], prices, old) == ["M&M", "N0"]
+
+
+def test_a_slow_clock_makes_an_old_price_look_new() -> None:
+    def judged(seconds: float) -> list[Alarm]:
+        """The newest price is from ``seconds`` after the clock of this machine."""
+        newest = NOW + dt.timedelta(seconds=seconds)
+        return judge_prices(["A", "B"], {"NSE:A": quote(1, 1), VIX: quote(1, 1, newest)}, NOW, RISK)
+
+    text = "the clock of this machine is 1,231 seconds slow, so an old price looks new"
+    assert judged(1231) == [Alarm("K1", "prices", text, "prices")]
+    assert [alarm.text.partition(" ")[0] for alarm in (*judged(30.5), *judged(30))] == ["the", "no"]
 
 
 @pytest.mark.parametrize(

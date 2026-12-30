@@ -28,7 +28,7 @@
     <td>{% if row.value is none %}no price{% elif row.value < 0 %}<span class="quiet">{{ (-row.value)|percent }} gained</span>{% else %}{{ row.value|percent }}{% endif %}</td>
     <td>{{ row.limit|percent }}</td>
     <td class="l">{% if row.used is not none %}<svg class="meter{{ ' reached' if reached else ' near' if row.used >= 0.75 }}" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="8"/><rect width="{{ [100 * row.used, 100]|min }}" height="8"/></svg> {{ row.used|percent(0) }}{% if reached %} <b class="loss">reached</b>{% endif %}{% endif %}</td>
-    <td class="l">{{ {"close": "close every position", "cut": "cut every position by half", "reduce": "no position gets larger"}[row.do] }}</td>
+    <td class="l">{{ {"close": "close every position", "cut": "cut every position by half", "reduce": "no position gets larger", "loss": "a message, nothing stops"}[row.do] }}</td>
   </tr>
   {% endfor %}
   </tbody>

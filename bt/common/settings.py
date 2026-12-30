@@ -10,9 +10,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn, SecretStr
+from pydantic import AfterValidator, AnyHttpUrl, Field, PostgresDsn, RedisDsn, SecretStr
 from pydantic_settings import (
     BaseSettings,
     DotEnvSettingsSource,
@@ -42,6 +42,12 @@ COMPOSE_ONLY_VARS: frozenset[str] = frozenset(
     }
 )
 _COMPOSE_ONLY_LOWER = frozenset(name.lower() for name in COMPOSE_ONLY_VARS)
+
+
+def _https(address: SecretStr) -> SecretStr:
+    if address and not address.get_secret_value().startswith("https://"):
+        raise ValueError("it has to start with https://")
+    return address
 
 
 class _DotEnvWithoutComposeVars(DotEnvSettingsSource):
@@ -100,6 +106,12 @@ class Settings(BaseSettings):
     telegram_chat_id: str | None = None
     # Dry run logs the alert instead of calling Telegram. Default on: sending needs opt-in.
     telegram_dry_run: bool = True
+    # Address of a service outside that hears from the schedule every minute, and at /fail while
+    # messages do not go out (healthchecks.io, Better Stack). It tells when this machine is off
+    # (P4-14). Hidden, because whoever knows it can say that all is well.
+    alive_url: Annotated[SecretStr, AfterValidator(_https)] | None = None
+    # Where Prometheus answers, for the page HLTH and the check before the day (P4-14).
+    prometheus_url: AnyHttpUrl | None = None
 
     # Loopback by default; the compose service sets the host.
     api_host: str = "127.0.0.1"

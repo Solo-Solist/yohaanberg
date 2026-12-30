@@ -19,10 +19,12 @@ from prometheus_client import make_asgi_app
 from pydantic import BaseModel
 
 from bt.common.logging import configure_logging, get_logger
-from bt.common.metrics import DEP_LATENCY, DEP_UP, git_sha, set_build_info
+from bt.common.metrics import DEP_LATENCY, DEP_UP, DISK_FREE, HEARTBEAT, git_sha, set_build_info
 from bt.common.settings import Settings, get_settings
 from bt.common.timeutil import SystemClock, format_ist
+from bt.live.schedule import LAST_SIGN
 from bt.terminal.app import create_terminal
+from bt.terminal.views import room
 
 SERVICE = "api"
 REQUIRED_EXTENSIONS = frozenset({"btree_gist", "vector"})
@@ -66,6 +68,9 @@ def postgres_check(settings: Settings) -> DepCheck:
         ):
             await cur.execute("SELECT extname FROM pg_extension")
             present = {row[0] for row in await cur.fetchall()}
+            await cur.execute(LAST_SIGN)
+            last = await cur.fetchone()
+            HEARTBEAT.labels(name="schedule").set(last[0].timestamp() if last else 0)
         missing = sorted(REQUIRED_EXTENSIONS - present)
         if missing:
             return DepStatus(status="down", detail=f"missing extensions: {', '.join(missing)}")
@@ -136,8 +141,11 @@ def create_app(
 
     @router.get("/health/deps")
     async def health_deps(response: Response) -> DepsHealth:
-        """Readiness: 200 only if every dependency is reachable and correctly set up."""
+        """Readiness: 200 only if every dependency is reachable and correctly set up. Docker asks
+        every 15 seconds, which keeps the metrics up to date."""
         deps = {name: await _run_check(name, check) for name, check in checks.items()}
+        for folder in ("lake", "raw", "anchor"):
+            DISK_FREE.labels(folder=folder).set(room(getattr(settings, f"{folder}_root")))
         healthy = all(dep.status == "ok" for dep in deps.values())
         if not healthy:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

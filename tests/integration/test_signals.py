@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
 import psycopg
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -43,6 +44,7 @@ from bt.live.executions import Trade, adopt, log_fill, override
 from bt.live.notifier import Alert
 from bt.live.reconcile import by_hand
 from bt.live.tickets import given
+from bt.signals.linear import ICHistory
 from bt.strategies import e2
 from tests.conftest import CONFIG_DIR
 from tests.integration.test_alarms import MARKET as INDICES
@@ -761,3 +763,37 @@ def test_a_symbol_that_passes_to_another_share(desk: Desk) -> None:
 def test_it_needs_a_database() -> None:
     with pytest.raises(ConfigError, match="BT_POSTGRES_DSN is not set"):
         job.main([], Settings(_env_file=None, postgres_dsn=None))
+
+
+def test_a_factor_that_has_lost_its_power_is_told_once(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The month that settles it is known on Tuesday, when there are no targets. So the message of
+    Wednesday has it."""
+    ends = [dt.date(2025 + i // 12, i % 12 + 1, 15) for i in range(17)]
+    known = [*(end + dt.timedelta(days=30) for end in ends[:-1]), TUE]
+    fading = ICHistory(("NMS",), tuple(ends), tuple(known), np.full((17, 1), -0.01))
+    steady = replace(fading, factors=("the score",), ic=-fading.ic)
+    made = e2.prepare
+
+    def prepare(view: PortalView, config: e2.Settings, held: Collection[int]) -> e2.Outlook:
+        outlook = made(view, config, held)
+        assert {len(each.factors) for each in outlook.signals.history[21]} == {1, 9}
+        history = {21: (fading.as_of(view.session), steady.as_of(view.session))}
+        return replace(outlook, signals=replace(outlook.signals, history=history))
+
+    monkeypatch.setattr(e2, "prepare", prepare)
+
+    def told(day: dt.date) -> str:
+        """The last line on the plans."""
+        _, sent = evening(desk, day)
+        return next((a.body.splitlines()[-1] for a in sent if "on paper" in a.title), "nothing")
+
+    assert "review" not in told(MON) != "nothing"
+    assert told(TUE) == "nothing"
+    desk.data(TUE)
+    desk.data(WED)
+    line = "NMS needs a review: its mean IC of a year is below zero for 6 months, now -0.010"
+    assert told(WED) == line
+    desk.data(THU)
+    assert "review" not in told(THU) != "nothing"

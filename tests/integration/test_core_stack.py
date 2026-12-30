@@ -10,6 +10,7 @@ import base64
 import datetime as dt
 import json
 import os
+import subprocess
 import time
 import urllib.request
 from collections.abc import Iterator
@@ -19,6 +20,7 @@ from urllib.parse import urlencode
 
 import psycopg
 import pytest
+import yaml
 
 from bt.common.calendars import TradingCalendar
 from bt.common.settings import Settings
@@ -179,3 +181,25 @@ def test_check_constraints_reject_unknown_values(
     ):
         with pytest.raises(psycopg.errors.CheckViolation, match=column), conn.transaction():
             conn.execute("INSERT INTO ref.trading_calendar VALUES (%s, %s, %s, %s, %s)", row)
+
+
+def test_each_rule_of_the_monitoring_fires_on_its_fault() -> None:
+    """Acceptance of P4-14, with Prometheus's own tool."""
+    folder = REPO / "docker" / "prometheus"
+    image = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]["prometheus"]
+    done = subprocess.run(
+        ["docker", "run", "--rm", "-v", f"{folder}:/p:ro", "--entrypoint", "promtool",
+         image["image"], "test", "rules", "/p/rules_test.yml"],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    rules, faults = (
+        yaml.safe_load((folder / name).read_text()) for name in ("rules.yml", "rules_test.yml")
+    )
+    fired = {
+        case["alertname"]
+        for test in faults["tests"]
+        for case in test["alert_rule_test"]
+        if case.get("exp_alerts")
+    }
+    assert fired == {rule["alert"] for group in rules["groups"] for rule in group["rules"]}

@@ -13,6 +13,14 @@ DEP_LATENCY = Histogram(
 )
 ALERTS_TOTAL = Counter("bt_alerts_total", "Alerts handled by the notifier", ["severity", "outcome"])
 
+# What docker/prometheus/rules.yml looks at besides (P4-14). The API sets them. Nobody has to log
+# in to read a metric, so none of them is about a book. The labels keep a process that knows
+# nothing of it from reporting a zero.
+HEARTBEAT = Gauge(
+    "bt_heartbeat_timestamp_seconds", "Last sign of life, 0 if there was none", ["name"]
+)
+DISK_FREE = Gauge("bt_disk_free_ratio", "Free share of the disk that a folder is on", ["folder"])
+
 # Outbound HTTP to data sources (P1-02). `host` is the config name, never a URL.
 HTTP_REQUESTS = Counter(
     "bt_http_requests_total", "Requests sent to a data source", ["host", "status"]

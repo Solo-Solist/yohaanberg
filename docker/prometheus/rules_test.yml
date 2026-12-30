@@ -1,0 +1,141 @@
+# Injects the fault of each rule in rules.yml and says what has to fire, and when nothing may.
+#   docker run --rm -v ./docker/prometheus:/p:ro --entrypoint promtool prom/prometheus \
+#     test rules /p/rules_test.yml
+rule_files: [rules.yml]
+evaluation_interval: 15s
+
+tests:
+  - name: all is well
+    interval: 15s
+    input_series:
+      - {series: 'up{job="api"}', values: 1x240}
+      - {series: 'bt_dependency_up{service="api",dependency="postgres"}', values: 1x240}
+      - {series: 'bt_alerts_total{severity="P1",outcome="failed"}', values: 3x240}
+      - {series: 'bt_alerts_total{severity="P1",outcome="sent"}', values: 0+1x240}
+      # a sign of life every minute
+      - {series: 'bt_heartbeat_timestamp_seconds{name="schedule"}', values: 0+15x240}
+      - {series: 'bt_disk_free_ratio{folder="lake"}', values: 0.25x240}
+    alert_rule_test:
+      - {eval_time: 1h, alertname: BtApiDown}
+      - {eval_time: 1h, alertname: BtDependencyDown}
+      - {eval_time: 1h, alertname: BtAlertDeliveryFailing}
+      - {eval_time: 1h, alertname: BtScheduleSilent}
+      - {eval_time: 1h, alertname: BtDiskLow}
+      - {eval_time: 1h, alertname: BtDiskFull}
+
+  - name: the API stops after ten minutes
+    interval: 15s
+    input_series:
+      - {series: 'up{job="api"}', values: 1x39 0x40}
+      - {series: 'up{job="notifier"}', values: 0x80}
+    alert_rule_test:
+      - {eval_time: 10m45s, alertname: BtApiDown}
+      - eval_time: 11m
+        alertname: BtApiDown
+        exp_alerts:
+          - exp_labels: {severity: P1, job: api}
+            exp_annotations:
+              summary: API is down
+              description: Prometheus cannot scrape the API.
+              action: Check `docker compose ps api` and its logs on the ops host.
+
+  - name: the database is down
+    interval: 15s
+    input_series:
+      - {series: 'bt_dependency_up{service="api",dependency="postgres"}', values: 1x39 0x40}
+      - {series: 'bt_dependency_up{service="api",dependency="redis"}', values: 1x80}
+    alert_rule_test:
+      - {eval_time: 10m45s, alertname: BtDependencyDown}
+      - eval_time: 11m
+        alertname: BtDependencyDown
+        exp_alerts:
+          - exp_labels: {severity: P1, service: api, dependency: postgres}
+            exp_annotations:
+              summary: Dependency postgres is down
+              description: api reports postgres unreachable or misconfigured.
+              action: Check its container with `docker compose ps`. Do not act on tickets until it is healthy.
+
+  - name: Redis is down
+    interval: 15s
+    input_series:
+      - {series: 'bt_dependency_up{service="api",dependency="postgres"}', values: 1x80}
+      - {series: 'bt_dependency_up{service="api",dependency="redis"}', values: 0x80}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BtDependencyDown
+        exp_alerts:
+          - exp_labels: {severity: P2, service: api, dependency: redis}
+            exp_annotations:
+              summary: Dependency redis is down
+              description: api reports redis unreachable or misconfigured.
+              action: Check its container with `docker compose ps`.
+
+  - name: one message does not go out
+    interval: 15s
+    input_series:
+      - {series: 'bt_alerts_total{severity="P1",outcome="failed"}', values: 0x39 1x80}
+    alert_rule_test:
+      - {eval_time: 9m45s, alertname: BtAlertDeliveryFailing}
+      - eval_time: 10m15s
+        alertname: BtAlertDeliveryFailing
+        exp_alerts: &refused
+          - exp_labels: {severity: P2, outcome: failed}
+            exp_annotations:
+              summary: Telegram delivery is failing
+              description: The notifier could not deliver at least one alert in the last 10 minutes.
+              action: Check the bot token, chat id and outbound network on the ops host.
+      - {eval_time: 19m, alertname: BtAlertDeliveryFailing, exp_alerts: *refused}
+      - {eval_time: 21m, alertname: BtAlertDeliveryFailing}
+
+  - name: the schedule hangs from the tenth minute on
+    interval: 1m
+    input_series:
+      - {series: 'bt_heartbeat_timestamp_seconds{name="schedule"}', values: 0+60x10 600x20}
+    alert_rule_test:
+      - {eval_time: 17m, alertname: BtScheduleSilent}
+      - eval_time: 17m15s
+        alertname: BtScheduleSilent
+        exp_alerts:
+          - exp_labels: {severity: P1, name: schedule}
+            exp_annotations: &silent
+              summary: The schedule does not run
+              description: It gave no sign of life for more than five minutes. No job starts and nothing watches the book.
+              action: Look at the book in Kite yourself. Then `docker compose restart schedule`, or start `python -m bt.jobs.schedule` again.
+
+  - name: the schedule never ran
+    interval: 1m
+    start_timestamp: "2026-12-30T04:00:00Z"
+    input_series:
+      - {series: 'bt_heartbeat_timestamp_seconds{name="schedule"}', values: 0x10}
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BtScheduleSilent
+        exp_alerts:
+          - exp_labels: {severity: P1, name: schedule}
+            exp_annotations: *silent
+
+  - name: one of the disks fills up
+    interval: 1m
+    input_series:
+      - {series: 'bt_disk_free_ratio{folder="lake"}', values: 0.249x20 0.099x20}
+      - {series: 'bt_disk_free_ratio{folder="raw"}', values: 0.5x40}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: BtDiskLow}
+      - eval_time: 10m
+        alertname: BtDiskLow
+        exp_alerts:
+          - exp_labels: {severity: P2}
+            exp_annotations:
+              summary: "The disk is filling up: 24.9% free"
+              description: Below 10% this comes again as a P1.
+              action: "`docker system prune` removes what no container uses. If that is not enough, get a larger disk: lake and raw are kept for good."
+      - {eval_time: 20m, alertname: BtDiskFull}
+      - {eval_time: 22m, alertname: BtDiskLow}
+      - eval_time: 22m
+        alertname: BtDiskFull
+        exp_alerts:
+          - exp_labels: {severity: P1}
+            exp_annotations:
+              summary: "The disk is nearly full: 9.9% free"
+              description: On a full disk the database stops, and with it every alarm.
+              action: "Make room now: `docker system prune` removes what no container uses. Then get a larger disk: lake and raw are kept for good."

@@ -38,6 +38,20 @@ def test_the_api_answers_to_this_machine_unless_told_otherwise() -> None:
     assert settings.login_key is None
 
 
+def test_the_address_of_the_sign_of_life() -> None:
+    def read(address: str) -> Settings:
+        return Settings(_env_file=None, _secrets_dir=None, alive_url=address)  # type: ignore[call-arg]
+
+    assert not Settings(_env_file=None, _secrets_dir=None).alive_url  # type: ignore[call-arg]
+    assert not read("").alive_url  # as docker compose sets it when it is missing in .env
+    known = read("https://hc-ping.com/secret")
+    assert known.alive_url
+    assert "secret" not in repr(known)
+    with pytest.raises(ValidationError, match="https://") as error:
+        read("http://hc-ping.com/secret")
+    assert "secret" not in str(error.value)
+
+
 def test_every_env_example_key_is_a_setting_or_a_compose_variable() -> None:
     unknown = _example_keys(include_commented=True) - _field_vars() - COMPOSE_ONLY_VARS
     assert unknown == set()

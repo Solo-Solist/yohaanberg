@@ -5,14 +5,15 @@
 
 ## Decisions
 
-1. **What each level measures and asks for** (spec 07 s8, README R6 and R21). Every message is P1 and says what to do by hand, step by step.
+1. **What each level measures and asks for** (spec 07 s8, README R6 and R21). Every message is P1 and says what to do by hand, step by step. Only the warning of a bad day is a P2 (ADR 0069).
 
 | Level | Measure | Threshold | What the message asks for | New tickets |
 |---|---|---|---|---|
 | K0 | An open ticket at the price of the moment | Moved more than 3% (futures 2%), outside the price band, no trade for 15 minutes | Do not place it, cancel the order | go on |
+| K0 | Loss today | 1% of NAV | Nothing, it is a warning | go on |
 | K1 | Loss today | 2.5 times a day of 8% a year: 1.26% of NAV | No position may get larger | stop |
 | K1 | Urgent tickets | Less than 30% filled at 15:15, by value | Trade them until 15:28 or give a reason | go on |
-| K1 | Prices | More than 10% of the names without a new one for 30 seconds, or no answer | Watch the book yourself | go on |
+| K1 | Prices | More than 10% of the names without a new one for 30 seconds, or no answer, or the clock of this machine more than 30 seconds slow | Watch the book yourself | go on |
 | K2 | Loss today | 1.5% of NAV, or 2.5 times the volatility expected for the day if that is less | No position may get larger | stop |
 | K2 | India VIX; Nifty 50 and Sensex | Up 40%; 10% either way, since yesterday's close | No position may get larger | stop |
 | K3 | Below the highest close | 10% | Cut every position by half, with the trades | stop |
@@ -35,7 +36,7 @@
 - There is no VaR during the day. The volatility and VaR expected of a day are those of the plan for it (`live.plans`, ADR 0066 part 4); without a plan K2 has only its first limit, and K4 only the drawdown.
 - K2 to K4 are measured in rupees also for a long-only book, so a fall of the market sets them off (ADR 0066, findings of part 4). To be decided before such a book starts at the broker.
 - Position mismatch for more than 60 seconds (K1) is compared three times a day (ADR 0062). The reject rate (K0) does not apply to orders by hand.
-- If the whole machine fails, nobody is told: that needs a check from outside (P4-14). A watch or a database that breaks off is told by the schedule (ADR 0068).
+- A watch or a database that breaks off is told by the schedule (ADR 0068), a schedule that hangs by the monitoring, and a machine that is off only by a service outside (ADR 0069).
 - The hour of Muhurat trading is not watched, and neither is the paper book.
 - Charges are those of the cost model, not of the contract notes.
 - Not run against a real account. UNVERIFIED: the names `NSE:INDIA VIX`, `NSE:NIFTY 50` and `BSE:SENSEX` in Kite's quotes; that the close in a quote is the lowered one from the morning of an ex-date; that a day without trades is an empty list (anything else is an error, and K1 says so).
