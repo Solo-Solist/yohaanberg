@@ -129,7 +129,7 @@ def test_no_tickets_while_a_log_is_broken(conn: Connection) -> None:
         give_out(conn)
     conn.execute("ALTER TABLE live.ticket_sheets DISABLE TRIGGER append_only")
     conn.execute("UPDATE live.ticket_sheets SET done = 0")
-    with pytest.raises(TicketError, match=r"live\.signal_log, live\.ticket_sheets is not"):
+    with pytest.raises(TicketError, match=r"live\.signal_log is.*; live\.ticket_sheets is not"):
         give_out(conn)
     assert conn.execute("SELECT count(*) FROM live.ticket_sheets").fetchone() == (1,)
 

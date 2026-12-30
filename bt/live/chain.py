@@ -33,6 +33,7 @@ LOGS = (
     "live.ticket_sheets",
     "live.fills",
     "live.overrides",
+    "live.recon_runs",
 )
 
 _ROWS = """

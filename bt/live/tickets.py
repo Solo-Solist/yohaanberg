@@ -302,6 +302,36 @@ def make_sheet(
 _SHEET = TypeAdapter(Sheet)
 
 
+def obstacles(conn: Connection, book: str, session: dt.date) -> list[str]:
+    """Why ``book`` gets no tickets for ``session``: a log is broken (spec 11 s4.2), nobody
+    knows what became of the tickets of an earlier session, or the book is not known to agree
+    with the broker (spec 11 s4.6)."""
+    broken = [log for log in LOGS if verify_chain(conn, log).breaks]
+    found = [f"{log} is not what was written to it" for log in broken]
+    waiting = conn.execute(
+        "SELECT ticket_id FROM live.ticket_results "
+        "WHERE book = %s AND session < %s AND status = 'open' ORDER BY ticket_id",
+        [book, session],
+    ).fetchall()
+    found += [f"{ticket_id} has no result" for (ticket_id,) in waiting]
+    compared, differences, traded = conn.execute(
+        """
+        SELECT r.created_at, coalesce(jsonb_array_length(r.differences), 0), f.created_at
+          FROM (SELECT max(created_at) AS created_at FROM live.fills
+                 WHERE book = %(book)s
+                   AND (traded_at AT TIME ZONE 'Asia/Kolkata')::date < %(session)s) AS f
+          LEFT JOIN (SELECT created_at, differences FROM live.recon_runs
+                      WHERE book = %(book)s ORDER BY seq DESC LIMIT 1) AS r ON true
+        """,
+        {"book": book, "session": session},
+    ).fetchall()[0]
+    if differences:
+        found.append(f"differences with the broker: {differences}")
+    elif traded is not None and (compared is None or compared < traded):
+        found.append("not compared with the broker since the last trade")
+    return found
+
+
 def issue(
     conn: Connection,
     book: str,
@@ -312,19 +342,9 @@ def issue(
     data_snapshot_id: str,
 ) -> int:
     """Put the sheet on record and return its number within the session. It takes the place
-    of the one before it. No tickets go out while a log is broken (spec 11 s4.2), or while
-    nobody knows what became of the tickets of an earlier session."""
-    broken = [log for log in LOGS if verify_chain(conn, log).breaks]
-    if broken:
-        raise TicketError(f"no tickets: {', '.join(broken)} is not what was written to it")
-    waiting = conn.execute(
-        "SELECT ticket_id FROM live.ticket_results "
-        "WHERE book = %s AND session < %s AND status = 'open' ORDER BY ticket_id",
-        [book, sheet.session],
-    ).fetchall()
-    if waiting:
-        names = ", ".join(ticket_id for (ticket_id,) in waiting)
-        raise TicketError(f"no tickets: {names} without a result")
+    of the one before it. No tickets go out while there are ``obstacles``."""
+    if found := obstacles(conn, book, sheet.session):
+        raise TicketError(f"no tickets: {'; '.join(found)}")
     cells = _SHEET.dump_python(sheet, mode="json")
     row = conn.execute(
         """

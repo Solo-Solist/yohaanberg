@@ -34,6 +34,7 @@ from bt.live.executions import (
     take_back,
 )
 from bt.live.notifier import Alert, Severity
+from bt.live.reconcile import by_hand
 from bt.live.tickets import Sheet, TicketError, issue
 from tests.integration.test_signal_log import alembic, new_database
 from tests.unit.live.test_broker import TRADE
@@ -426,10 +427,13 @@ def test_no_new_sheet_before_the_old_tickets_have_a_result(conn: Connection) -> 
     night = clock(20)
     set_clock(conn, night)
     log_fill(conn, FIRST, 30001, D("2985"), dt.time(9, 21))
-    with pytest.raises(TicketError, match="no tickets: E1-20260602-1-02 without a result"):
+    with pytest.raises(TicketError, match="no tickets: E1-20260602-1-02 has no result; not comp"):
         give_out(conn, tomorrow, now=night)
     assert give_out(conn, tomorrow, book="E2", now=night) == 1  # another account
     override(conn, SECOND, "too expensive")
+    with pytest.raises(TicketError, match="no tickets: not compared with the broker since the"):
+        give_out(conn, tomorrow, now=night)
+    by_hand(conn, "E1", "same as in the app")
     assert give_out(conn, tomorrow, now=night) == 1
     assert give_out(conn, tomorrow, now=night) == 2  # its own tickets are open, of course
 
