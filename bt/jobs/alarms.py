@@ -36,6 +36,7 @@ from bt.common.calendars import SessionType, TradingCalendar
 from bt.common.config import RiskConfig, load_config
 from bt.common.errors import BTError, ConfigError
 from bt.common.logging import configure_logging
+from bt.common.numbers import grouped
 from bt.common.rules.models import Segment, Side
 from bt.common.rules.registry import MarketRules
 from bt.common.settings import Settings, get_settings
@@ -69,7 +70,7 @@ from bt.live.minutes import View, remember
 from bt.live.nav import listing, look, stale
 from bt.live.notifier import Alert, Outcome, Severity, send_alert
 from bt.live.ticket_export import kite_baskets
-from bt.live.tickets import MARKET_CLOSE, MARKET_OPEN, way_out
+from bt.live.tickets import MARKET_CLOSE, MARKET_OPEN, Sheet, way_out
 from bt.risk.scenario_config import VarConfig, load_scenarios
 
 Send = Callable[[Alert, Settings], object]
@@ -211,16 +212,22 @@ def observe(
     return "\n".join(text), int(bool(alarms))
 
 
-def remaining(
-    conn: Connection, book: str, now: dt.datetime, ask: Ask, desk: Desk, args: argparse.Namespace
-) -> str:
-    """The trades that are left, from what is in the account and not from the book, which may
-    not have the last trades yet."""
-    goal = {} if args.close_all else last_goal(conn, book)
+def to_trade(
+    conn: Connection, book: str, now: dt.datetime, ask: Ask, desk: Desk, *, close_all: bool
+) -> Sheet:
+    """The trades that are left to cut or close the book, from what is in the account and not
+    from the book, which may not have the last trades yet."""
+    goal = {} if close_all else last_goal(conn, book)
     account = held(ask("holdings"), ask("positions"))
     prices = quotes(ask, map(listing, account))
     listed = instruments(conn, account, prices, desk.rules, ist_date(now))
-    way = way_out(account, goal, listed, ist_date(now), now, desk.risk)
+    return way_out(account, goal, listed, ist_date(now), now, desk.risk)
+
+
+def remaining(
+    conn: Connection, book: str, now: dt.datetime, ask: Ask, desk: Desk, args: argparse.Namespace
+) -> str:
+    way = to_trade(conn, book, now, ask, desk, close_all=args.close_all)
     text = lines(way) or ["nothing is left to trade"]
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -289,7 +296,7 @@ def main(
                     text = "\n".join(["ended:", *resume(conn, args.book, args.note)])
                 case _:
                     nav.pay_in(conn, args.book, args.amount, args.note, income=args.income)
-                    text = f"{args.book}: Rs {args.amount:+,}"
+                    text = f"{args.book}: Rs {grouped(args.amount, 2, plus=True)}"
     except (BTError, psycopg.errors.IntegrityError) as error:
         if args.command == "close":
             title = f"{args.book}: the value of the day is not on record"

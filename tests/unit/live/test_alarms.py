@@ -280,11 +280,12 @@ def test_a_message_that_stops_the_book() -> None:
     assert alert.title == "E1: K2, stop, no position may get larger"
     assert alert.body.splitlines() == [
         "1.55% of NAV lost today, level 1.50%",
-        "Rs 9,845,000, today -155,000 (-1.55%), 3.20% below the highest close",
-        "lost most today: INFY -120,000, M&M -40,000",
-        "1. Cancel the orders of the tickets below that are in the market.",
-        "2. To go on: alarms resume E1 REASON. Until then only trades that make a position "
-        "smaller.",
+        "Rs 98,45,000, today \N{MINUS SIGN}1,55,000 (\N{MINUS SIGN}1.55%), "
+        "3.20% below the highest close",
+        "lost most today: INFY \N{MINUS SIGN}1,20,000, M&M \N{MINUS SIGN}40,000",
+        "1. Cancel the orders of these tickets that are in the market.",
+        "2. To go on: the page RISK, or alarms resume E1 REASON. Until then only trades that "
+        "make a position smaller.",
         "T-1 BUY 5 X",
     ]
 

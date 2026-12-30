@@ -14,6 +14,7 @@ from typing import Literal
 
 from psycopg.types.json import Jsonb
 
+from bt.common.numbers import grouped
 from bt.live.broker import Ask, held, trades_of_today
 from bt.live.chain import Connection
 from bt.live.executions import import_trades
@@ -41,7 +42,8 @@ class Difference:
 
     def __str__(self) -> str:
         where = f" ({self.ref})" if self.ref else ""
-        return f"{self.kind} {self.symbol}: {self.book:,} here, {self.broker:,} there{where}"
+        here, there = grouped(self.book), grouped(self.broker)
+        return f"{self.kind} {self.symbol}: {here} here, {there} there{where}"
 
 
 def _record(

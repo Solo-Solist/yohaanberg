@@ -48,6 +48,7 @@ pytestmark = pytest.mark.integration
 __all__ = ["own"]
 FUTURE = "INFY26JUNFUT"
 TOMORROW = SESSION + dt.timedelta(days=1)
+WAITING = "tickets of Tue 02 Jun without a result: 1"
 
 
 class Account:
@@ -138,7 +139,7 @@ def test_a_difference_stops_new_tickets_until_it_is_resolved(own: str) -> None:
         "external INFY: 0 here, 300 there (NSE-2026-06-02-4)",
         f"external: {job.ACTIONS['external']}",
     ]
-    with pytest.raises(TicketError, match=f"^no tickets: {SECOND} has no result; differences"):
+    with pytest.raises(TicketError, match=f"^no tickets: {WAITING}; differences"):
         new_sheet(own, TOMORROW, clock(16))
     assert trades(own, clock(16), kite, "override", SECOND, "no buyers") == 0
     assert trades(own, clock(16), kite, "adopt", "E1", "from the phone") == 0
@@ -246,7 +247,7 @@ def test_a_trade_that_was_taken_out_of_the_book(conn: Connection) -> None:
     kite.trade(FUTURE, SELL, 40400, clock(9, 21))
     assert compare(conn, "E1", SESSION, kite) == []
     # the trades it has recorded itself are compared
-    assert obstacles(conn, "E1", TOMORROW) == [f"{FIRST} has no result"]
+    assert obstacles(conn, "E1", TOMORROW) == [WAITING]
     take_back(conn, 2, "not mine")
     again = Difference("external", FUTURE, 0, -40400, "NFO-2026-06-02-1")
     assert compare(conn, "E1", SESSION, kite) == [again]
@@ -315,7 +316,7 @@ def test_tickets_need_a_comparison_after_the_last_trade(conn: Connection) -> Non
     adopt(conn, "E2", [Trade("INFY", BUY, 1, D(1), clock(10))], "another account")
     assert obstacles(conn, "E1", TOMORROW) == []
     take_back(conn, 2, "x")
-    assert obstacles(conn, "E1", TOMORROW) == [f"{FIRST} has no result", *missing]
+    assert obstacles(conn, "E1", TOMORROW) == [WAITING, *missing]
 
 
 def test_what_goes_on_record(conn: Connection) -> None:

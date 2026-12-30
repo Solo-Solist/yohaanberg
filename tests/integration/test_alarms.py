@@ -147,6 +147,10 @@ def shared() -> Iterator[str]:
         yield dsn
 
 
+def plain(text: str) -> str:
+    return text.replace("\N{MINUS SIGN}", "-")
+
+
 @dataclass(frozen=True)
 class Level:
     title: str
@@ -170,7 +174,7 @@ SWINGS = {
 LEVELS = {
     "K0": Level(
         "K0, do not place these tickets",
-        [f"{SECOND} SELL INFY26JUNFUT: price moved; the price is 1,531.5 and was 1,500.00"],
+        [f"{SECOND} SELL INFY26JUNFUT: price moved; the price is 1,531.50 and was 1,500.00"],
         "ticket",
         [],
         {"INFY26JUNFUT": 0.021},
@@ -179,8 +183,8 @@ LEVELS = {
         "K1, stop, no position may get larger",
         [
             "1.28% of NAV lost today, level 1.26%",
-            "Rs 9,872,000, today -128,000 (-1.28%), 1.28% below the highest close",
-            "lost most today: INFY -128,000",
+            "Rs 98,72,000, today -1,28,000 (-1.28%), 1.28% below the highest close",
+            "lost most today: INFY -1,28,000",
         ],
         "reduce",
         [f"{SECOND} SELL 40,400 INFY26JUNFUT"],
@@ -205,8 +209,8 @@ LEVELS = {
         "K2, stop, no position may get larger",
         [
             "1.60% of NAV lost today, level 1.50%",
-            "Rs 9,840,000, today -160,000 (-1.60%), 1.60% below the highest close",
-            f"lost most today: {TCS} -105,000, M&M -55,000",
+            "Rs 98,40,000, today -1,60,000 (-1.60%), 1.60% below the highest close",
+            f"lost most today: {TCS} -1,05,000, M&M -55,000",
         ],
         "reduce",
         [f"{SECOND} SELL 40,400 INFY26JUNFUT"],
@@ -216,7 +220,7 @@ LEVELS = {
         "K2, stop, no position may get larger",
         [
             "40.0% move of INDIA VIX since yesterday, level 40.00%",
-            "Rs 10,000,000, today +0 (+0.00%), 0.00% below the highest close",
+            "Rs 1,00,00,000, today 0 (0.00%), 0.00% below the highest close",
             "lost most today: nothing",
         ],
         "reduce",
@@ -227,7 +231,7 @@ LEVELS = {
         "K2, stop, no position may get larger",
         [
             "10.0% move of SENSEX since yesterday, level 10.00%",
-            "Rs 10,000,000, today +0 (+0.00%), 0.00% below the highest close",
+            "Rs 1,00,00,000, today 0 (0.00%), 0.00% below the highest close",
             "lost most today: nothing",
         ],
         "reduce",
@@ -238,8 +242,8 @@ LEVELS = {
         "K3, cut every position to 50%",
         [
             "10.04% below the highest close, level 10.00%",
-            "Rs 9,896,000, today -104,000 (-1.04%), 10.04% below the highest close",
-            "lost most today: INFY -104,000",
+            "Rs 98,96,000, today -1,04,000 (-1.04%), 10.04% below the highest close",
+            "lost most today: INFY -1,04,000",
         ],
         "cut",
         [  # nobody knows the lots of these futures, so each of them counts as one
@@ -255,7 +259,7 @@ LEVELS = {
         "K4, close every position",
         [
             "15.04% below the highest close, level 15.00%",
-            "Rs 9,940,000, today -60,000 (-0.60%), 15.04% below the highest close",
+            "Rs 99,40,000, today -60,000 (-0.60%), 15.04% below the highest close",
             "lost most today: INFY -60,000",
         ],
         "close",
@@ -272,8 +276,8 @@ LEVELS = {
         "K4, close every position",
         [
             "3.04% of NAV lost today while the VaR model is red, level 3.00%",
-            "Rs 9,696,000, today -304,000 (-3.04%), 4.00% below the highest close",
-            "lost most today: INFY -304,000",
+            "Rs 96,96,000, today -3,04,000 (-3.04%), 4.00% below the highest close",
+            "lost most today: INFY -3,04,000",
         ],
         "close",
         [
@@ -307,7 +311,7 @@ def test_each_level_sends_a_message_with_what_to_do(shared: str, name: str) -> N
     steps = [f"{i}. {step}" for i, step in enumerate(steps, start=1)]
     text = [line.replace("E1-", f"{book}-") for line in level.text]
     after = [line.replace("E1-", f"{book}-") for line in level.after]
-    assert alert.body.splitlines() == text + steps + after
+    assert plain(alert.body).splitlines() == text + steps + after
     # it is told once; what it stops stays stopped
     later = clock(level.minute[0], level.minute[1] + 1)
     assert alarms(shared, later, kite, "watch", book) == (1, [])
@@ -869,13 +873,13 @@ def test_a_ticket_that_must_not_be_placed(shared: str) -> None:
     kite.old = {"INFY26JUNFUT": clock(15, 29, day=MONDAY)}
     assert watch(clock(9, 29)) == []
     kite.old = {"INFY26JUNFUT": clock(9, 15)}
-    found = [f"{second} SELL INFY26JUNFUT: old price; the price is 1,500 and was 1,500.00"]
+    found = [f"{second} SELL INFY26JUNFUT: old price; the price is 1,500.00 and was 1,500.00"]
     assert watch(clock(9, 31)) == found
     kite.old = {}
     # more than 3% away from the price it was made with
     kite.price["M&M"] = (2909, 3000)
     assert watch(clock(9, 32)) == [
-        f"{first} SELL M&M: price moved; the price is 2,909 and was 3,000.00"
+        f"{first} SELL M&M: price moved; the price is 2,909.00 and was 3,000.00"
     ]
     assert watch(clock(9, 33)) == []
 
@@ -979,7 +983,8 @@ def test_the_value_of_the_day(own: str, capsys: pytest.CaptureFixture[str]) -> N
     kite.move(INFY=0.01)
     assert alarms(own, clock(9), kite, "money", "E1", "5000", "dividend", "--income") == (0, [])
     assert alarms(own, clock(9), kite, "money", "E1", "-1000000", "out") == (0, [])
-    assert capsys.readouterr().out.endswith("E1: Rs +5,000\nE1: Rs -1,000,000\n")
+    out = plain(capsys.readouterr().out)
+    assert out.endswith("E1: Rs +5,000.00\nE1: Rs -10,00,000.00\n")
 
     def close(now: dt.datetime) -> tuple[int, list[str]]:
         capsys.readouterr()
@@ -999,7 +1004,7 @@ def test_the_value_of_the_day(own: str, capsys: pytest.CaptureFixture[str]) -> N
     assert close(clock(16, 21)) == (0, [])
     out = capsys.readouterr().out
     assert out == (
-        "E1: Rs 9,065,000, today +60,000 (+0.67%), 0.00% below the highest close, 4 positions\n"
+        "E1: Rs 90,65,000, today +60,000 (+0.67%), 0.00% below the highest close, 4 positions\n"
     )
     assert close(clock(16, 22)) == failed
     assert "already exists" in capsys.readouterr().err

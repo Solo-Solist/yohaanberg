@@ -427,7 +427,7 @@ def test_no_new_sheet_before_the_old_tickets_have_a_result(conn: Connection) -> 
     night = clock(20)
     set_clock(conn, night)
     log_fill(conn, FIRST, 30001, D("2985"), dt.time(9, 21))
-    with pytest.raises(TicketError, match="no tickets: E1-20260602-1-02 has no result; not comp"):
+    with pytest.raises(TicketError, match="of Tue 02 Jun without a result: 1; not comp"):
         give_out(conn, tomorrow, now=night)
     assert give_out(conn, tomorrow, book="E2", now=night) == 1  # another account
     override(conn, SECOND, "too expensive")

@@ -1,0 +1,46 @@
+{% macro side(word) %}<span class="side {{ word|lower }}">{{ word }}</span>{% endmacro %}
+
+{% macro made(value) %}
+{% if value is none %}-{% else %}<span class="{{ 'gain' if value > 0 else 'loss' if value < 0 }}">{{ value|grouped(plus=True) }}</span>{% endif %}
+{% endmacro %}
+
+{% macro share(value, places=2) %}
+{% if value is none %}-{% else %}<span class="{{ 'gain' if value > 0 else 'loss' if value < 0 }}">{{ value|percent(places, plus=True) }}</span>{% endif %}
+{% endmacro %}
+
+{% macro days(book, code, session, before, after) %}
+<nav class="days" aria-label="Other days">
+  {% if before %}<a href="/{{ book|urlencode }}/{{ code }}?session={{ before }}" rel="prev">{{ before|day }}</a>{% endif %}
+  <b>{{ session|day }} {{ session.year }}</b>
+  {% if after %}<a href="/{{ book|urlencode }}/{{ code }}?session={{ after }}" rel="next">{{ after|day }}</a>{% endif %}
+</nav>
+{% endmacro %}
+
+{# How far each level of risk is away. #}
+{% macro levels(readings) %}
+<table class="levels">
+  <thead><tr><th scope="col" class="l">Level</th><th scope="col" class="l">Measure</th><th scope="col">Now</th><th scope="col">Reached at</th><th scope="col" class="l">Used</th><th scope="col" class="l">What it asks for</th></tr></thead>
+  <tbody>
+  {% for row in readings %}
+  {% set reached = row.used is not none and row.used >= 1 %}
+  <tr>
+    <th scope="row" class="l">{{ row.level }}</th>
+    <td class="l">{{ row.text }}</td>
+    <td>{% if row.value is none %}no price{% elif row.value < 0 %}<span class="quiet">{{ (-row.value)|percent }} gained</span>{% else %}{{ row.value|percent }}{% endif %}</td>
+    <td>{{ row.limit|percent }}</td>
+    <td class="l">{% if row.used is not none %}<svg class="meter{{ ' reached' if reached else ' near' if row.used >= 0.75 }}" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="8"/><rect width="{{ [100 * row.used, 100]|min }}" height="8"/></svg> {{ row.used|percent(0) }}{% if reached %} <b class="loss">reached</b>{% endif %}{% endif %}</td>
+    <td class="l">{{ {"close": "close every position", "cut": "cut every position by half", "reduce": "no position gets larger"}[row.do] }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{% macro chart(content, label) %}
+<figure class="chart" data-chart="{{ content|json }}" aria-label="{{ label }}"></figure>
+{% endmacro %}
+
+{# What went wrong in the form that was sent. #}
+{% macro problem_of(problem) %}
+<p class="problem" role="alert">{{ (problem|string)[:1]|upper }}{{ (problem|string)[1:] }}.</p>
+{% endmacro %}

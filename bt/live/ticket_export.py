@@ -7,6 +7,7 @@ import json
 from collections.abc import Iterable, Sequence
 from itertools import batched
 
+from bt.common.numbers import crore, grouped
 from bt.common.rules.models import Segment, Side
 from bt.common.timeutil import to_ist
 from bt.live.tickets import Sheet, Ticket, TicketError
@@ -28,7 +29,7 @@ th, td { padding: 5px; text-align: right } .l { text-align: left }
 """
 
 RISK_FROM, WINDOW = "09:20", "14:30"  # spec 11 s4.1, spec 07 s7.3
-_RULES = (
+RULES = (
     "Trade in this order. You can stop after any ticket. If you leave one out, get a new sheet "
     "before you go on.",
     "Limit orders only. Start at the start price and never go outside lowest to highest. If the "
@@ -41,12 +42,12 @@ _RULES = (
 # --------------------------------------------------------------------------------- paper
 
 
-def _parts(orders: Sequence[int]) -> str:
+def parts(orders: Sequence[int]) -> str:
     """``3 x 500 + 1 x 499``; empty for a single order."""
     if len(orders) == 1:
         return ""
     sizes = sorted(set(orders), reverse=True)
-    return " + ".join(f"{orders.count(size)} x {size:,}" for size in sizes)
+    return " + ".join(f"{orders.count(size)} x {grouped(size)}" for size in sizes)
 
 
 def _table(kind: str, columns: Sequence[tuple[str, str]], rows: Iterable[Iterable[str]]) -> str:
@@ -61,10 +62,6 @@ def _table(kind: str, columns: Sequence[tuple[str, str]], rows: Iterable[Iterabl
     head = cells("th", (name for name, _ in columns))
     body = "".join(f"<tr>{cells('td', row)}</tr>" for row in rows)
     return f'<table class="{kind}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
-
-
-def _crore(inr: float) -> str:
-    return f"{inr / 1e7:,.2f}"
 
 
 _COLUMNS = (
@@ -83,11 +80,11 @@ def _row(ticket: Ticket) -> list[str]:
         RISK_FROM if ticket.urgency == "risk" else WINDOW,
         ticket.side.value,
         instrument.symbol,
-        f"{ticket.quantity:,}",
-        f"{ticket.quantity // instrument.lot:,}" if instrument.segment is Segment.FUT else "",
-        _parts(ticket.orders),
-        *(f"{price:,}" for price in (ticket.limit, ticket.low, ticket.high)),
-        _crore(value),
+        grouped(ticket.quantity),
+        grouped(ticket.quantity // instrument.lot) if instrument.segment is Segment.FUT else "",
+        parts(ticket.orders),
+        *(grouped(price, 2) for price in (ticket.limit, ticket.low, ticket.high)),
+        crore(value),
         f"{100 * ticket.before:.2f} to {100 * ticket.after:.2f}",
         f"{1e4 * ticket.cost_inr / value:.0f}",
         why + (f" and {len(more)} more" if more else ""),
@@ -107,15 +104,15 @@ def render_html(book: str, number: int, sheet: Sheet) -> str:
         f"<title>{html.escape(title)}</title><style>{_STYLE}</style></head><body>"
         f"<h1>{html.escape(title)}</h1>"
         f"<p>Made {to_ist(sheet.made_at):%d %b %H:%M} IST. {len(sheet.tickets)} tickets: buy "
-        f"Rs {_crore(bought)} crore, sell Rs {_crore(sold)} crore, expected cost Rs {cost:,.0f}. "
+        f"Rs {crore(bought)} crore, sell Rs {crore(sold)} crore, expected cost Rs {grouped(cost)}. "
         f"They take the book {100 * sheet.done:.0f}% of the way to the plan.</p>"
-        "<ol>" + "".join(f"<li>{rule}</li>" for rule in _RULES) + "</ol>",
+        "<ol>" + "".join(f"<li>{rule}</li>" for rule in RULES) + "</ol>",
         _table("tickets", _COLUMNS, map(_row, sheet.tickets)),
     ]
     if sheet.left_out:
         columns = (("side", "l"), ("symbol", "l"), ("quantity", ""), ("why", "l why"))
         rows = (
-            (out.side.value, out.symbol, f"{out.quantity:,}", out.why.replace("_", " "))
+            (out.side.value, out.symbol, grouped(out.quantity), out.why.replace("_", " "))
             for out in sheet.left_out
         )
         parts += ["<h2>Left out</h2>", _table("", columns, rows)]

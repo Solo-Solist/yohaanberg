@@ -77,3 +77,9 @@ def test_a_file_without_a_column() -> None:
         read_tradebook(HEAD.replace("price,trade_id,", "") + "\n")
     with pytest.raises(ExecutionError, match="no column exchange, order_execution_time"):
         read_tradebook("")
+
+
+@pytest.mark.parametrize("text", ["PK\3\4\0\r\0\n", f"{HEAD}\n{'x' * 200_000}\n"])
+def test_an_excel_file(text: str) -> None:
+    with pytest.raises(ExecutionError, match=r"^the tradebook is not a CSV file: "):
+        read_tradebook(text)

@@ -58,7 +58,7 @@ def test_no_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(BrokerError, match=f"^{re.escape(text)}$"):
         ask_kite("trades")
     monkeypatch.setenv("PATH", "/nowhere")
-    with pytest.raises(BrokerError, match=r"kite --json orders trades: .*No such file"):
+    with pytest.raises(BrokerError, match="cannot be started on this machine: No such file"):
         ask_kite("trades")
 
     def asleep(*_: object, timeout: float, **__: object) -> None:

@@ -23,6 +23,7 @@ from pydantic import TypeAdapter
 
 from bt.common.config import RiskConfig
 from bt.common.errors import BTError
+from bt.common.numbers import grouped
 from bt.common.rules.models import Segment, TickKind
 from bt.common.rules.registry import MarketRules
 from bt.common.timeutil import ist_datetime, to_ist
@@ -42,29 +43,32 @@ VIX, INDICES = "NSE:INDIA VIX", ("NSE:NIFTY 50", "BSE:SENSEX")
 AGAIN = dt.timedelta(minutes=30)  # while there are no prices, the alarm is repeated
 SHOWN = 60  # trades in one message
 
+# Each step names the page of the terminal and the job that does the same.
 _GO_ON = (
-    "To go on: alarms resume {book} REASON. Until then only trades that make a position smaller."
+    "To go on: the page RISK, or alarms resume {book} REASON. Until then only trades that make a "
+    "position smaller."
 )
 _LIST = (
     "Cancel all open orders and GTT orders in Kite.",
-    "Make the trades below in this order. alarms list {book} has what is left of them at the "
-    "prices of the moment, with --out as baskets for Kite.",
-    "In the evening: trades adopt {book} REASON.",
+    "Make the trades below in this order. The page RISK, or alarms list {book} --out FOLDER, has "
+    "what is left of them at the prices of the moment, also as baskets for Kite.",
+    "In the evening: the page RECON, or trades adopt {book} REASON, takes them into the book.",
 )
 STEPS: dict[Do, tuple[str, tuple[str, ...]]] = {
     "ticket": (
         "do not place these tickets",
         (
             "Cancel the order if it is in the market.",
-            "Wait until the price is back, or write why not: trades override TICKET REASON.",
+            "Wait until the price is back, or write why not: the page TKT, or trades override "
+            "TICKET REASON.",
         ),
     ),
     "urgent": (
         "urgent tickets are not done",
         (
-            "Trade them until 15:28 at a price that fills at once, or write why not: "
-            "trades override TICKET REASON.",
-            "If they are done, log them: trades fill, or trades import {book}.",
+            "Trade them until 15:28 at a price that fills at once, or write why not: the page "
+            "TKT, or trades override TICKET REASON.",
+            "If they are done, write them down: the page EXEC, or trades import {book}.",
         ),
     ),
     "prices": (
@@ -78,7 +82,7 @@ STEPS: dict[Do, tuple[str, tuple[str, ...]]] = {
     "level": ("a level is not watched", ("Look at it in Kite yourself.",)),
     "reduce": (
         "stop, no position may get larger",
-        ("Cancel the orders of the tickets below that are in the market.", _GO_ON),
+        ("Cancel the orders of these tickets that are in the market.", _GO_ON),
     ),
     "cut": (
         "cut every position to {share:.0%}",
@@ -89,8 +93,8 @@ STEPS: dict[Do, tuple[str, tuple[str, ...]]] = {
         (
             *_LIST,
             "Go on only after a full review of the strategy: after a drawdown as a new book, "
-            "otherwise with alarms resume {book} REASON. Until then only trades that make a "
-            "position smaller.",
+            "otherwise with the page RISK, or alarms resume {book} REASON. Until then only "
+            "trades that make a position smaller.",
         ),
     ),
     "everything": (
@@ -101,8 +105,10 @@ STEPS: dict[Do, tuple[str, tuple[str, ...]]] = {
             "closes positions. The dealers are at 080 4718 1888.",
             "To lock yourself out for 12 hours, once nothing is open: account.zerodha.com, "
             "Kill switch.",
-            "alarms list {book} --close-all lists the trades that close every position.",
-            "To go on: alarms resume {book} REASON. Until then there are no tickets at all.",
+            "The page RISK, or alarms list {book} --close-all, lists the trades that close every "
+            "position.",
+            "To go on: the page RISK, or alarms resume {book} REASON. Until then there are no "
+            "tickets at all.",
         ),
     ),
 }
@@ -251,8 +257,8 @@ def judge_tickets(
         if problems:
             text = (
                 f"{row['ticket_id']} {ticket.side} {row['symbol']}: "
-                f"{', '.join(sorted(problems)).replace('_', ' ')}; the price is {quote.price:,} "
-                f"and was {ticket.instrument.price:,}"
+                f"{', '.join(sorted(problems)).replace('_', ' ')}; the price is "
+                f"{grouped(quote.price, 2)} and was {grouped(ticket.instrument.price, 2)}"
             )
             found.append(Alarm("K0", row["ticket_id"], text, "ticket"))
     rule = risk.kill_ladder.k1_sleeve_intraday
@@ -261,7 +267,7 @@ def judge_tickets(
     filled = sum(row["limit"] * (row["quantity"] - row["left"]) for row in urgent)
     late = to_ist(now).time() >= rule.urgent_fill_from
     if late and planned and filled / planned < Decimal(repr(rule.urgent_fill_fraction)):
-        waiting = [f"{r['side']} {r['left']:,} {r['symbol']}" for r in urgent if r["left"]]
+        waiting = [f"{r['side']} {grouped(r['left'])} {r['symbol']}" for r in urgent if r["left"]]
         text = (
             f"{filled / planned:.0%} of the urgent tickets are filled, level "
             f"{rule.urgent_fill_fraction:.0%}: {', '.join(waiting)}"
@@ -362,7 +368,7 @@ def message(
     body = [alarm.text for alarm in alarms]
     if now is not None and do in STOPS:
         body.append(str(now))
-        worst = [f"{symbol} {inr:,.0f}" for symbol, inr in now.change.items() if inr < 0][:5]
+        worst = [f"{symbol} {grouped(inr)}" for symbol, inr in now.change.items() if inr < 0][:5]
         body.append(f"lost most today: {', '.join(worst) or 'nothing'}")
     body += [f"{i}. {step.format(book=book)}" for i, step in enumerate(steps, start=1)]
     if do == "reduce":
@@ -376,8 +382,11 @@ def message(
 
 
 def lines(way: Sheet) -> list[str]:
-    out = [f"{t.side} {t.quantity:,} {t.instrument.symbol} at {t.limit:,}" for t in way.tickets]
-    return out + [f"{o.side} {o.quantity:,} {o.symbol}: {o.why}" for o in way.left_out]
+    out = [
+        f"{t.side} {grouped(t.quantity)} {t.instrument.symbol} at {grouped(t.limit, 2)}"
+        for t in way.tickets
+    ]
+    return out + [f"{o.side} {grouped(o.quantity)} {o.symbol}: {o.why}" for o in way.left_out]
 
 
 def ending(conn: Connection, book: str, session: dt.date, do: Do) -> dict[str, str]:
@@ -390,7 +399,9 @@ def ending(conn: Connection, book: str, session: dt.date, do: Do) -> dict[str, s
         "ORDER BY ticket_id",
         [book, session, do != "reduce"],
     ).fetchall()
-    return {ticket: f"{ticket} {side} {left:,} {symbol}" for ticket, side, left, symbol in rows}
+    return {
+        ticket: f"{ticket} {side} {grouped(left)} {symbol}" for ticket, side, left, symbol in rows
+    }
 
 
 def record(

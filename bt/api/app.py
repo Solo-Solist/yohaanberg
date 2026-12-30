@@ -1,4 +1,5 @@
-"""Terminal API. P0 scope: liveness, dependency health and metrics (spec 11 s6).
+"""Terminal API: liveness, dependency health and metrics (spec 11 s6), and at ``/`` the pages
+of the terminal (P4-12).
 
 Business endpoints and authentication arrive with ticket P4-11. Until then the API is
 reachable only inside the compose network / VPN.
@@ -21,6 +22,7 @@ from bt.common.logging import configure_logging, get_logger
 from bt.common.metrics import DEP_LATENCY, DEP_UP, git_sha, set_build_info
 from bt.common.settings import Settings, get_settings
 from bt.common.timeutil import SystemClock, format_ist
+from bt.terminal.app import create_terminal
 
 SERVICE = "api"
 REQUIRED_EXTENSIONS = frozenset({"btree_gist", "vector"})
@@ -142,4 +144,5 @@ def create_app(
 
     app.include_router(router)
     app.mount("/metrics", make_asgi_app())
+    app.mount("/", create_terminal(settings))
     return app

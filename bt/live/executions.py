@@ -23,6 +23,7 @@ from bt.common.timeutil import IST, ist_date, ist_datetime
 from bt.live.chain import Connection
 
 Source = Literal["typed", "tradebook", "adopted"]
+REPLACED = "replaced by the broker's trades"
 
 
 class ExecutionError(BTError):
@@ -165,10 +166,14 @@ def read_tradebook(text: str) -> list[Trade]:
     UNVERIFIED: the columns are those a third party lists, dates are taken to be ISO. Every
     row must be read, otherwise there is an error."""
     reader = csv.DictReader(StringIO(text))
-    if missing := set(_COLUMNS) - set(reader.fieldnames or ()):
+    try:
+        missing, rows = set(_COLUMNS) - set(reader.fieldnames or ()), [*reader]
+    except csv.Error as error:  # the Console also has an Excel file
+        raise ExecutionError(f"the tradebook is not a CSV file: {error}") from error
+    if missing:
         raise ExecutionError(f"the tradebook has no column {', '.join(sorted(missing))}")
     trades = []
-    for number, row in enumerate(reader, start=2):
+    for number, row in enumerate(rows, start=2):
         try:
             trades.append(_trade(row))
         except (ValueError, TypeError, AttributeError, InvalidOperation) as error:
@@ -222,7 +227,7 @@ def import_trades(conn: Connection, book: str, trades: Sequence[Trade]) -> Impor
             fewer[ticket_id] = (told, traded)
             continue
         for seq, _ in rows:
-            take_back(conn, seq, "replaced by the broker's trades")
+            take_back(conn, seq, REPLACED)
         _write(conn, book, ticket_id, found, "tradebook")
         recorded += len(found)
     return Imported(recorded, known, tuple(no_ticket), tuple(taken_back), fewer)

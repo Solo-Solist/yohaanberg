@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Targets</h1>
+{% for run in runs %}
+<h2>{{ run.strategy_id }}, as of {{ run.as_of|ist_date|day }} {{ run.as_of|time }}</h2>
+<p>The book is {{ run.away|percent(1) }} of its value away from the targets, buys and sales together.</p>
+<div class="wide">
+<table>
+  <thead><tr><th scope="col" class="l">Symbol</th><th scope="col">Target</th><th scope="col">Now</th><th scope="col">Difference</th><th scope="col">₹</th><th scope="col" class="l">Ticket</th></tr></thead>
+  <tbody>{% for row in run.lines %}
+  <tr><th scope="row" class="l"><a href="/{{ book|urlencode }}/SIG?symbol={{ row.symbol|urlencode }}">{{ row.symbol }}</a></th><td>{{ row.goal|percent(2, True) }}</td><td>{{ row.now|percent(2, True) if row.now is not none else "no price" }}</td><td>{{ row.gap|percent(2, True) if row.gap is not none else "-" }}</td><td>{{ (row.gap * seen.nav)|grouped(0, True) if row.gap is not none and seen.nav else "-" }}</td>
+    <td class="l">{% for line in row.tickets %}<div>{{ parts.side(line.side) }} {{ line.quantity|grouped }} {{ "shares" if line.symbol == row.symbol else "in futures" }}, {{ {"skipped": "not traded", "partial": "done in part"}.get(line.status, line.status) }}</div>{% endfor %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+</div>
+{% else %}
+<p class="quiet">There are no targets on record. The daily run (P4-03) writes them down each evening, with the signals.</p>
+{% endfor %}
+{% endblock %}

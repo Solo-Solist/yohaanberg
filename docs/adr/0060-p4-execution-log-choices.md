@@ -17,7 +17,7 @@
 ## Not met
 
 - **UNVERIFIED: the tradebook.** The columns are those a third party lists. Dates must be ISO, every row must be understood, or nothing is read. How a share outside series EQ is written is not known; such a trade would be named as one without a ticket.
-- A command line only, until there is a form (P4-12). Nothing starts `day` at 16:20 (P4-13).
+- Nothing starts `day` at 16:20 (P4-13).
 - `live.positions` has quantities, no cost price, profit or charges. Charges are checked against contract notes later (07 s9, T23).
 
 ## Checked

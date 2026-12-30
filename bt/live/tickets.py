@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from uuid import UUID
@@ -152,21 +152,32 @@ def start_price(ticket: Ticket, now: Instrument, risk: RiskConfig) -> Decimal:
     return min(max(price, ticket.low), ticket.high)
 
 
+def _parts(quantity: int, most: int, lot: int) -> tuple[int, ...]:
+    """Equal parts of whole lots, none larger than ``most``; nothing when one lot is."""
+    lots, most = quantity // lot, most // lot
+    if most < 1:
+        return ()
+    count = -(-lots // most)
+    return tuple(lot * (lots // count + (i < lots % count)) for i in range(count))
+
+
 def _orders(
     instrument: Instrument, quantity: int, high: Decimal, nav_inr: float, risk: RiskConfig
 ) -> tuple[int, ...]:
-    """Equal parts, each small enough; none when one lot is too much for an order."""
-    rules, lot = risk.tickets, instrument.lot
+    rules = risk.tickets
     largest = int(Decimal(min(rules.max_order_inr, rules.max_order_nav * nav_inr)) / high)
     if instrument.segment is Segment.EQ_DELIVERY:
         largest = min(largest, rules.max_order_shares)
     if instrument.largest_order is not None:
         largest = min(largest, instrument.largest_order)
-    lots, most = quantity // lot, largest // lot
-    if most < 1:
-        return ()
-    count = -(-lots // most)
-    return tuple(lot * (lots // count + (i < lots % count)) for i in range(count))
+    return _parts(quantity, largest, instrument.lot)
+
+
+def rest(ticket: Ticket, filled: int) -> Ticket:
+    """What is left once ``filled`` is done, in orders no larger than those of the ticket."""
+    left = ticket.quantity - filled
+    orders = _parts(left, max(ticket.orders), ticket.instrument.lot)
+    return replace(ticket, quantity=left, orders=orders)
 
 
 def check(
@@ -358,20 +369,27 @@ def way_out(
 _SHEET = TypeAdapter(Sheet)
 
 
-def obstacles(conn: Connection, book: str, session: dt.date, *, smaller: bool = False) -> list[str]:
+def obstacles(
+    conn: Connection,
+    book: str,
+    session: dt.date,
+    *,
+    smaller: bool = False,
+    logs: Iterable[str] = LOGS,
+) -> list[str]:
     """Why ``book`` gets no tickets for ``session``: a log is broken (spec 11 s4.2), nobody
     knows what became of the tickets of an earlier session, the book is not known to agree
     with the broker (spec 11 s4.6), or an alarm has stopped it (``bt/live/alarms.py``). Only
     the trader's own stop, K5, also holds back tickets that all make positions
-    ``smaller``."""
-    broken = [log for log in LOGS if verify_chain(conn, log).breaks]
+    ``smaller``. Checking ``logs`` takes long; the screens leave it out."""
+    broken = [log for log in logs if verify_chain(conn, log).breaks]
     found = [f"{log} is not what was written to it" for log in broken]
     waiting = conn.execute(
-        "SELECT ticket_id FROM live.ticket_results "
-        "WHERE book = %s AND session < %s AND status = 'open' ORDER BY ticket_id",
+        "SELECT session, count(*) FROM live.ticket_results WHERE book = %s AND session < %s "
+        "AND status = 'open' GROUP BY session ORDER BY session",
         [book, session],
     ).fetchall()
-    found += [f"{ticket_id} has no result" for (ticket_id,) in waiting]
+    found += [f"tickets of {day:%a %d %b} without a result: {count}" for day, count in waiting]
     compared, differences, traded = conn.execute(
         """
         SELECT r.created_at, coalesce(jsonb_array_length(r.differences), 0), f.created_at

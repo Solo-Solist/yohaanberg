@@ -59,7 +59,8 @@ def ask_kite(what: Question, *names: str) -> str:
     except subprocess.TimeoutExpired as error:
         raise BrokerError(f"{' '.join(command)}: no answer in a minute") from error
     except OSError as error:
-        raise BrokerError(f"{' '.join(command)}: {error}") from error
+        text = f"the program kite cannot be started on this machine: {error.strerror}"
+        raise BrokerError(text) from error
     if done.returncode:  # with --json most errors are on standard output
         text = " ".join((done.stderr + done.stdout).split())
         raise BrokerError(f"{' '.join(command)}: {text}")

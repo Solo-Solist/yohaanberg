@@ -102,6 +102,9 @@ class Settings(BaseSettings):
 
     api_host: str = "0.0.0.0"  # noqa: S104 - container-internal; Caddy and the VPN front it
     api_port: int = Field(default=8000, ge=1, le=65535)
+    # Name of the machine in the VPN, when the terminal is opened by a name and not by a
+    # number or as localhost (P4-12).
+    terminal_host: str | None = None
 
     # Research UI (P2-16). Loopback by default; the compose service sets the host.
     research_ui_host: str = "127.0.0.1"

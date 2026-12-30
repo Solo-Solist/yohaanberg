@@ -31,7 +31,7 @@ BT_SECRETS_DIR=/run/bt-secrets docker compose --profile core --profile batch --p
 | `prefect_db_url` | prefect-server | P0 |
 | `mlflow_db_url` | mlflow (trial registry) | P2-08 |
 | `grafana_admin_password` | grafana | P0 |
-| `bt_telegram_bot_token` | notifier | when Telegram alerts go live |
+| `bt_telegram_bot_token` | notifier, api | when Telegram alerts go live |
 | `bt_kite_api_key`, `bt_kite_api_secret` | read-only broker link | P4-05 |
 | `bt_anthropic_api_key` | LLM extraction | P5-05 |
 | `bt_s3_*` | backups | P4-15 |

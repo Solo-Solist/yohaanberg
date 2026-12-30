@@ -33,6 +33,7 @@ from psycopg.rows import dict_row
 
 from bt.common.errors import BTError, ConfigError
 from bt.common.logging import configure_logging
+from bt.common.numbers import grouped
 from bt.common.rules.models import Side
 from bt.common.settings import Settings, get_settings
 from bt.common.timeutil import Clock, SystemClock, ist_date, ist_datetime
@@ -61,10 +62,10 @@ def results(conn: Connection, session: dt.date) -> list[Row]:
 
 
 def line(row: Row) -> str:
-    price = "" if row["price"] is None else f" at {row['price']:,.2f}"
+    price = "" if row["price"] is None else f" at {grouped(row['price'], 2)}"
     text = (
         f"{row['ticket_id']} {row['side']} {row['symbol']}: "
-        f"{row['filled']:,} of {row['quantity']:,}{price}, {row['status']}"
+        f"{grouped(row['filled'])} of {grouped(row['quantity'])}{price}, {row['status']}"
     )
     if row["reason"]:
         text += f" ({row['reason']})"
@@ -150,9 +151,12 @@ def run(conn: Connection, args: argparse.Namespace, today: dt.date, ask: Ask) ->
                 adopt(conn, args.book, done.no_ticket, args.note)
             without = "adopted" if args.command == "adopt" else "no ticket"
             for what, trades in ((without, done.no_ticket), ("taken back", done.taken_back)):
-                lines += [f"{what}: {t.side} {t.quantity:,} {t.symbol} {t.ref}" for t in trades]
+                lines += [
+                    f"{what}: {t.side} {grouped(t.quantity)} {t.symbol} {t.ref}" for t in trades
+                ]
             for ticket_id, (typed, traded) in done.fewer.items():
-                lines.append(f"not recorded: {ticket_id}, {typed:,} typed but {traded:,} traded")
+                counts = f"{grouped(typed)} typed but {grouped(traded)} traded"
+                lines.append(f"not recorded: {ticket_id}, {counts}")
             return "\n".join(lines)
     query = "SELECT * FROM live.ticket_results WHERE ticket_id = %s"
     with conn.cursor(row_factory=dict_row) as cursor:

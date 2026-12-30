@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}{{ found.open|length ~ " open, tickets" if found and found.open else "Tickets" }}{% endblock %}
+{% block main %}
+{% set here = "/" ~ book|urlencode ~ "/TKT" %}
+{% set trading = seen.fresh or seen.late %}
+<div class="head">
+  <h1>Tickets</h1>
+  {{ parts.days(book, "TKT", session, before, after) }}
+  {% if found %}
+  <div class="actions">
+    {% if baskets %}
+    {% for i in range(1, baskets + 1) %}
+    <a class="button" href="{{ here }}/basket/{{ i }}?session={{ session }}" download>Basket for Kite{% if baskets > 1 %}, part {{ i }} of {{ baskets }}{% endif %}</a>
+    {% endfor %}
+    {% endif %}
+    <a class="button second" href="{{ here }}/sheet?session={{ session }}&amp;sheet={{ found.number }}" target="_blank">Sheet to print</a>
+  </div>
+  {% endif %}
+</div>
+{% if done %}
+<p class="notice" role="status">{{ done.symbol }}: {{ done.filled|grouped }} of {{ done.quantity|grouped }} filled{% if done.paid is not none %} at {{ done.paid|grouped(2) }}{% endif %}{% if done.why_not %}, not traded further: {{ done.why_not }}{% endif %}. On record.
+  {% if done.filled %}<a href="/{{ book|urlencode }}/EXEC?session={{ session }}">Take it back</a>{% endif %}</p>
+{% endif %}
+{% set asked = typed.get("ticket") if form in ("fill", "skip") %}
+{% if problem and not (found and asked in found.open|map(attribute="ticket_id")) %}{{ parts.problem_of(problem) }}{% endif %}
+{% if waits %}
+<div class="problem">
+  <p>{{ "New tickets wait" if found else "There are no tickets" }}, because:</p>
+  <ul>{% for text in waits %}<li>{{ text }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if not found %}
+{% if not waits %}
+<p class="quiet">There are no tickets for {{ session|day }}. The daily run makes them after the close of the day before; until it is built (P4-03), <code>issue</code> in <code>bt/live/tickets.py</code> puts a sheet on record.</p>
+{% endif %}
+{% else %}
+<p>Sheet {{ found.number }}{% if found.sheets > 1 %} of {{ found.sheets }}{% endif %}, given out {{ found.given_at|time }}{% if found.given_at|ist_date != session %} on {{ found.given_at|ist_date|day }}{% endif %}:
+  {% for name, text in (("open", "open"), ("done", "done"), ("partial", "done in part"), ("skipped", "not traded")) if count[name] %}{{ count[name] }} {{ text }}{{ ", " if not loop.last }}{% endfor %}.
+  Buy ₹{{ bought|crore }} crore, sell ₹{{ sold|crore }} crore, expected cost ₹{{ cost|grouped }}. They take the book {{ found.done|percent(0) }} of the way to the plan.
+  {% for i in range(1, found.sheets + 1) if i != found.number %}<a href="{{ here }}?session={{ session }}&amp;sheet={{ i }}">Sheet {{ i }}</a>{{ " " }}{% endfor %}
+</p>
+{% if found.open and trading %}
+<details id="rules"><summary>How to trade them</summary>
+  <ol>{% for rule in rules %}<li>{{ rule }}</li>{% endfor %}
+    <li>The basket holds what is left of the open tickets{% if seen.fresh %}, at the start prices of {{ seen.at|time }}{% endif %}{% if held_back %}, without {{ held_back|join(", ") }}{% endif %}. In Kite on the web: Orders, Baskets, Import. Look at each order before you place it.</li>
+  </ol></details>
+{% endif %}
+{% if no_basket and found.open %}<p class="quiet">There is no basket for Kite: {{ no_basket }}.</p>{% endif %}
+<div class="wide">
+<table class="tickets">
+  <thead><tr>
+    <th scope="col">#</th><th scope="col">From</th><th scope="col" class="l">Side</th><th scope="col" class="l">Symbol</th>
+    <th scope="col">Quantity</th><th scope="col" class="l more">Orders</th>
+    <th scope="col">Start price</th><th scope="col">Lowest</th><th scope="col">Highest</th><th scope="col">Price now</th>
+    <th scope="col" class="more">₹ crore</th><th scope="col" class="l more">Why</th><th scope="col" class="l">Result</th>
+  </tr></thead>
+  {% for line in found.lines %}
+  {% set open = line.status == "open" %}
+  {% set sent = problem and asked == line.ticket_id %}
+  {% set futures = line.instrument.segment == "FUT" %}
+  <tbody id="{{ line.ticket_id }}" class="{{ line.status }}{{ ' now' if line.ticket_id == current }}">
+  <tr class="line">
+    <td>{{ line.rank }}</td>
+    <td>{{ line.at }}{% if line.urgency == "risk" %} <b class="urgent">urgent</b>{% endif %}</td>
+    <td class="l">{{ parts.side(line.side) }}</td>
+    <th scope="row" class="l">{% if open %}<a href="{{ here }}?session={{ session }}&amp;ticket={{ line.ticket_id|urlencode }}#{{ line.ticket_id }}">{{ line.symbol }}</a>{% else %}{{ line.symbol }}{% endif %}</th>
+    <td>{{ line.quantity|grouped }}{% if futures %} <small>{{ (line.quantity // line.instrument.lot)|grouped }} lots</small>{% endif %}</td>
+    <td class="l more">{{ line.split }}</td>
+    <td>{% if open and not line.stale %}{{ line.rest.limit|grouped(2) }}{% else %}{{ line.limit|grouped(2) }}{% endif %}</td>
+    <td>{{ line.low|grouped(2) }}</td>
+    <td>{{ line.high|grouped(2) }}</td>
+    <td>
+      {%- if not open or not trading %}<span class="quiet">{{ line.now|grouped(2) if line.now is not none else "-" }}</span>
+      {%- elif line.now is none %}<span class="stale">no price</span>
+      {%- elif line.stale %}<span class="stale">{{ line.now|grouped(2) }} <small>old, {{ line.now_at|time(True) }}</small></span>
+      {%- else %}{{ line.now|grouped(2) }}{% endif %}</td>
+    <td class="more">{{ line.value|crore }}</td>
+    <td class="l more why">{{ line.reason|replace("_", " ") }}</td>
+    <td class="l result">
+      {%- if line.wrong and open %}<b class="warn">Do not place it: {{ line.wrong }}</b>
+      {%- elif line.status == "done" %}<b class="state done">done</b> at {{ line.paid|grouped(2) }}{% if line.filled > line.quantity %}, {{ (line.filled - line.quantity)|grouped }} too many{% endif %}
+      {%- elif line.status == "partial" %}<b class="state">in part</b> {{ line.filled|grouped }} at {{ line.paid|grouped(2) }}: {{ line.why_not }}
+      {%- elif line.status == "skipped" %}<b class="state">not traded</b> {{ line.why_not }}
+      {%- elif line.filled %}{{ line.filled|grouped }} at {{ line.paid|grouped(2) }}, {{ (line.quantity - line.filled)|grouped }} left
+      {%- else %}<b class="state now">open</b>{% endif %}
+      {%- if line.outside_limits %} <b class="warn">outside the limits</b>{% endif %}</td>
+  </tr>
+  {% if open %}
+  <tr class="entry"><td colspan="13">
+    <p class="phone"><b>{{ line.side }} {{ (line.quantity - line.filled)|grouped }}</b> from {{ (line.limit if line.stale else line.rest.limit)|grouped(2) }}, lowest {{ line.low|grouped(2) }}, highest {{ line.high|grouped(2) }}{% if line.now is not none %}; now {{ line.now|grouped(2) }}{% if line.stale %} (old){% endif %}{% endif %}</p>
+    <p>Takes it from {{ line.before|percent(2, True) }} to {{ line.after|percent(2, True) }} of the value of the book; expected cost ₹{{ line.cost_inr|grouped }} or {{ (10000 * line.cost_inr / line.value)|grouped(0) }} bp.</p>
+    <div>
+    <form method="post" action="{{ here }}/fill" id="fill-{{ line.ticket_id }}"{% if sent and form == "fill" %} data-sent{% endif %}>
+      <input type="hidden" name="session" value="{{ session }}"><input type="hidden" name="ticket" value="{{ line.ticket_id }}"><input type="hidden" name="written" value="{{ line.written }}">
+      {% set mine = typed if sent and form == "fill" else {} %}
+      <label>Filled <input name="quantity" inputmode="numeric" size="8" autocomplete="off" required value="{{ mine.get('quantity', (line.quantity - line.filled)|grouped) }}"></label>
+      <label>at an average of <input name="price" inputmode="decimal" size="9" autocomplete="off" required value="{{ mine.get('price', '') }}"></label>
+      <label>last fill at <input name="time" inputmode="numeric" size="5" autocomplete="off" required value="{{ mine.get('time', now|time) }}"{% if "time" not in mine %} data-now{% endif %}></label>
+      <button>Record the fill</button>
+    </form>
+    <form method="post" action="{{ here }}/skip"{% if sent and form == "skip" %} data-sent{% endif %}>
+      <input type="hidden" name="session" value="{{ session }}"><input type="hidden" name="ticket" value="{{ line.ticket_id }}"><input type="hidden" name="written" value="{{ line.written }}">
+      <label>{{ "The rest is not traded," if line.filled else "Not traded," }} because <input name="reason" list="reasons" size="26" autocomplete="off" required value="{{ typed.get('reason', '') if sent and form == 'skip' else '' }}"></label>
+      <button class="second">Record the reason</button>
+    </form>
+    </div>
+    {% if sent %}<p class="problem{{ ' unsure' if unsure }}" role="alert">{{ (problem|string)[:1]|upper }}{{ (problem|string)[1:] }}.{% if unsure %} Correct it, or <button class="second" form="fill-{{ line.ticket_id }}" name="sure" value="{{ typed.quantity }} at {{ typed.price }}">record {{ typed.quantity }} at {{ typed.price }}</button>{% endif %}</p>{% endif %}
+
+  </td></tr>
+  {% endif %}
+  </tbody>
+  {% endfor %}
+</table>
+</div>
+<datalist id="reasons">
+  {% for reason in ("the price stayed outside the limits", "too little trading", "results or news", "trading in it is halted", "I do not agree with it") %}<option value="{{ reason }}"></option>{% endfor %}
+</datalist>
+{% if found.sheet.left_out %}
+<details id="left-out"><summary>Left out of the sheet: {{ found.sheet.left_out|length }}</summary>
+<table>
+  <thead><tr><th scope="col" class="l">Side</th><th scope="col" class="l">Symbol</th><th scope="col">Quantity</th><th scope="col" class="l">Why</th></tr></thead>
+  <tbody>{% for out in found.sheet.left_out %}<tr><td class="l">{{ parts.side(out.side.value) }}</td><td class="l">{{ out.symbol }}</td><td>{{ out.quantity|grouped }}</td><td class="l">{{ out.why|replace("_", " ") }}</td></tr>{% endfor %}</tbody>
+</table></details>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block main %}
+{% set here = "/" ~ book|urlencode ~ "/RECON" %}
+{% set last = runs[0] if runs else none %}
+<div class="head">
+  <h1>The book and the broker</h1>
+  <div class="actions"><form method="post" action="{{ here }}/compare"><button>Compare now</button></form></div>
+</div>
+{% if problem %}{{ parts.problem_of(problem) }}{% endif %}
+{% if not last %}
+<p class="quiet">They were never compared. It asks Kite for the trades of today, the holdings and the positions, writes the trades down and names what does not fit.</p>
+{% elif not last.differences %}
+<p class="{{ 'notice' if query.get('compared') else '' }}"{% if query.get("compared") %} role="status"{% endif %}>{% if last.note %}You compared them by hand on{% else %}No difference on{% endif %} {{ last.created_at|ist_date|day }} at {{ last.created_at|time }}{% if last.note %}: {{ last.note }}{% endif %}.</p>
+{% else %}
+<h2>Differences on {{ last.created_at|ist_date|day }} at {{ last.created_at|time }}</h2>
+<table>
+  <thead><tr><th scope="col" class="l">Symbol</th><th scope="col">In the book</th><th scope="col">At the broker</th><th scope="col" class="l">What it is</th><th scope="col" class="l">What to do</th></tr></thead>
+  <tbody>{% for row in last.differences %}
+  <tr><th scope="row" class="l">{{ row.symbol }}</th><td>{{ row.book|grouped }}</td><td>{{ row.broker|grouped }}</td>
+    <td class="l">{% if row.kind == "external" %}a trade without a ticket, {{ row.ref }}{% elif row.kind == "typed" %}more was typed than traded, ticket {{ row.ref }}{% else %}another number of shares{% endif %}</td>
+    <td class="l">{% if row.kind == "external" %}Take it into the book below{% elif row.kind == "typed" %}<a href="/{{ book|urlencode }}/EXEC">Take back what was typed</a>, or compare again later{% else %}<a href="/{{ book|urlencode }}/POS?symbol={{ row.symbol|urlencode }}&amp;quantity={{ row.broker - row.book }}">Enter a corporate action</a>, or <a href="/{{ book|urlencode }}/EXEC">read the tradebook</a> of a day that is missing{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% if "external" in actions %}
+<form method="post" action="{{ here }}/adopt" class="fields">
+  <label>Take the trades without a ticket into the book, because <input name="note" size="30" required autocomplete="off" value="{{ typed.get('note', '') if form == 'adopt' else '' }}"></label>
+  <button>Take them in and compare again</button>
+</form>
+{% endif %}
+{% endif %}
+{% if waits %}<p>New tickets wait, because:</p><ul>{% for text in waits %}<li>{{ text }}</li>{% endfor %}</ul>{% endif %}
+<details id="by-hand"{% if problem %} open{% endif %}><summary>Kite does not answer: compare by hand</summary>
+<form method="post" action="{{ here }}/agree" class="fields">
+  <label>I have compared the holdings and positions in the Kite app with <a href="/{{ book|urlencode }}/POS">POS</a>: <input name="note" size="40" required autocomplete="off" placeholder="the same, 43 positions" value="{{ typed.get('note', '') if form == 'agree' else '' }}"></label>
+  <button class="second">They agree</button>
+</form></details>
+{% if runs|length > 1 %}
+<h2>Earlier</h2>
+<table>
+  <thead><tr><th scope="col" class="l">When</th><th scope="col" class="l">Result</th></tr></thead>
+  <tbody>{% for run in runs[1:] %}<tr><td class="l">{{ run.created_at|ist_date|day }} {{ run.created_at|time }}</td><td class="l">{% if run.differences %}{% for row in run.differences %}{{ row.symbol }} {{ row.book|grouped }} here, {{ row.broker|grouped }} there{{ ", " if not loop.last }}{% endfor %}{% elif run.note %}by hand: {{ run.note }}{% else %}no difference{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+{% endblock %}

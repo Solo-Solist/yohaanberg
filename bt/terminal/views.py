@@ -1,0 +1,483 @@
+"""What each page of the terminal shows (ticket P4-12)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import math
+import shutil
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from functools import cached_property
+from importlib import metadata
+from typing import Any
+
+from bt.common.metrics import git_sha
+from bt.common.numbers import grouped, percent
+from bt.common.settings import Settings
+from bt.common.timeutil import ist_date, ist_datetime, to_ist
+from bt.jobs.alarms import Desk
+from bt.live.alarms import STEPS, Do
+from bt.live.broker import Ask
+from bt.live.chain import LOGS, Connection
+from bt.live.executions import REPLACED
+from bt.live.nav import underlying
+from bt.live.notifier import Alert
+from bt.live.reconcile import ACTIONS
+from bt.live.ticket_export import RULES, kite_baskets
+from bt.live.tickets import MARKET_CLOSE, MARKET_OPEN, TicketError, obstacles
+from bt.terminal import data, text
+from bt.terminal.commands import PAGES
+from bt.terminal.text import InputError
+
+Query = Mapping[str, str]
+STOP: Mapping[str, Do] = {  # what each level asks for
+    "K1": "reduce",
+    "K2": "reduce",
+    "K3": "cut",
+    "K4": "close",
+    "K5": "everything",
+}
+
+
+@dataclass(frozen=True)
+class Context:
+    """A book at a moment, and what it takes to do something with it."""
+
+    conn: Connection
+    book: str
+    now: dt.datetime
+    desk: Desk
+    settings: Settings
+    ask: Ask
+    send: Callable[[Alert], object]
+
+    @property
+    def day(self) -> dt.date:
+        return ist_date(self.now)
+
+    @cached_property
+    def seen(self) -> data.Now:
+        return data.see(self.conn, self.book, self.now, self.desk.calendar)
+
+    @cached_property
+    def tickets(self) -> data.Tickets | None:
+        """Those that matter now."""
+        session = data.session_of(self.conn, self.book, self.now)
+        return data.tickets(self.conn, self.book, session, None, self.seen, self.desk.risk)
+
+    @cached_property
+    def stops(self) -> list[data.Row]:
+        return data.stops(self.conn, self.book)
+
+    def waits(self, session: dt.date) -> list[str]:
+        """Why there are no new tickets, apart from the stops, which every page shows."""
+        told = {f"{stop['level']}: {stop['detail']}" for stop in self.stops}
+        found = obstacles(self.conn, self.book, session, logs=())
+        return [text for text in found if text not in told]
+
+    @property
+    def market(self) -> str:
+        calendar = self.desk.calendar
+        if data.is_open(self.now, calendar):
+            return f"open until {MARKET_CLOSE:%H:%M}"
+        if calendar.is_session(self.day) and to_ist(self.now).time() < MARKET_OPEN:
+            return f"opens at {MARKET_OPEN:%H:%M}"
+        return f"closed, opens on {text.day(calendar.next_session(self.day))}"
+
+
+def _date(query: Query, usual: dt.date) -> dt.date:
+    if not (word := query.get("session", "")):
+        return usual
+    try:
+        return dt.date.fromisoformat(word)
+    except ValueError as error:
+        raise InputError(f"{word!r} is not a day") from error
+
+
+def _around(at: Context, table: str, column: str, day: dt.date) -> dict[str, dt.date | None]:
+    """The days with rows before and after ``day``."""
+    query = f"""
+        SELECT max({column}) FILTER (WHERE {column} < %s) AS before,
+               min({column}) FILTER (WHERE {column} > %s) AS after
+          FROM {table} WHERE book = %s
+    """  # noqa: S608
+    return data.rows(at.conn, query, [day, day, at.book])[0]
+
+
+# ------------------------------------------------------------------------------- the pages
+
+
+def _levels(at: Context) -> list[data.Row]:
+    """How much of each level is used up."""
+    return [
+        row
+        | {
+            "text": row["text"].partition("}")[2].strip().removeprefix("of NAV "),
+            "used": None if row["value"] is None else max(row["value"], 0.0) / row["limit"],
+        }
+        for row in at.seen.readings
+    ]
+
+
+def _axis(days: Sequence[dt.date]) -> list[tuple[int, str]]:
+    """The first session of each month, or of each week when there are few months."""
+    long = len(days) > 1 and (days[-1] - days[0]).days > 300
+    for period in ("%m", "%V"):
+        found = [
+            i for i in range(1, len(days)) if f"{days[i]:{period}}" != f"{days[i - 1]:{period}}"
+        ]
+        if len(found) > 1:
+            break
+    return [(i, f"{days[i]:%b %Y}" if long else f"{days[i].day} {days[i]:%b}") for i in found]
+
+
+def today(at: Context, _: Query) -> dict[str, Any]:
+    made = [row for row in at.seen.positions if row["today"]]
+    made.sort(key=lambda row: row["today"])
+    session = at.desk.calendar.is_session(at.day)
+    mine = data.tickets(at.conn, at.book, at.day, None, at.seen, at.desk.risk)
+    return {
+        "session": session,
+        "steps": data.steps(at.conn, at.book, at.now, mine, at.desk.calendar) if session else [],
+        "ready": at.tickets.session if at.tickets and at.tickets.session != at.day else None,
+        "waiting": data.waiting(at.conn, at.book, at.day),
+        "lost": [row for row in made if row["today"] < 0][:6],
+        "gained": [row for row in reversed(made) if row["today"] > 0][:6],
+        "curve": _day_curve(at),
+        "closest": sorted(_levels(at), key=lambda row: -(row["used"] or 0.0))[:3],
+    }
+
+
+def _day_curve(at: Context) -> dict[str, Any] | None:
+    points = data.minutes(at.conn, at.book, at.day)
+    if len(points) < 2:
+        return None
+    limits = {row["level"]: row["limit"] for row in at.seen.readings if row["measure"] == "loss"}
+    times = [f"{to_ist(row['at']):%H:%M}" for row in points]
+    return {
+        "form": "percent",
+        "points": [
+            [time, row["share"], grouped(row["today"], plus=True)]
+            for time, row in zip(times, points, strict=True)
+        ],
+        "axis": [(i, time) for i, time in enumerate(times) if time.endswith(":00")],
+        "levels": [[level, -limit] for level, limit in sorted(limits.items())],
+    }
+
+
+def tkt(at: Context, query: Query) -> dict[str, Any]:
+    usual = at.tickets.session if at.tickets else data.session_of(at.conn, at.book, at.now)
+    session = _date(query, usual)
+    number = int(query["sheet"]) if query.get("sheet", "").isdecimal() else None
+    found = at.tickets
+    if found is None or (session, number) != (found.session, None):
+        found = data.tickets(at.conn, at.book, session, number, at.seen, at.desk.risk)
+    shown: dict[str, Any] = {
+        "found": found,
+        "session": session,
+        **_around(at, "live.ticket_sheets", "session", session),
+        "waits": at.waits(session) if session >= at.day else [],
+        "done": None,
+    }
+    if found is None:
+        return shown
+    waiting = [line["ticket_id"] for line in found.open]
+    done = next((line for line in found.lines if line["ticket_id"] == query.get("done")), None)
+    later = [ticket for ticket in waiting if done and ticket > done["ticket_id"]]
+    current = query.get("ticket")
+    if current not in waiting:
+        current = next(iter([*later, *waiting]), None)
+    sheet = data.to_place(found)
+    try:
+        baskets = len(kite_baskets(sheet))
+        no_basket = ""
+    except TicketError as error:
+        baskets, no_basket = 0, str(error)
+    count = {
+        status: sum(line["status"] == status for line in found.lines)
+        for status in ("open", "done", "partial", "skipped")
+    }
+    return shown | {
+        "current": current,
+        "done": done,
+        "count": count,
+        "bought": sum(line["value"] for line in found.lines if line["side"] == "BUY"),
+        "sold": sum(line["value"] for line in found.lines if line["side"] == "SELL"),
+        "cost": sum(line["cost_inr"] for line in found.lines),
+        "baskets": baskets,
+        "no_basket": no_basket,
+        "to_place": sheet,
+        "rules": RULES,
+        "held_back": [line["symbol"] for line in found.open if line["wrong"]],
+    }
+
+
+def execs(at: Context, query: Query) -> dict[str, Any]:
+    session = _date(query, at.day)
+    everything = data.trades(at.conn, at.book, session)
+    found = [row for row in everything if row["taken_back"] != REPLACED]
+    good = [row for row in found if row["taken_back"] is None]
+    day = "(traded_at AT TIME ZONE 'Asia/Kolkata')::date"
+    return {
+        "session": session,
+        "trades": found,
+        "replaced": len(everything) - len(found),
+        **_around(at, "live.fills", day, session),
+        **{
+            side: sum(row["quantity"] * row["price"] for row in good if row["side"] == side)
+            for side in ("BUY", "SELL")
+        },
+        "back": query.get("back"),
+        "imported": None,
+    }
+
+
+def pos(at: Context, _: Query) -> dict[str, Any]:
+    values = [row["value"] for row in at.seen.positions if row["value"] is not None]
+    return {
+        "long": sum(value for value in values if value > 0),
+        "short": -sum(value for value in values if value < 0),
+        "missing": sum(row["value"] is None for row in at.seen.positions),
+        "apart": sum(row["recorded"] != row["quantity"] for row in at.seen.positions),
+        "written": data.written(at.conn, at.book, "live.fills"),
+    }
+
+
+def pnl(at: Context, _: Query) -> dict[str, Any]:
+    closes = data.history(at.conn, at.book)
+    points = [[text.day(row["session"]), row["index"], row["drawdown"]] for row in closes]
+    ladder = at.desk.risk.kill_ladder
+    axis = _axis([row["session"] for row in closes])
+    charts = None
+    if len(points) > 1:
+        charts = {
+            "value": {
+                "form": "index",
+                "points": [
+                    [name, 100 * index, percent(index - 1, plus=True)] for name, index, _ in points
+                ],
+                "axis": axis,
+                "levels": [["start", 100.0]],
+            },
+            "drawdown": {
+                "form": "percent",
+                "points": [[name, -below, ""] for name, _, below in points],
+                "axis": axis,
+                "levels": [
+                    ["K3", -ladder.k3_drawdown.drawdown_from_hwm],
+                    ["K4", -ladder.k4_drawdown.drawdown_from_hwm],
+                ],
+            },
+        }
+    return {
+        "closes": closes[::-1],
+        "periods": data.periods(closes, at.seen, at.day),
+        "charts": charts,
+        "money": data.money(at.conn, at.book),
+        "written": data.written(at.conn, at.book, "live.money"),
+    }
+
+
+def risk(at: Context, _: Query) -> dict[str, Any]:
+    stops = at.stops
+    steps = STEPS[STOP[stops[0]["level"]]][1] if stops else ()
+    return {
+        "to_do": [step.format(book=at.book) for step in steps],
+        "ended": data.ended(at.conn, at.book, stops),
+        "readings": _levels(at),
+        "ends": any((stop["level"], stop["measure"]) == ("K4", "drawdown") for stop in stops),
+        "cut": any(stop["goal"] is not None for stop in stops),
+        "log": data.alarms(at.conn, at.book),
+        "left": None,
+        "everything": False,
+        "baskets": 0,
+    }
+
+
+def recon(at: Context, _: Query) -> dict[str, Any]:
+    runs = data.comparisons(at.conn, at.book)
+    found = runs[0]["differences"] if runs else []
+    return {
+        "runs": runs,
+        "actions": {kind: ACTIONS[kind] for kind in dict.fromkeys(row["kind"] for row in found)},
+        "waits": at.waits(at.day),
+    }
+
+
+def sig(at: Context, query: Query) -> dict[str, Any]:
+    if symbol := underlying(query.get("symbol", "")):
+        return {"symbol": symbol, "rows": data.signals_of(at.conn, symbol), "runs": []}
+    runs = []
+    for run in data.runs(at.conn):
+        names, found = data.signals(at.conn, run)
+        runs.append(run | {"names": names, "rows": found})
+    return {"symbol": "", "runs": runs}
+
+
+def tgt(at: Context, _: Query) -> dict[str, Any]:
+    """Shares and futures of a name together, as in a target."""
+    held, tickets = defaultdict[str, list[data.Row]](list), defaultdict[str, list[data.Row]](list)
+    for row in at.seen.positions:
+        held[underlying(row["symbol"])].append(row)
+    for line in at.tickets.lines if at.tickets else ():
+        tickets[underlying(line["symbol"])].append(line)
+    runs = []
+    for run in data.runs(at.conn):
+        found = data.signals(at.conn, run)[1]
+        wanted = {row["symbol"]: row["target"] for row in found if row["target"] is not None}
+        if not wanted:
+            continue
+        lines = []
+        for name in wanted.keys() | held.keys():
+            goal = wanted.get(name, 0.0)
+            weights = [row["weight"] for row in held.get(name, ())]
+            now = None if None in weights else math.fsum(weights)
+            gap = None if now is None else goal - now
+            lines.append(
+                {"symbol": name, "goal": goal, "now": now, "gap": gap}
+                | {"tickets": tickets.get(name, [])}
+            )
+        lines.sort(key=lambda row: (-abs(row["gap"] or 0.0), row["symbol"]))
+        away = math.fsum(abs(row["gap"] or 0.0) for row in lines)
+        runs.append(run | {"lines": lines, "away": away})
+    return {"runs": runs}
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    good: bool | None  # nothing to judge
+    text: str
+    advice: str = ""
+
+
+def hlth(at: Context, _: Query) -> dict[str, Any]:
+    return {"checks": [*_ran(at), *_set_up(at)], "chains": None}
+
+
+def _when(at: dt.datetime) -> str:
+    return f"{text.day(ist_date(at))} {text.time(at)}"
+
+
+def _ran(at: Context) -> Sequence[Check]:
+    """What has to run, and when it did."""
+    seen, conn, calendar = at.seen, at.conn, at.desk.calendar
+    last = data.rows(conn, "SELECT max(at) AS at FROM live.minutes WHERE book = %s", [at.book])
+    watched = last[0]["at"]
+    runs = data.comparisons(conn, at.book)
+    closed = data.rows(
+        conn, "SELECT max(session) AS day FROM live.nav_daily WHERE book = %s", [at.book]
+    )[0]["day"]
+
+    def last_due(time: dt.time) -> dt.date:
+        day = calendar.session_on_or_before(at.day)
+        return day if at.now >= ist_datetime(day, time) else calendar.previous_session(day)
+
+    due = last_due(data.EVENING)
+    folders = (at.settings.anchor_root / log for log in LOGS)
+    heads = (max((path.name for path in some.glob("*.json")), default="") for some in folders)
+    oldest = min(heads)[:10]
+    quality = data.rows(
+        conn,
+        "SELECT max(run_at) AS at, count(*) AS checks, "
+        "count(*) FILTER (WHERE n_fail > 0 AND severity = 'BLOCK') AS blocks, "
+        "count(*) FILTER (WHERE n_fail > 0 AND severity <> 'BLOCK') AS warnings "
+        "FROM ops.dq_result WHERE run_at = (SELECT max(run_at) FROM ops.dq_result)",
+    )[0]
+    release = data.rows(conn, "SELECT * FROM ops.release ORDER BY release_id DESC LIMIT 1")
+    never = "never"
+    return (
+        Check(
+            "Watch",
+            bool(watched and ist_date(watched) >= last_due(data.WATCHED) and not seen.late)
+            if seen.positions
+            else None,
+            _when(watched) if watched else never,
+            f"python -m bt.jobs.alarms watch {at.book}, every minute from 09:16 to 15:29",
+        ),
+        Check(
+            "Comparison with the broker",
+            bool(runs) and not runs[0]["differences"],
+            _when(runs[0]["created_at"]) if runs else never,
+            f"python -m bt.jobs.reconcile {at.book}, at 08:20, 15:45 and 16:20",
+        ),
+        Check(
+            "Value of the day",
+            closed is not None and closed >= due,
+            text.day(closed) if closed else never,
+            f"python -m bt.jobs.alarms close {at.book}, at 16:20",
+        ),
+        Check(
+            "Heads of the logs stored",
+            bool(oldest) and dt.date.fromisoformat(oldest) >= due if oldest else False,
+            text.day(dt.date.fromisoformat(oldest)) if oldest else never,
+            "python -m bt.jobs.anchor_logs, every night",
+        ),
+        Check(
+            "Checks of the data",
+            not quality["blocks"] if quality["checks"] else None,
+            f"{_when(quality['at'])}: {quality['checks']} checks, {quality['blocks']} block, "
+            f"{quality['warnings']} warn"
+            if quality["checks"]
+            else never,
+            "arrives with the daily run (P4-03)",
+        ),
+        Check(
+            "Release of the data",
+            True if release else None,
+            f"{release[0]['release_id']} of {_when(release[0]['created_at'])}"
+            if release
+            else never,
+            "arrives with the daily run (P4-03)",
+        ),
+    )
+
+
+def _set_up(at: Context) -> Sequence[Check]:
+    kite = shutil.which("kite")
+    telegram = bool(at.settings.telegram_bot_token and at.settings.telegram_chat_id)
+    revision = data.rows(at.conn, "SELECT version_num FROM alembic_version")[0]["version_num"]
+    messages = "messages go out" if telegram else "no bot is set up"
+    if telegram and at.settings.telegram_dry_run:
+        messages = "messages are only written to the log (BT_TELEGRAM_DRY_RUN)"
+    return (
+        Check(
+            "Kite on this machine",
+            kite is not None,
+            kite or "not found",
+            "without it use the jobs on the machine that has it, or compare by hand",
+        ),
+        Check(
+            "Telegram",
+            telegram and not at.settings.telegram_dry_run,
+            messages,
+            "set BT_TELEGRAM_BOT_TOKEN and BT_TELEGRAM_CHAT_ID",
+        ),
+        Check("Database", None, f"schema {revision}"),
+        Check(
+            "Program",
+            None,
+            f"{metadata.version('bharatterminal')}, {git_sha()[:12]}, {at.settings.env}",
+        ),
+    )
+
+
+def helps(_: Context, __: Query) -> dict[str, Any]:
+    return {}
+
+
+VIEWS: Mapping[str, Callable[[Context, Query], dict[str, Any]]] = {
+    "TODAY": today,
+    "TKT": tkt,
+    "EXEC": execs,
+    "POS": pos,
+    "PNL": pnl,
+    "RISK": risk,
+    "RECON": recon,
+    "SIG": sig,
+    "TGT": tgt,
+    "HLTH": hlth,
+    "HELP": helps,
+}
+assert VIEWS.keys() == PAGES.keys()

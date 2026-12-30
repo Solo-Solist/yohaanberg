@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block main %}
+{% set here = "/" ~ book|urlencode ~ "/RISK" %}
+<h1>Risk</h1>
+{% if problem %}{{ parts.problem_of(problem) }}{% endif %}
+{% if query.get("stopped") == "yes" %}<p class="notice" role="status">The book is stopped, and a message is on its way to your phone if Telegram is set up. Cancel all open orders and GTT orders in Kite now.</p>{% endif %}
+{% if query.get("stopped") == "no" %}<p class="notice" role="status">The stop has ended. New tickets can be given out again.</p>{% endif %}
+<div class="split risk">
+<section>
+{% if stops %}
+<div class="first">
+<h2>What to do</h2>
+  <ol>{% for step in to_do %}<li>{{ step }}</li>{% endfor %}</ol>
+  {% if not ends %}
+  <form method="post" action="{{ here }}/resume" class="fields">
+    <label>The book goes on because <input name="note" size="40" required autocomplete="off" value="{{ typed.get('note', '') if form == 'resume' else '' }}"></label>
+    <button>End the stop</button>
+  </form>
+  {% else %}
+  <p>This book has ended with it. <a href="/new">Begin a new book</a></p>
+  {% endif %}
+</div>
+{% endif %}
+<h2>Levels{% if seen.readings %} at {{ seen.at|time }}{% endif %}</h2>
+{% if readings %}
+<div class="wide">{{ parts.levels(readings) }}</div>
+{% else %}
+<p class="quiet">The levels appear with the first prices of the day, at 09:16.</p>
+{% endif %}
+<h2>What is left to trade</h2>
+<p>Asks Kite for what is in the account now and lists the trades that are left, in their order.</p>
+<div class="actions">
+  {% if cut %}<form method="post" action="{{ here }}/left"><button>To the goal of the stop</button></form>{% endif %}
+  <form method="post" action="{{ here }}/left"><input type="hidden" name="all" value="yes"><button class="second">To close every position</button></form>
+</div>
+{% if left %}
+{% if left.tickets or left.left_out %}
+<table>
+  <thead><tr><th scope="col">#</th><th scope="col" class="l">Side</th><th scope="col" class="l">Symbol</th><th scope="col">Quantity</th><th scope="col">Price</th><th scope="col">Lowest</th><th scope="col">Highest</th></tr></thead>
+  <tbody>{% for t in left.tickets %}<tr><td>{{ t.rank }}</td><td class="l">{{ parts.side(t.side.value) }}</td><th scope="row" class="l">{{ t.instrument.symbol }}</th><td>{{ t.quantity|grouped }}</td><td>{{ t.limit|grouped(2) }}</td><td>{{ t.low|grouped(2) }}</td><td>{{ t.high|grouped(2) }}</td></tr>{% endfor %}
+  {% for out in left.left_out %}<tr><td>-</td><td class="l">{{ parts.side(out.side.value) }}</td><th scope="row" class="l">{{ out.symbol }}</th><td>{{ out.quantity|grouped }}</td><td colspan="3" class="l"><b class="warn">{{ out.why }}</b></td></tr>{% endfor %}</tbody>
+</table>
+<div class="actions">{% for i in range(1, baskets + 1) %}<a class="button" href="{{ here }}/basket/{{ i }}{{ '?everything=true' if everything }}" download>Basket for Kite, part {{ i }} of {{ baskets }}</a>{% endfor %}</div>
+{% else %}
+<p class="notice" role="status">Nothing is left to trade.</p>
+{% endif %}
+{% endif %}
+{% if "K5" not in stops|map(attribute="level") %}
+<h2>Stop everything</h2>
+<p>K5: every open ticket ends and there are no new ones until you end the stop. The message lists what to do in Kite. Nothing is sold by this.</p>
+<form method="post" action="{{ here }}/stop" class="fields">
+  <label>Because <input name="note" size="40" required autocomplete="off" value="{{ typed.get('note', '') if form == 'stop' else '' }}"></label>
+  <button class="danger">Stop the book</button>
+</form>
+{% endif %}
+</section>
+<section>
+{% if ended %}
+<div class="ended">
+  <h2>Tickets that ended with it</h2>
+  <table>
+    <thead><tr><th scope="col" class="l">Side</th><th scope="col" class="l">Symbol</th><th scope="col">Left</th></tr></thead>
+    <tbody>{% for row in ended %}<tr><td class="l">{{ parts.side(row.side) }}</td><th scope="row" class="l">{{ row.symbol }}</th><td>{{ row.quantity|grouped }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endif %}
+<h2>Alarms</h2>
+{% if log %}
+<div class="wide">
+<table>
+  <thead><tr><th scope="col" class="l">When</th><th scope="col" class="l">Level</th><th scope="col" class="l">What</th><th scope="col" class="l">Message</th></tr></thead>
+  <tbody>{% for row in log %}<tr><td class="l">{{ row.created_at|ist_date|day }} {{ row.created_at|time }}</td><td class="l">{{ row.level if row.level != "resume" else "went on" }}</td><td class="l text">{{ row.detail }}</td><td class="l">{% if row.told %}sent{% else %}<b class="warn">not sent</b>{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+{% else %}<p class="quiet">There were none.</p>{% endif %}
+</section>
+</div>
+{% endblock %}

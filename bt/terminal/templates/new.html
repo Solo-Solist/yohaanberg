@@ -1,0 +1,24 @@
+{% import "_parts.html" as parts %}
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
+  <title>A new book</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/terminal.css?{{ version }}">
+  <script src="/static/terminal.js?{{ version }}" defer></script>
+</head>
+<body>
+<main id="main" class="alone">
+<h1>A new book</h1>
+<p>A book is one account at the broker. It begins with the value of everything in the account: cash, and shares at their last close.</p>
+{% if problem %}{{ parts.problem_of(problem) }}{% endif %}
+<form method="post" action="/new" class="fields">
+  <label>Name <input name="book" size="8" required autocomplete="off" autocapitalize="characters" value="{{ typed.get('book', 'E1') }}"></label>
+  <label>Value, ₹ <input name="amount" size="14" inputmode="decimal" required autocomplete="off" value="{{ typed.get('amount', '') }}"></label>
+  <label>Note <input name="note" size="24" required autocomplete="off" value="{{ typed.get('note', 'start: cash and shares') }}"></label>
+  <button>Begin</button>
+</form>
+<p>Shares that are in the account already are entered next.</p>
+</main>
+</body>
+</html>

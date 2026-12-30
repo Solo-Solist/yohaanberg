@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Positions</h1>
+{% if query.get("added") %}<p class="notice" role="status">{{ query.get("added") }} is entered.</p>{% endif %}
+{% if not seen.positions %}
+<p class="quiet">Nothing is held. Shares that are in the account already are entered below, each at the price of its last close; the first money on <a href="/{{ book|urlencode }}/PNL">PNL</a> has to contain their value.</p>
+{% else %}
+<p>Long ₹{{ long|crore }} crore, short ₹{{ short|crore }} crore, together ₹{{ (long + short)|crore }} crore{% if seen.nav %} or {{ ((long + short) / seen.nav)|percent(0) }} of the value; net {{ ((long - short) / seen.nav)|percent(1, True) }}{% endif %}.
+  {% if missing %}<b class="warn">{{ missing }} without a price.</b>{% endif %}</p>
+{% if apart %}
+<p class="notice">{{ apart }} {{ "position is" if apart == 1 else "positions are" }} not yet as they are in the book: the last trades are not written down. <a href="/{{ book|urlencode }}/EXEC">Type them or read them from Kite.</a></p>
+{% endif %}
+<div class="wide">
+<table>
+  <thead><tr>
+    <th scope="col" class="l">Symbol</th><th scope="col">Quantity</th><th scope="col">Price</th><th scope="col">₹</th><th scope="col">% of value</th><th scope="col">Today, ₹</th>{% if apart %}<th scope="col">In the book</th>{% endif %}
+
+  </tr></thead>
+  <tbody>
+  {% for row in seen.positions %}
+  <tr>
+    <th scope="row" class="l"><a href="/{{ book|urlencode }}/SIG?symbol={{ row.symbol|urlencode }}">{{ row.symbol }}</a></th>
+    <td>{{ row.quantity|grouped }}</td>
+    <td>{{ row.mark|grouped(2) if row.mark is not none else "-" }}</td>
+    <td>{{ row.value|grouped if row.value is not none else "-" }}</td>
+    <td>{{ row.weight|percent if row.weight is not none else "-" }}</td>
+    <td>{{ parts.made(row.today) }}</td>
+    {% if apart %}<td>{% if row.recorded != row.quantity %}<b class="warn">{{ row.recorded|grouped }}</b>{% endif %}</td>{% endif %}
+
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+<h2>Shares that came or went without a trade</h2>
+<p>For a bonus, a split or the first balance of a book. New shares cost 0; shares that go out have a minus.</p>
+{% if problem %}{{ parts.problem_of(problem) }}{% endif %}
+<form method="post" action="/{{ book|urlencode }}/POS/adjust" class="fields">
+  <input type="hidden" name="written" value="{{ written }}">
+  <label>Symbol <input name="symbol" size="14" required autocomplete="off" autocapitalize="characters" value="{{ typed.get('symbol', query.get('symbol', '')) }}"></label>
+  <label>Shares <input name="quantity" size="9" required autocomplete="off" value="{{ typed.get('quantity', query.get('quantity', '')) }}"></label>
+  <label>Price <input name="price" size="9" inputmode="decimal" autocomplete="off" value="{{ typed.get('price', '0') }}"></label>
+  <label>Because <input name="note" size="24" required autocomplete="off" placeholder="bonus 1:1" value="{{ typed.get('note', '') }}"></label>
+  <button>Enter them</button>
+</form>
+{% endblock %}

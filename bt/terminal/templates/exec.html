@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block main %}
+{% set here = "/" ~ book|urlencode ~ "/EXEC" %}
+<div class="head">
+  <h1>Trades</h1>
+  {{ parts.days(book, "EXEC", session, before, after) }}
+  <div class="actions">
+    {% if session == at.day %}
+    <form method="post" action="{{ here }}/kite"><button>Read today's trades from Kite</button></form>
+    {% endif %}
+    <details class="menu"{% if problem and form == "file" %} open{% endif %}><summary class="button second">Read a tradebook file</summary>
+      <form method="post" action="{{ here }}/file" enctype="multipart/form-data">
+        <p>From Zerodha's Console: Reports, Tradebook, download as CSV.</p>
+        <input type="hidden" name="session" value="{{ session }}">
+        <label>File <input type="file" name="file" accept=".csv,text/csv" required></label>
+        <button>Read it</button>
+      </form>
+    </details>
+  </div>
+</div>
+{% if problem %}{{ parts.problem_of(problem) }}{% endif %}
+{% if back %}<p class="notice" role="status">The trade is taken back.</p>{% endif %}
+{% if imported %}
+<div class="notice" role="status">
+  <p>Trades written down: {{ imported.recorded }}. There before: {{ imported.known }}.</p>
+  {% if imported.fewer %}<ul>{% for ticket, (typed_in, traded) in imported.fewer.items() %}<li>{{ ticket }}: you typed {{ typed_in|grouped }}, Kite has {{ traded|grouped }}. Nothing was changed; more may be coming.</li>{% endfor %}</ul>{% endif %}
+  {% if imported.no_ticket %}<p>Without a ticket, and so not in the book: {% for t in imported.no_ticket %}{{ t.side }} {{ t.quantity|grouped }} {{ t.symbol }}{{ ", " if not loop.last }}{% endfor %}. <a href="/{{ book|urlencode }}/RECON">Compare with the broker</a> to take them in.</p>{% endif %}
+  {% if imported.taken_back %}<p>Taken back before, and left out: {% for t in imported.taken_back %}{{ t.side }} {{ t.quantity|grouped }} {{ t.symbol }}{{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
+</div>
+{% endif %}
+{% if not trades %}
+<p class="quiet">Nothing was written down for this day. A fill is typed on the <a href="/{{ book|urlencode }}/TKT">ticket</a>, or all trades are read from Kite after the last one.</p>
+{% else %}
+<p>Bought ₹{{ BUY|crore }} crore, sold ₹{{ SELL|crore }} crore.{% if replaced %} The broker's trades have taken the place of {{ replaced }} that were typed.{% endif %}</p>
+<div class="wide">
+<table>
+  <thead><tr>
+    <th scope="col">Time</th><th scope="col" class="l">Side</th><th scope="col" class="l">Symbol</th><th scope="col">Quantity</th><th scope="col">Price</th>
+    <th scope="col">₹</th><th scope="col">Worse than the start price, bp</th><th scope="col" class="l">Ticket</th><th scope="col" class="l">From</th><th scope="col" class="l">Correct</th>
+  </tr></thead>
+  <tbody>
+  {% for row in trades %}
+  <tr{% if row.taken_back is not none %} class="gone"{% endif %}>
+    <td>{{ row.traded_at|time }}</td>
+    <td class="l">{{ parts.side(row.side) }}</td>
+    <th scope="row" class="l">{{ row.symbol }}</th>
+    <td>{{ row.quantity|grouped }}</td>
+    <td>{{ row.price|grouped(2) }}{% if row.low is not none and not row.low <= row.price <= row.high %} <b class="warn">outside the limits</b>{% endif %}</td>
+    <td>{{ (row.quantity * row.price)|grouped }}</td>
+    <td>{% if row.slip is none %}-{% else %}{{ row.slip|grouped(1, True) }}{% endif %}</td>
+    <td class="l">{% if row.ticket_id %}<a href="/{{ book|urlencode }}/TKT?session={{ session }}#{{ row.ticket_id }}">{{ row.rank }}</a>{% else %}none: {{ row.note }}{% endif %}</td>
+    <td class="l">{{ {"typed": "typed", "tradebook": "broker", "adopted": "taken in"}[row.source] }}</td>
+    <td class="l">
+      {% if row.taken_back is not none %}taken back: {{ row.taken_back }}
+      {% elif row.source != "tradebook" %}
+      <details{% if problem and form == "back" and typed.get("row") == row.seq|string %} open{% endif %}><summary>Take back</summary>
+        <form method="post" action="{{ here }}/back">
+          <input type="hidden" name="session" value="{{ session }}"><input type="hidden" name="row" value="{{ row.seq }}">
+          <label>because <input name="note" size="22" required autocomplete="off"></label> <button class="second">Take it back</button>
+        </form></details>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

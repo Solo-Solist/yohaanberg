@@ -85,7 +85,7 @@ def test_the_printed_sheet() -> None:
     summary = next(text for text in page.text if text.startswith("Made"))
     assert summary == (
         "Made 01 Jun 20:00 IST. 2 tickets: buy Rs 0.00 crore, sell Rs 15.06 crore, "
-        "expected cost Rs 102,123. They take the book 93% of the way to the plan."
+        "expected cost Rs 1,02,123. They take the book 93% of the way to the plan."
     )
     head, sale, short, left_head, left = page.rows
     assert head[:2] + head[-3:] == ["#", "from", "filled", "price", "time"]

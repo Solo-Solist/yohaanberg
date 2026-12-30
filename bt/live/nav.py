@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 
 from bt.common.calendars import TradingCalendar
 from bt.common.errors import BTError
+from bt.common.numbers import grouped, percent
 from bt.common.rules.models import Segment, Side
 from bt.live.broker import Quote
 from bt.live.chain import Connection
@@ -41,10 +42,13 @@ class NavError(BTError):
     """The value of the book cannot be worked out."""
 
 
+def underlying(symbol: str) -> str:
+    """INFY for INFY26JUNFUT, as Zerodha calls a future."""
+    return re.sub(r"\d\d[A-Z]{3}FUT$", "", symbol)
+
+
 def segment(symbol: str) -> Segment:
-    """Zerodha calls a future INFY26JUNFUT."""
-    future = re.search(r"\d\d[A-Z]{3}FUT$", symbol)
-    return Segment.FUT if future else Segment.EQ_DELIVERY
+    return Segment.EQ_DELIVERY if underlying(symbol) == symbol else Segment.FUT
 
 
 def listing(symbol: str) -> str:
@@ -78,13 +82,16 @@ class Worth:
 
     def __str__(self) -> str:
         return (
-            f"Rs {self.nav:,.0f}, today {self.today:+,.0f} ({-self.lost:+.2%}), "
+            f"Rs {grouped(self.nav)}, today {grouped(self.today, plus=True)} "
+            f"({percent(-self.lost, plus=True)}), "
             f"{self.drawdown:.2%} below the highest close"
         )
 
 
 @dataclass(frozen=True)
-class _Row:
+class Day:
+    """A close on record."""
+
     session: dt.date
     nav: float
     pnl: float
@@ -98,7 +105,15 @@ class _Row:
         return self.nav / (self.nav - self.pnl)
 
 
-def _var_red(rows: list[_Row], config: VarConfig) -> bool:
+def days(conn: Connection, book: str) -> list[Day]:
+    query = """
+        SELECT session, nav, pnl, marks, volatility, var, created_at
+          FROM live.nav_daily WHERE book = %s ORDER BY session
+    """
+    return [Day(*row) for row in conn.execute(query, [book]).fetchall()]
+
+
+def _var_red(rows: list[Day], config: VarConfig) -> bool:
     pairs = [(later.growth - 1.0, row.var) for row, later in pairwise(rows) if row.var is not None]
     if len(pairs) < 2:
         return False
@@ -119,14 +134,7 @@ def look(
     """The book at ``prices``. A position without one keeps its value of the last row.
     ``trades``: of today, from the broker. They take the place of those on record, which the
     trader may complete only in the evening."""
-    rows = [
-        _Row(*row)
-        for row in conn.execute(
-            "SELECT session, nav, pnl, marks, volatility, var, created_at "
-            "FROM live.nav_daily WHERE book = %s ORDER BY session",
-            [book],
-        ).fetchall()
-    ]
+    rows = days(conn, book)
     last = rows[-1] if rows else None
     since = last.created_at if last else BEGINNING
     money, paid_in = conn.execute(

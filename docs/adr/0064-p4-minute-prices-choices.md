@@ -17,4 +17,5 @@
 
 ## Evidence
 
+- Acceptance ("stale > 30 s flags tickets as stale"): `test_a_price_older_than_thirty_seconds_marks_its_ticket` in `tests/integration/test_terminal.py` (P4-12).
 - `tests/integration/test_alarms.py`: a day with a new name and one that is gone, the prices of the close, a month of rows. 25 deliberate errors, each caught.

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block main %}
+{% if symbol %}
+<h1>Signals of {{ symbol }}</h1>
+{% if rows %}
+<table>
+  <thead><tr><th scope="col" class="l">As of</th><th scope="col" class="l">Strategy</th><th scope="col" class="l">Signal</th><th scope="col">Value</th><th scope="col">Target weight</th></tr></thead>
+  <tbody>{% for row in rows %}<tr><td class="l">{{ row.as_of|ist_date|day }} {{ row.as_of|time }}</td><td class="l">{{ row.strategy_id }}</td><td class="l">{{ row.signal_name }}</td><td>{{ row.value|grouped(4, True) if row.value is not none else "-" }}</td><td>{{ row.target_weight|percent(2, True) if row.target_weight is not none else "-" }}</td></tr>{% endfor %}</tbody>
+</table>
+{% else %}<p class="quiet">There are no signals of {{ symbol }} on record.</p>{% endif %}
+{% else %}
+<h1>Signals</h1>
+{% for run in runs %}
+<h2>{{ run.strategy_id }} {{ run.strategy_version }}, as of {{ run.as_of|ist_date|day }} {{ run.as_of|time }}</h2>
+<p class="quiet">Written down {{ run.created_at|ist_date|day }} {{ run.created_at|time }}, data {{ run.data_snapshot_id }}, program {{ run.code_git_sha[:12] }}.</p>
+<div class="wide">
+<table>
+  <thead><tr><th scope="col" class="l">Symbol</th>{% for name in run.names %}<th scope="col">{{ name }}</th>{% endfor %}<th scope="col">Target weight</th></tr></thead>
+  <tbody>{% for row in run.rows %}<tr><th scope="row" class="l"><a href="?symbol={{ row.symbol|urlencode }}">{{ row.symbol }}</a></th>{% for name in run.names %}<td>{{ row["values"][name]|grouped(4, True) if row["values"].get(name) is not none else "-" }}</td>{% endfor %}<td>{{ row.target|percent(2, True) if row.target is not none else "-" }}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+{% else %}
+<p class="quiet">There are no signals on record. The daily run (P4-03) writes them down each evening.</p>
+{% endfor %}
+{% endif %}
+{% endblock %}

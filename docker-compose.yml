@@ -80,7 +80,12 @@ services:
   api:
     <<: *app
     profiles: [core]
-    secrets: [bt_postgres_dsn]
+    environment:
+      <<: *app-env
+      BT_TERMINAL_HOST: ${BT_TERMINAL_HOST:-}
+      BT_TELEGRAM_DRY_RUN: ${BT_TELEGRAM_DRY_RUN:-true}
+      BT_TELEGRAM_CHAT_ID: ${BT_TELEGRAM_CHAT_ID:-}
+    secrets: [bt_postgres_dsn, bt_telegram_bot_token]
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
