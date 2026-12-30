@@ -75,6 +75,12 @@ def written(conn: Connection, book: str, log: Literal["live.money", "live.fills"
     return int(row["count"])
 
 
+def first_row(conn: Connection, log: str) -> dt.datetime | None:
+    """When it was written."""
+    found = rows(conn, f"SELECT created_at FROM {log} ORDER BY seq LIMIT 1")  # noqa: S608
+    return found[0]["created_at"] if found else None
+
+
 def last_release(conn: Connection) -> Row | None:
     """With the last session whose prices it holds."""
     query = """

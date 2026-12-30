@@ -7,9 +7,11 @@ import math
 import shutil
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import cached_property
 from importlib import metadata
+from pathlib import Path
 from typing import Any
 
 from bt.common.metrics import git_sha
@@ -18,12 +20,12 @@ from bt.common.settings import Settings
 from bt.common.timeutil import ist_date, ist_datetime, to_ist
 from bt.jobs.alarms import Desk
 from bt.jobs.signals import KINDS
-from bt.live import plans
+from bt.live import nav, plans, schedule
 from bt.live.alarms import STEPS, Do
 from bt.live.broker import Ask
 from bt.live.chain import LOGS, Connection
 from bt.live.executions import REPLACED
-from bt.live.nav import underlying
+from bt.live.nav import NavError, underlying
 from bt.live.notifier import Alert
 from bt.live.reconcile import ACTIONS
 from bt.live.ticket_export import RULES, kite_baskets
@@ -36,6 +38,9 @@ from bt.terminal.text import InputError
 
 Query = Mapping[str, str]
 PLANNED = dt.time(21)  # by then the evening run has the targets of the next session
+NIGHT = dt.time(23, 50)  # and by then the heads of the logs are stored
+ROOM = 0.25  # of a disk that should be free (spec 11 s4.1)
+AHEAD = dt.timedelta(days=30)
 STOP: Mapping[str, Do] = {  # what each level asks for
     "K1": "reduce",
     "K2": "reduce",
@@ -64,6 +69,11 @@ class Context:
     @cached_property
     def paper(self) -> bool:
         return self.book in data.paper_books(self.conn)
+
+    @property
+    def account(self) -> bool:
+        """It is one at the broker. Before the first book there is none, and ``book`` is empty."""
+        return bool(self.book) and not self.paper
 
     @cached_property
     def seen(self) -> data.Now:
@@ -437,7 +447,26 @@ class Check:
 
 
 def hlth(at: Context, _: Query) -> dict[str, Any]:
-    return {"checks": [*_ran(at), *_set_up(at)], "chains": None}
+    return {"jobs": _jobs(at), "checks": health(at), "chains": None}
+
+
+def _jobs(at: Context) -> list[data.Row]:
+    """What the schedule starts today, and what became of it."""
+    found = []
+    for step in schedule.steps(at.conn, at.settings.config_dir, at.day):
+        run, state, result = step.run, step.state(at.now), ""
+        if run.ended_at is not None:
+            result = f"{text.time(run.ended_at)} {run.said}"
+        elif run.started_at is not None:
+            result = f"started at {text.time(run.started_at)}"
+        elif state == "wrong":
+            result = "it never started"
+        found.append({"time": step.job.at, "name": step.name, "state": state, "result": result})
+    return found
+
+
+def health(at: Context) -> list[Check]:
+    return [*_ran(at), *_set_up(at)]
 
 
 def _when(at: dt.datetime) -> str:
@@ -450,12 +479,22 @@ def _ran(at: Context) -> Sequence[Check]:
     release = data.last_release(conn)
     checks = data.last_checks(conn)
     plan = data.last_plan(conn, at.book)
-    due = at.last_due(data.EVENING)
-    folders = (at.settings.anchor_root / log for log in LOGS)
-    heads = (max((path.name for path in some.glob("*.json")), default="") for some in folders)
-    oldest = min(heads)[:10]
+    alive = schedule.last_sign(conn)
+    due, heads = at.last_due(NIGHT), []
+    for log in LOGS:  # one that was empty in that night has no head
+        first = data.first_row(conn, log)
+        if first is not None and ist_date(first) <= due:
+            folder = at.settings.anchor_root / log
+            heads.append(max((path.name for path in folder.glob("*.json")), default=""))
+    oldest = min(heads)[:10] if heads else None
     return (
-        *(() if at.paper else _at_the_broker(at)),
+        Check(
+            "Schedule",
+            alive is not None and at.now - alive < schedule.ALIVE,
+            _when(alive) if alive else never,
+            "python -m bt.jobs.schedule, all the time; it starts everything else",
+        ),
+        *(_at_the_broker(at) if at.account else ()),
         Check(
             "Data of the day",
             release is not None
@@ -486,7 +525,7 @@ def _ran(at: Context) -> Sequence[Check]:
         ),
         Check(
             "Heads of the logs stored",
-            bool(oldest) and dt.date.fromisoformat(oldest) >= due,
+            None if oldest is None else bool(oldest) and dt.date.fromisoformat(oldest) >= due,
             text.day(dt.date.fromisoformat(oldest)) if oldest else never,
             "python -m bt.jobs.anchor_logs, every night",
         ),
@@ -498,7 +537,12 @@ def _at_the_broker(at: Context) -> Sequence[Check]:
     watched = data.last_watch(conn, at.book)
     runs = data.comparisons(conn, at.book)
     closes = data.history(conn, at.book)
-    closed = closes[-1]["session"] if closes else None
+    closed, due = closes[-1]["session"] if closes else None, at.last_due(data.EVENING)
+    valued = closed is not None and closed >= due
+    if not valued:
+        with suppress(NavError):  # a book without shares needs no new value
+            nav.closed(conn, at.book, due)
+            valued = True
     return (
         Check(
             "Watch",
@@ -516,15 +560,24 @@ def _at_the_broker(at: Context) -> Sequence[Check]:
         ),
         Check(
             "Value of the day",
-            closed is not None and closed >= at.last_due(data.EVENING),
+            valued,
             text.day(closed) if closed else never,
             f"python -m bt.jobs.alarms close {at.book}, at 16:20",
         ),
     )
 
 
+def _room(folder: Path) -> float:
+    """The free share of the disk that ``folder`` is on, or will be."""
+    there = next(path for path in (folder, *folder.parents) if path.exists())
+    disk = shutil.disk_usage(there)
+    return disk.free / disk.total
+
+
 def _set_up(at: Context) -> Sequence[Check]:
-    kite = shutil.which("kite")
+    kite, end = shutil.which("kite"), at.desk.calendar.coverage_end
+    folders = (at.settings.lake_root, at.settings.raw_root, at.settings.anchor_root)
+    room, folder = min((_room(folder), folder) for folder in folders)
     telegram = bool(at.settings.telegram_bot_token and at.settings.telegram_chat_id)
     revision = data.rows(at.conn, "SELECT version_num FROM alembic_version")[0]["version_num"]
     messages = "messages go out" if telegram else "no bot is set up"
@@ -533,7 +586,7 @@ def _set_up(at: Context) -> Sequence[Check]:
     return (
         Check(
             "Kite on this machine",
-            kite is not None,
+            bool(kite) if kite or at.account else None,
             kite or "not found",
             "without it use the jobs on the machine that has it, or compare by hand",
         ),
@@ -550,6 +603,18 @@ def _set_up(at: Context) -> Sequence[Check]:
             if at.settings.login_key
             else "none, so only this machine gets an answer",
             "python -m bt.jobs.login new makes the key",
+        ),
+        Check(
+            "Room on the disk",
+            room >= ROOM,
+            f"{room:.0%} free for {folder}",
+            f"at least {ROOM:.0%} should be",
+        ),
+        Check(
+            "Calendar",
+            end - at.day > AHEAD,
+            f"to {text.day(end)} {end.year}",
+            "config/calendars; the exchange publishes the next year in December",
         ),
         Check("Database", None, f"schema {revision}"),
         Check(

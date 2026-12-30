@@ -68,3 +68,11 @@ def test_environment_overrides_dotenv_and_secrets_stay_hidden(
     assert settings.telegram_bot_token is not None
     assert settings.telegram_bot_token.get_secret_value() == "from-dotenv"
     assert "from-dotenv" not in repr(settings)
+
+
+def test_an_error_does_not_show_the_value(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    env.write_text("BT_TELEGRAM_BOT_TOKN=1234:secret\n")
+    with pytest.raises(ValidationError, match="bt_telegram_bot_tokn") as caught:
+        Settings(_env_file=env)  # type: ignore[call-arg]
+    assert "secret" not in str(caught.value)

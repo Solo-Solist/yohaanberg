@@ -11,7 +11,8 @@
 ``watch`` runs once a minute from 09:16 to 15:29: it asks Kite for prices and sends a P1
 message, with what to do, for each level that is reached. ``close`` runs after the last
 comparison with the broker, puts the value of the book on record and checks the levels once
-more. Exit code 1 says that there was an alarm.
+more. Exit code 1 says that there was an alarm; 3 that ``close`` got no answer from Kite, and
+the schedule tries again and tells it (P4-13).
 
 A stop (K1 to K4 for the book, K5 by ``stop``) holds back new tickets until ``resume``.
 ``list`` has the trades that are left to cut or close the book, from what is in the account
@@ -42,6 +43,7 @@ from bt.common.rules.registry import MarketRules
 from bt.common.settings import Settings, get_settings
 from bt.common.timeutil import Clock, SystemClock, ist_date, ist_datetime, to_ist
 from bt.costs.model import CostModel, ExplicitTerms
+from bt.jobs import WAIT
 from bt.live import nav
 from bt.live.alarms import (
     INDICES,
@@ -64,7 +66,7 @@ from bt.live.alarms import (
     smaller,
     untold,
 )
-from bt.live.broker import Ask, ask_kite, held, quotes, trades_of_today
+from bt.live.broker import Ask, BrokerError, ask_kite, held, quotes, trades_of_today
 from bt.live.chain import Connection
 from bt.live.minutes import View, remember
 from bt.live.nav import listing, look, stale
@@ -193,6 +195,8 @@ def observe(
             trading &= MARKET_OPEN <= to_ist(now).time() < MARKET_CLOSE
         if not trading:
             return "the market is closed", 0
+        if closed and any(day.session == session for day in nav.days(conn, book)):
+            return f"the value of {book} is on record for today", 0
         view = _view(conn, book, now, ask, desk, closed=closed)
         if view is None:
             return f"{book} has no positions and no open tickets", 0
@@ -298,10 +302,12 @@ def main(
                     nav.pay_in(conn, args.book, args.amount, args.note, income=args.income)
                     text = f"{args.book}: Rs {grouped(args.amount, 2, plus=True)}"
     except (BTError, psycopg.errors.IntegrityError) as error:
+        sys.stderr.write(f"not done: {error}\n")
         if args.command == "close":
+            if isinstance(error, BrokerError):
+                return WAIT
             title = f"{args.book}: the value of the day is not on record"
             out(Alert(f"alarm:{args.book}:close", Severity.P1, title, str(error), "alarms"))
-        sys.stderr.write(f"not done: {error}\n")
         return 1
     sys.stdout.write(f"{text}\n")
     return code

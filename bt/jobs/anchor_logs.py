@@ -1,12 +1,15 @@
 """Nightly: check the append-only logs and store their heads outside the database (spec 11
 s4.2; ticket P4-02).
 
-Run: ``python -m bt.jobs.anchor_logs``. A P1 alert and exit code 1 when a log was changed
-or its head could not be stored. Do not trade on a log that fails.
+    python -m bt.jobs.anchor_logs
+
+A P1 alert and exit code 1 when a log was changed or its head could not be stored. Do not
+trade on a log that fails.
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import importlib
 import sys
@@ -73,10 +76,12 @@ def anchor_log(
 
 
 def main(
+    argv: Sequence[str] | None = None,
     settings: Settings | None = None,
     send: Callable[[Alert, Settings], object] = send_alert,
     clock: Clock | None = None,
 ) -> int:
+    argparse.ArgumentParser(prog="python -m bt.jobs.anchor_logs").parse_args(argv)
     settings = settings or get_settings()
     configure_logging(level=settings.log_level, json=settings.log_json, service="anchor_logs")
     if settings.postgres_dsn is None:
@@ -96,6 +101,7 @@ def main(
     if heads:
         summary = Alert("chain", Severity.P3, "Logs unchanged", "\n".join(heads), "anchor_logs")
         send(summary, settings)
+    sys.stdout.write(f"{len(heads)} of {len(LOGS)} logs are unchanged and stored\n")
     return int(len(heads) < len(LOGS))
 
 

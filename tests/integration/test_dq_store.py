@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from bt.data.master.security_master import SecurityMaster
 from bt.data.quality.ref_checks import q18_identifier_conflicts
 from bt.data.quality.result import CheckResult, DqBlocked, Severity
 from bt.data.quality.runner import check_eq_session
-from bt.data.quality.store import DqStore, RevisionLog
+from bt.data.quality.store import ACCEPTED, DqStore, RevisionLog
 from bt.data.store.publish import EQ_EOD, publish
 from bt.data.store.release import PgReleaseCatalog, Release, ReleaseBuilder
 from tests.integration.test_core_stack import _dsn
@@ -115,6 +116,34 @@ def test_results_of_a_run_are_stored_with_their_samples(
         (DAY, NOW),
     ).fetchall()
     assert history == [(1, None), (0, release.release_id)]
+
+
+def test_a_person_accepts_a_finding_and_nothing_else(
+    conn: psycopg.Connection[tuple[Any, ...]], tmp_path: Path
+) -> None:
+    release, _ = release_of(conn, tmp_path, None, eq_table(clean_day()))
+    store, sample = DqStore(conn), ({"close": D("101.50")},)
+    found = CheckResult("Q05", "eq_eod", DAY, Severity.BLOCK, 11, 40, sample, "seen by the rule")
+    said = replace(found, severity=Severity.WARN, note=ACCEPTED + "checked with Kite")
+    store.write([said], run_at=NOW)  # another check has kept it out of a release
+    store.write([found], run_at=NOW, release_id=release.release_id)
+    assert store.accepted(found) is None
+    store.write([said], run_at=NOW, release_id=release.release_id)
+    assert store.accepted(found) == "checked with Kite"
+    for other in (
+        replace(found, business_date=PREV),
+        replace(found, business_date=DAY + dt.timedelta(days=1)),
+        replace(found, check_id="Q06"),
+        replace(found, dataset="fo_eod"),
+        replace(found, n_fail=10),
+        replace(found, n_fail=12),
+        replace(found, n_checked=41),
+        replace(found, sample=({"close": D("101.55")},)),
+    ):
+        assert store.accepted(other) is None
+    again = replace(said, note=ACCEPTED + "checked with NSE")
+    store.write([again], run_at=NOW, release_id=release.release_id)
+    assert store.accepted(found) == "checked with NSE"
 
 
 def test_decimals_and_dates_in_a_sample_are_stored_as_text(

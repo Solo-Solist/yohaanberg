@@ -17,13 +17,13 @@
 3. **Quantities must agree exactly.** The spec's tolerance for prices (0.01) is not needed: prices come from the broker's trades.
 4. **Any difference is a P1 alert and stops new tickets** until the next clean comparison. So does a trade of an earlier session that was recorded after the last comparison. New tickets on the same day are not held up by the trades of that day.
 5. **There is a way out by hand**: `--by-hand "note"` records that the trader has compared the two. It is needed when the program is not available, or when it counts something differently. The note stays in the log.
-6. **No answer is a P1 alert too**, with the text of the program, which says when a new login is needed.
+6. **No answer is no comparison.** The job ends with exit code 3 and the text of the program, which says when a new login is needed. The schedule tries again and sends the P1 when it is late (ADR 0068).
 7. **`obstacles`** gives every reason why a book gets no tickets, not only the first. The levels of P4-09 go in there.
 
 ## Not met
 
 - Cash and margin are not compared (spec 11 s4.6, d): the live book has no cash account yet.
-- Nothing starts the comparison at 08:20, 15:45 and 16:20 (P4-13), and there is no comparison every 60 seconds during the day.
+- There is no comparison every 60 seconds during the day.
 - Not run against a real account (ADR 0061).
 
 ## Evidence

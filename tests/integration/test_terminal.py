@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shutil
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from decimal import Decimal as D
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -20,18 +22,22 @@ from fastapi.testclient import TestClient
 from bt.common.rules.models import Side
 from bt.common.settings import Settings
 from bt.common.timeutil import FixedClock
+from bt.jobs import WAIT
+from bt.live import schedule
 from bt.live.alarms import STEPS
 from bt.live.broker import Ask, BrokerError
 from bt.live.chain import LOGS
 from bt.live.executions import log_fill, take_back
 from bt.live.nav import pay_in
 from bt.live.notifier import Alert, NotifierError, Outcome
+from bt.live.schedule import Run
 from bt.live.signal_log import Signal, append_signals
 from bt.live.tickets import LeftOut, Sheet
 from bt.terminal.app import create_terminal
 from bt.terminal.commands import PAGES
 from bt.terminal.forms import FORMS
 from bt.terminal.views import VIEWS
+from tests.conftest import CONFIG_DIR
 from tests.integration.test_alarms import HIGHER, MONDAY, TOP, Market, alarms, begin, past
 from tests.integration.test_executions import (
     FIRST,
@@ -44,6 +50,7 @@ from tests.integration.test_executions import (
     positions,
     with_clock,
 )
+from tests.integration.test_reconcile import trades as trader
 from tests.integration.test_signal_log import new_database
 from tests.unit.live.test_executions import HEAD
 from tests.unit.live.test_executions import SHARE as ROW
@@ -966,10 +973,8 @@ def test_what_ran_and_what_did_not(shared: str, tmp_path: Path) -> None:
         state, last = page.row(name)[1:3]
         return state, last
 
-    watch, compare, value, heads = (
-        "Watch", "Comparison with the broker", "Value of the day", "Heads of the logs stored",
-    )  # fmt: skip
-    for name in (watch, compare, value, heads):
+    watch, compare, value = "Watch", "Comparison with the broker", "Value of the day"
+    for name in (watch, compare, value):
         assert look(clock(8, 30), name) == ("look at it", "never")
     # the watch
     assert alarms(shared, clock(10), kite, "watch", "HLTH")[0] == 0
@@ -986,17 +991,9 @@ def test_what_ran_and_what_did_not(shared: str, tmp_path: Path) -> None:
     kite.carried["INFY"] = 0
     desk.send(desk.open("/HLTH/RECON").form("/compare"))
     assert look(clock(15, 46), compare) == ("look at it", "Tue 2 Jun 15:45")
-    # the value of the day, and the heads of the logs
     past(shared, "HLTH", {MONDAY: (1e7, 1e5)})
-    for log in LOGS:
-        (tmp_path / log).mkdir()
-        (tmp_path / log / f"{MONDAY}-7-{'a' * 12}.json").write_text("{}")
-    for name in (value, heads):
-        assert look(clock(16, 19), name) == ("good", "Mon 1 Jun")
-        assert look(clock(16, 20), name) == ("look at it", "Mon 1 Jun")
-    for log in LOGS[1:]:
-        (tmp_path / log / f"{SESSION}-9-{'a' * 12}.json").write_text("{}")
-    assert look(clock(16, 20), heads) == ("look at it", "Mon 1 Jun")  # one log is behind
+    assert look(clock(16, 19), value) == ("good", "Mon 1 Jun")
+    assert look(clock(16, 20), value) == ("look at it", "Mon 1 Jun")
     # the checks of the evening
     assert look(OPEN, "Checks of the data") == ("", "never")
     with psycopg.connect(at(shared, OPEN)) as conn:
@@ -1009,6 +1006,113 @@ def test_what_ran_and_what_did_not(shared: str, tmp_path: Path) -> None:
     assert look(OPEN, "Checks of the data") == (
         "good", "Tue 2 Jun 10:00: 2 checks, 0 block, 1 warn",
     )  # fmt: skip
+
+
+def test_the_jobs_of_the_day(own: str) -> None:
+    kite = begin(own)
+    runs = {
+        "Check before the day": Run(1, clock(5, 30), clock(5, 31), 0, "all is well"),
+        "Lists of the morning": Run(3, clock(8, 22), clock(8, 23), WAIT, "not there yet"),
+        "Comparison before the open, E1": Run(5, clock(8, 40), clock(8, 40), WAIT, "log in"),
+        "Targets of the morning": Run(1, clock(8, 43)),
+    }
+
+    def look(now: dt.datetime) -> list[list[str]]:
+        page = Terminal(own, kite, now).open("/E1/HLTH")
+        assert page.rows[0] == ["From", "Job of today", "State", "Result"]
+        return page.rows[1 : page.rows.index(["What", "State", "Last", "What runs it"])]
+
+    with psycopg.connect(own) as conn:
+        for step in schedule.steps(conn, CONFIG_DIR, SESSION):
+            if step.name in runs:
+                schedule.save(conn, replace(step, run=runs[step.name]))
+        shown = [step.name for step in schedule.steps(conn, CONFIG_DIR, SESSION)]
+    assert look(clock(8, 44))[:5] == [
+        ["05:30", "Check before the day", "done", "05:31 all is well"],
+        ["08:10", "Lists of the morning", "now", "08:23 not there yet"],
+        ["08:20", "Comparison before the open, E1", "look at it", "08:40 log in"],
+        ["08:30", "Targets of the morning", "now", "started at 08:43"],
+        ["09:16", "Watch, E1", "later", ""],
+    ]
+    assert [row[1] for row in look(clock(8, 44))] == shown
+    assert look(clock(16))[4] == ["09:16", "Watch, E1", "look at it", "it never started"]
+    here = Terminal(own, kite, clock(8, 44)).client.get("/api/v1/books/E1/HLTH").json()
+    assert here["jobs"][3] == {
+        "time": "08:30:00", "name": "Targets of the morning", "state": "now",
+        "result": "started at 08:43",
+    }  # fmt: skip
+    page = Terminal(own, kite, clock(12, day=dt.date(2026, 6, 6))).open("/E1/HLTH")
+    assert "The exchange is closed today, so no job starts." in page.text
+    assert page.rows[0] == ["What", "State", "Last", "What runs it"]
+
+
+def test_what_the_machine_needs(own: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    kite, folder = begin(own), tmp_path / "lake" / "not" / "there"
+    free = {tmp_path: 75}
+
+    def usage(path: Path) -> Any:
+        return SimpleNamespace(total=100, free=free.get(path, 90))
+
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+
+    def look(name: str, now: dt.datetime = OPEN) -> list[str]:
+        return Terminal(own, kite, now, lake_root=folder).open("/E1/HLTH").row(name)[1:3]
+
+    assert look("Room on the disk") == ["good", f"75% free for {folder}"]
+    free[tmp_path] = 25
+    assert look("Room on the disk")[0] == "good"
+    free[tmp_path] = 24
+    assert look("Room on the disk") == ["look at it", f"24% free for {folder}"]
+    # a month before the end of the calendar
+    assert look("Calendar", clock(8, day=dt.date(2027, 11, 30))) == ["good", "to Fri 31 Dec 2027"]
+    assert look("Calendar", clock(8, day=dt.date(2027, 12, 1)))[0] == "look at it"
+    # the program that starts everything
+    assert look("Schedule") == ["look at it", "never"]
+    with psycopg.connect(own) as conn:
+        schedule.alive(conn, clock(10))
+        schedule.alive(conn, clock(11))
+    assert look("Schedule", clock(11, 4, 59)) == ["good", "Tue 2 Jun 11:00"]
+    assert look("Schedule", clock(11, 5)) == ["look at it", "Tue 2 Jun 11:00"]
+
+
+def test_a_book_without_shares_needs_no_new_value(own: str) -> None:
+    kite, words = Market(), ("money", "E1", "10000000", "start")
+    assert alarms(own, clock(9), kite, *words)[0] == 0
+
+    def value(now: dt.datetime) -> list[str]:
+        return Terminal(own, kite, now).open("/E1/HLTH").row("Value of the day")[1:3]
+
+    assert value(clock(20)) == ["good", "never"]
+    assert trader(own, clock(10), kite, "adjust", "E1", "INFY", "1", "1500", "balance") == 0
+    assert value(clock(20)) == ["look at it", "never"]
+
+
+def test_the_heads_of_the_logs(own: str, tmp_path: Path) -> None:
+    """Every night at 23:30. A log that had no row that night has no head."""
+    kite = begin(own)  # the money came in March, the shares today
+    assert alarms(own, clock(8), kite, "money", "E1", "1", "a little more")[0] == 0
+    money, fills = tmp_path / "live.money", tmp_path / "live.fills"
+
+    def look(now: dt.datetime) -> tuple[str, str]:
+        page = Terminal(own, Market(), now, anchor_root=tmp_path).open("/E1/HLTH")
+        state, last = page.row("Heads of the logs stored")[1:3]
+        return state, last
+
+    def store(folder: Path, day: dt.date) -> Path:
+        folder.mkdir(exist_ok=True)
+        head = folder / f"{day}-7-{'a' * 12}.json"
+        head.write_text("{}")
+        return head
+
+    assert look(clock(8, 30, day=dt.date(2026, 3, 2))) == ("", "never")
+    assert look(clock(8, 30)) == ("look at it", "never")
+    store(money, MONDAY)
+    assert look(clock(23, 49)) == ("good", "Mon 1 Jun")
+    assert look(clock(23, 50)) == ("look at it", "never")
+    store(fills, SESSION)
+    assert look(clock(23, 50)) == ("look at it", "Mon 1 Jun")
+    store(money, SESSION)
+    assert look(clock(23, 50)) == ("good", "Tue 2 Jun")
 
 
 def test_a_log_that_was_changed(own: str) -> None:

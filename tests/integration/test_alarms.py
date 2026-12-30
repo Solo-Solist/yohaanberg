@@ -23,6 +23,7 @@ from bt.common.rules.models import Segment, Side
 from bt.common.rules.registry import MarketRules
 from bt.common.settings import Settings
 from bt.common.timeutil import FixedClock
+from bt.jobs import WAIT
 from bt.jobs import alarms as job
 from bt.live import nav
 from bt.live.alarms import STEPS, Alarm, instruments, last_goal, record, resume
@@ -722,6 +723,10 @@ def test_what_is_told_again(shared: str) -> None:
     assert watch(clock(10, day=monday)) == ["K3, cut every position to 50%"]
 
 
+def logged_out(what: Question, *names: str) -> str:
+    raise BrokerError(f"kite --json {what}: log in again")
+
+
 def test_no_prices(shared: str) -> None:
     """The alarm comes back every half hour, and stops nothing."""
     kite = begin(shared, "BLIND")
@@ -1030,6 +1035,10 @@ def test_the_value_of_the_day(own: str, capsys: pytest.CaptureFixture[str]) -> N
     assert close(clock(16, 20)) == failed
     text = f"not done: no price of {SESSION} for 1 positions: INFY\n"
     assert capsys.readouterr().err == text
+    # without an answer the schedule tries again, and tells it when it is late
+    words = "close", "E1"
+    assert alarms(own, clock(16, 20), logged_out, *words) == (WAIT, [])
+    assert capsys.readouterr().err == "not done: kite --json trades: log in again\n"
     # of ten positions one can be without a price
     kite.old = {}
     assert close(clock(16, 21)) == (0, [])
@@ -1037,8 +1046,8 @@ def test_the_value_of_the_day(own: str, capsys: pytest.CaptureFixture[str]) -> N
     assert out == (
         "E1: Rs 90,65,000, today +60,000 (+0.67%), 0.00% below the highest close, 4 positions\n"
     )
-    assert close(clock(16, 22)) == failed
-    assert "already exists" in capsys.readouterr().err
+    assert close(clock(16, 22)) == (0, [])
+    assert capsys.readouterr().out == "the value of E1 is on record for today\n"
     with psycopg.connect(own) as conn:
         rows = conn.execute("SELECT session, nav, pnl, marks FROM live.nav_daily").fetchall()
     marks = {"INFY": 1515.0, "M&M": 3000.0, TCS: 3000.0, SBIN: 1000.0}

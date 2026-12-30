@@ -11,11 +11,12 @@ Takes every session after the last one of the release, in order. Exit code:
 3   a file is not there yet and may still come (deadlines in ``config/dq.yaml``), or another
     run is at work: run it again in a few minutes
 1   a session could not be taken; a P1 message says why and what to do, and there are no new
-    signals until it is in
+    signals until it is in (P2 for one that was in already)
 
 ``--again`` also takes the last session of the release again, for a file that came late or
-was corrected. ``--accept`` lets the first session of this run through although that check
-fails; the reason is kept with the result of the check.
+was corrected; there is a message only when that changes something. ``--accept`` lets the
+first session of this run through although that check fails; the reason is kept with the
+result of the check, and is good for the same result when that session is taken again.
 """
 
 from __future__ import annotations
@@ -40,10 +41,10 @@ from bt.data.evening import NEXT_SESSION, EveningError, Rules, Taken, few
 from bt.data.quality.result import FOUND, CheckResult, DqBlocked
 from bt.data.store import open_raw_store
 from bt.data.store.release import latest_release
+from bt.jobs import WAIT
 from bt.live.chain import Connection
 from bt.live.notifier import Alert, Severity, send_alert
 
-WAIT = 3
 SHOWN = 30  # lines of a message
 AGAIN = "python -m bt.jobs.evening --again"
 ROWS = {
@@ -80,7 +81,7 @@ def rows_of(found: CheckResult) -> list[str]:
     return ["  " + ", ".join(f"{k} {v}" for k, v in row.items()) for row in found.sample[:3]]
 
 
-def what_to_do(session: dt.date, error: BTError) -> str:
+def what_to_do(session: dt.date, error: BTError, *, again: bool) -> str:
     steps = [f"{AGAIN} downloads the files once more: they may be corrected by now."]
     if isinstance(error, DqBlocked):
         lines = [line for r in error.blocking for line in (finding(r), *rows_of(r))]
@@ -97,18 +98,30 @@ def what_to_do(session: dt.date, error: BTError) -> str:
             *steps,
             "When a file has another layout: ADR 0066 says what was expected.",
         ]
-    lines.append("There are no new signals and tickets until this session is in.")
+    lines.append(
+        "What is there of this session stays as it is."
+        if again
+        else "There are no new signals and tickets until this session is in."
+    )
     return "\n".join([*lines, *(f"{n}. {step}" for n, step in enumerate(steps, start=1))])
 
 
-def told(taken: Sequence[Taken]) -> Alert:
-    """The message about sessions that are in."""
+def counted(rows: Mapping[str, int]) -> str:
+    return ", ".join(f"{grouped(count)} {ROWS[name]}" for name, count in sorted(rows.items()))
+
+
+def told(taken: Sequence[Taken]) -> Alert | None:
+    """The message about sessions that are in. ``None`` when all that was done is to look at
+    the last one again, and nothing is new."""
     last = taken[-1]
-    rows = ", ".join(f"{grouped(count)} {ROWS[name]}" for name, count in sorted(last.rows.items()))
-    lines = [f"{rows}. Release {last.release.release_id}."]
+    lines = [f"{counted(last.rows)}. Release {last.release.release_id}."]
     for one in reversed(taken):
         said = [f"Without {name}: {why}" for name, why in one.missing.items()]
+        if changed := {name: count for name, count in one.changed.items() if count}:
+            said.append(f"New or corrected: {counted(changed)}")
         said += one.news
+        if one.changed and not said:
+            return None
         said += [finding(r) for r in one.report if r.failed and r.check_id != "Q20"]
         lines += said if one is last else [f"{one.session}: {line}" for line in said]
     if len(lines) > SHOWN:
@@ -172,15 +185,18 @@ def run(
             log.exception("session_not_taken", session=str(session))
             what = f"{type(error).__name__}, see the log"
             known = error if isinstance(error, BTError) else EveningError(what)
-            title = f"{session}: the data is not in"
-            body = what_to_do(session, known)
-            out(Alert(f"evening:{session}", Severity.P1, title, body, "evening"))
+            again = last is not None and session <= last
+            title = f"{session}: the {'new files are' if again else 'data is'} not in"
+            severity, body = Severity.P1, what_to_do(session, known, again=again)
+            if again:
+                severity = Severity.P2
+            out(Alert(f"evening:{session}", severity, title, body, "evening"))
             code = 1
             break
         taken.append(one)
         sys.stdout.write(f"{session}: release {one.release.release_id}\n")
-    if taken:
-        out(told(taken))
+    if taken and (message := told(taken)):
+        out(message)
     return code
 
 

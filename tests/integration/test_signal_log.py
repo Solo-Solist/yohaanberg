@@ -3,6 +3,7 @@ append-only log cannot be taken away again."""
 
 from __future__ import annotations
 
+import atexit
 import datetime as dt
 import itertools
 import os
@@ -12,6 +13,7 @@ import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -43,18 +45,34 @@ def alembic(dsn: str, *command: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def admin(statement: str) -> None:
+    with psycopg.connect(_dsn(), autocommit=True) as conn:
+        conn.execute(statement)
+
+
+def address(name: str) -> str:
+    return f"{_dsn().rsplit('/', 1)[0]}/{name}"
+
+
+@cache
+def migrated() -> str:
+    """A database that the others are copied from: the migrations take two seconds."""
+    name = f"bt_test_{uuid4().hex[:12]}"
+    admin(f"CREATE DATABASE {name}")
+    atexit.register(admin, f"DROP DATABASE {name} WITH (FORCE)")
+    done = alembic(address(name), "upgrade", "head")
+    assert done.returncode == 0, done.stderr
+    return name
+
+
 @contextmanager
 def new_database() -> Iterator[str]:
-    name = f"bt_test_{uuid4().hex[:12]}"
-    with psycopg.connect(_dsn(), autocommit=True) as admin:
-        admin.execute(f"CREATE DATABASE {name}")
-        try:
-            dsn = f"{_dsn().rsplit('/', 1)[0]}/{name}"
-            done = alembic(dsn, "upgrade", "head")
-            assert done.returncode == 0, done.stderr
-            yield dsn
-        finally:
-            admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
+    template, name = migrated(), f"bt_test_{uuid4().hex[:12]}"
+    admin(f"CREATE DATABASE {name} TEMPLATE {template}")
+    try:
+        yield address(name)
+    finally:
+        admin(f"DROP DATABASE {name} WITH (FORCE)")
 
 
 @pytest.fixture
@@ -323,7 +341,12 @@ def test_every_log_of_the_schema_is_protected_and_checked(conn: Connection) -> N
     ]
 
 
-def test_the_nightly_job(database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_nightly_job(
+    database: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.setattr(anchor_logs, "LOGS", (SIGNAL_LOG,))
     settings = Settings(
         _env_file=None, env="test", postgres_dsn=database, anchor_root=tmp_path / "anchors"
@@ -332,6 +355,7 @@ def test_the_nightly_job(database: str, tmp_path: Path, monkeypatch: pytest.Monk
     def run(day: int, **changes: Any) -> tuple[int, Alert]:
         sent: list[Alert] = []
         code = anchor_logs.main(
+            [],
             settings.model_copy(update=changes),
             lambda alert, _: sent.append(alert),
             FixedClock(dt.datetime(2026, 12, day, 18, 0, tzinfo=UTC)),
@@ -341,6 +365,7 @@ def test_the_nightly_job(database: str, tmp_path: Path, monkeypatch: pytest.Monk
 
     code, alert = run(28)
     assert (code, alert.severity, alert.body) == (0, Severity.P3, "live.signal_log: empty")
+    assert capsys.readouterr().out == "1 of 1 logs are unchanged and stored\n"
     with psycopg.connect(database) as conn:
         append_signals(conn, UUID(int=1), signals(4))
     for _ in range(2):  # a repeated run changes nothing
@@ -375,7 +400,7 @@ def test_the_nightly_job_goes_on_after_a_broken_log(
     monkeypatch.setattr(anchor_logs, "LOGS", ("live.nothing", SIGNAL_LOG))
     settings = Settings(_env_file=None, env="test", postgres_dsn=database, anchor_root=tmp_path)
     sent: list[Alert] = []
-    assert anchor_logs.main(settings, lambda alert, _: sent.append(alert)) == 1
+    assert anchor_logs.main([], settings, lambda alert, _: sent.append(alert)) == 1
     assert [(alert.severity, alert.title) for alert in sent] == [
         (Severity.P1, "live.nothing was not checked and stored"),
         (Severity.P3, "Logs unchanged"),

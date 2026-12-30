@@ -132,7 +132,6 @@ A hand-kept table holds the yields of 91-day Treasury bills back to 2016 (`confi
 ## Not met in part 4
 
 - No real file was read, so nothing says yet whether the signal is worth anything.
-- No schedule (P4-13) and no watchdog for a run that never starts (P4-14).
 - The value of the paper book is not shown against the index: no index level is in the database.
 - A Muhurat session would get targets like any other.
 - A held share that is renamed overnight has its old symbol on the sheet; the comparison with the broker finds it.

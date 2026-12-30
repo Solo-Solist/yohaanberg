@@ -21,7 +21,7 @@
 
 - No record of who typed something: there is one trader (ADR 0067).
 - Used so far with made-up books only. The trader has not tried it.
-- In Docker the API has neither the Kite CLI nor the directory with the heads of the logs. Buttons that ask Kite say so there, and HLTH shows both as missing, until the jobs that need the same things have a place to run (P4-13). Started on the machine that has the Kite CLI (`python -m bt.api`), everything works.
+- In Docker there is no Kite CLI. Buttons that ask Kite say so there, and HLTH shows it as missing for a book at the broker. Started on the machine that has the Kite CLI (`python -m bt.api`), everything works.
 - New prices once a minute, a look for them every 30 seconds. No charts of prices (P8-03).
 - TGT compares names. The first strategy with futures has to write a target for the index hedge under the name of its index (`NIFTY`).
 

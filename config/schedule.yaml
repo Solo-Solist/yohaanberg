@@ -1,0 +1,114 @@
+# The course of a trading day (spec 11 s4.1 as changed by R21; ticket P4-13). Times are IST.
+# `python -m bt.jobs.schedule` starts these jobs on every day on which NSE trades, one at a time and
+# in this order. Schema: bt/live/schedule.py.
+#
+#   run      what starts: python -m bt.jobs.RUN. {book} is each book at the broker; as long as
+#            there is none, these jobs are left out
+#   at       the first start
+#   until    the last one
+#   every    minutes to the next try of a job that has to wait or broke off (5 if not given)
+#   late     not done by then: a P1 message. Without `late` it is a P2 message, once, when it is
+#            not done at `until`
+#   again    minutes until a message is repeated, as long as the job is tried again (30 if not
+#            given)
+#   limit    minutes, then it is stopped (10 if not given)
+#   needs    data: it waits until the prices of the day are in, but only until `late`
+#   repeats  starts again and again, not only until it is done; a P1 message when it breaks off
+#   help     what to do when it is not done
+
+jobs:
+  - name: Check before the day
+    run: preflight
+    at: "05:30"
+    until: "08:05"
+
+  # The files of yesterday once more, for what was corrected or came late, with the price
+  # bands, surveillance stages and F&O bans that count today.
+  - name: Lists of the morning
+    run: evening --again
+    at: "08:10"
+    until: "08:50"
+    limit: 15
+
+  - name: Comparison before the open
+    run: reconcile {book}
+    at: "08:20"
+    late: "08:40"
+    again: 5
+    until: "09:10"
+    help: >-
+      Log in on the machine of the jobs: kite auth login. The next try is at most five minutes
+      away. When that does not work, compare the two in Kite and say so on the page RECON.
+
+  # Only when the job above brought something new, or when there are no targets yet. A
+  # decision has to be on record before 09:00.
+  - name: Targets of the morning
+    run: signals
+    at: "08:30"
+    late: "08:45"
+    until: "08:55"
+    limit: 15
+
+  - name: Watch
+    run: alarms watch {book}
+    at: "09:16"
+    every: 1
+    until: "15:29"
+    limit: 2
+    repeats: true
+    help: Nothing watches the book. Look at it in Kite yourself.
+
+  - name: Comparison after the close
+    run: reconcile {book}
+    at: "15:45"
+    until: "16:15"
+    help: "Log in on the machine of the jobs: kite auth login."
+
+  - name: Comparison in the evening
+    run: reconcile {book}
+    at: "16:20"
+    late: "17:00"
+    until: "19:00"
+    help: "Log in on the machine of the jobs: kite auth login."
+
+  - name: Value of the day
+    run: alarms close {book}
+    at: "16:20"
+    late: "17:00"
+    until: "19:00"
+    help: Without it there are no tickets for the next session.
+
+  - name: Results of the tickets
+    run: trades day {book}
+    at: "16:20"
+    until: "19:00"
+
+  # It waits by itself for a file that may still come (deadlines in config/dq.yaml).
+  - name: Files of the day
+    run: evening
+    at: "17:45"
+    every: 10
+    late: "21:00"
+    until: "21:50"
+    limit: 60
+
+  - name: Targets for the next day
+    run: signals
+    needs: data
+    at: "19:00"
+    every: 10
+    late: "22:30"
+    until: "23:15"
+    limit: 45
+
+  - name: Files of the day, last try
+    run: evening
+    at: "22:00"
+    every: 10
+    until: "22:20"
+    limit: 60
+
+  - name: Heads of the logs
+    run: anchor_logs
+    at: "23:30"
+    until: "23:50"

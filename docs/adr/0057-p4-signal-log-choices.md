@@ -18,7 +18,7 @@
 - **A superuser can switch the triggers off.** The check then finds a changed, removed or moved row. If they write everything anew from some row on, only the stored heads show it, so rows written since the last nightly run are not protected against them.
 - "Freezes trading" (spec 11 s4.2) is an alert and exit code 1 today. The ticket generator (P4-06) has to refuse on a broken chain.
 - Services still connect as the owner of the database. Separate roles need passwords and belong to the host set-up (P4-01): grant them `USAGE` on schema `live`, `SELECT` on the table and `EXECUTE` on `live.append_signals`.
-- No schedule yet (P4-13). Not run against a real bucket.
+- Not run against a real bucket.
 
 ## Checked
 

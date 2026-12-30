@@ -17,7 +17,7 @@
 10. **`httpx2` instead of `httpx`.** Starlette's test client now requires `httpx2` (same API, maintained under the pydantic organisation). Using one client everywhere avoids shipping two.
 11. **Notifier is its own small HTTP service** fed by Alertmanager's webhook, because the spec wants dedupe, rate limiting and action text in one place. It defaults to dry run.
 12. **Readiness is strict.** `/api/v1/health/deps` returns 503 when a dependency is down *or not configured*. The compose health check calls it, which also keeps `bt_dependency_up` fresh for Prometheus.
-13. **Prefect worker runs the stock Prefect image** until the first flow exists (P4-03 switches it to the app image).
+13. **Prefect worker runs the stock Prefect image** until the first flow exists (none so far: the jobs of P4 run without Prefect, ADR 0068).
 14. **One Postgres superuser role in development.** The separate roles in spec 11 s8.3 (`app`, `llm`, `readonly`, `backup`) arrive with the ops host (P4-01). The `oms` role is dropped (R21).
 15. **`sources.yaml`, `config/costs/`, `config/strategies/`** are created by the tickets that own their content (P1-02, P2-02, P2-08) rather than as empty placeholders with invented values.
 

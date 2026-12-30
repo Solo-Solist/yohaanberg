@@ -171,8 +171,10 @@ def test_the_pages_of_a_paper_book(ledger: Ledger) -> None:
     page = ledger.open("HLTH")
     tabs = [name.split()[0] for name, to in page.links.items() if to.startswith(f"/{BOOK}/")]
     assert tabs == [BOOK, "POS", "PNL", "SIG", "TGT", "HLTH", "HELP"]
-    names = [row[0] for row in page.rows[1:]]
-    assert names[:4] == [
+    names = [row[0] for row in page.rows]
+    first = names.index("What") + 1
+    assert names[first : first + 5] == [
+        "Schedule",
         "Data of the day",
         "Checks of the data",
         "Targets",

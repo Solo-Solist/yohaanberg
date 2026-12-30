@@ -236,8 +236,9 @@ class RiskConfig(ConfigModel):
 # ----------------------------------------------------------------------------- loader
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """SafeLoader that rejects duplicate mapping keys instead of keeping the last one."""
+class _UniqueKeyLoader(yaml.CSafeLoader):
+    """SafeLoader that rejects duplicate mapping keys instead of keeping the last one. The one
+    in C is ten times as fast, and a job reads thirty files."""
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, Any]:
         seen: set[Hashable] = set()

@@ -72,7 +72,7 @@ from bt.data.quality.ref_checks import (
 )
 from bt.data.quality.result import CheckResult, DqBlocked, DqReport, Severity, result
 from bt.data.quality.runner import check_eq_session, check_fo_session
-from bt.data.quality.store import DqStore, RevisionLog
+from bt.data.quality.store import ACCEPTED, DqStore, RevisionLog
 from bt.data.store.canonical import (
     Origin,
     eq_eod_table,
@@ -215,6 +215,7 @@ def fetch(
         wanted |= dict.fromkeys((MEMBERS, SECTORS), (session,))
     for source, days in wanted.items():
         for day in days:
+            document, why = None, f"no file for {day}"
             try:
                 got = fetch_to_raw(
                     client,
@@ -225,16 +226,19 @@ def fetch(
                     refetch=refetch,
                     clock=clock,
                 )
+                why = got.detail or why
+                # The archive can answer with the file of the day before. For a list without
+                # a date that is a list without a change.
+                if got.status is not FetchStatus.STALE_COPY or source not in dated:
+                    document = got.document
             except HttpError as error:
-                files.missing[source] = str(error)
+                why = str(error)
+            if document is None:  # on a second look: what was there before is still good
+                document = next(iter(raw.find_by_date(source, day)[-1:]), None)
+            if document is None:
+                files.missing[source] = why
                 continue
-            # The archive can answer with the file of the day before. For a list without a
-            # date that is a list without a change.
-            stale = got.status is FetchStatus.STALE_COPY and source in dated
-            if got.document is None or stale:
-                files.missing[source] = got.detail or f"no file for {day}"
-                continue
-            files.found[source] = File(got.document, raw.read(got.document), day)
+            files.found[source] = File(document, raw.read(document), day)
             files.missing.pop(source, None)
             break
         if cash.value in files.missing:
@@ -251,13 +255,16 @@ def fetch(
 
 
 def waiting(files: Files, rules: Rules, now: dt.datetime) -> dict[str, str]:
-    """The missing files whose deadline is not over."""
-    feeds = rules.dq.freshness.session
-    return {
-        source: why
-        for source, why in files.missing.items()
-        if source in feeds and now < session_deadlines(feeds[source], files.session)[0]
-    }
+    """The missing files that may still come. Those without which there is no session have the
+    later deadline, after which somebody has to look at it."""
+    feeds, found = rules.dq.freshness.session, dict[str, str]()
+    needed = (rules.formats(files.session)[0].value, LEVELS)
+    for source, why in files.missing.items():
+        if source in feeds:
+            sla, escalate = session_deadlines(feeds[source], files.session)
+            if now < (escalate if source in needed else sla):
+                found[source] = why
+    return found
 
 
 # ----------------------------------------------------------------------------- the session
@@ -267,6 +274,7 @@ class Taken(NamedTuple):
     session: dt.date
     release: Release
     rows: dict[str, int]
+    changed: dict[str, int]  # rows of a session that was in already, new or with other values
     news: list[str]  # what changed in the reference data, in words
     report: DqReport
     missing: dict[str, str]
@@ -345,9 +353,10 @@ class _Session:
 
     def judge(self, *results: CheckResult) -> None:
         for found in results:
-            reason = self.accepted.get(found.check_id)
-            if found.blocks and reason is not None:
-                found = replace(found, severity=Severity.WARN, note=f"accepted by hand: {reason}")
+            if found.blocks:
+                reason = self.accepted.get(found.check_id) or DqStore(self.conn).accepted(found)
+                if reason is not None:
+                    found = replace(found, severity=Severity.WARN, note=ACCEPTED + reason)
             self.report.add(found)
 
     def gate(self, dataset: str) -> None:
@@ -675,8 +684,8 @@ def take(
     accepted: Mapping[str, str] | None = None,
 ) -> Taken:
     """Publish the session of ``files`` and commit. ``accepted`` are the checks that do not
-    block this time, by id, with the reason; it is kept with their results. The caller is
-    ``alone``."""
+    block this time, by id, with the reason; it is kept with their results, and holds when the
+    session is taken again and the check finds the same. The caller is ``alone``."""
     work = _Session(conn, files, rules, lake_root, now, accepted or {})
     try:
         tables = work.run()
@@ -705,6 +714,11 @@ def take(
         files.session,
         release,
         {spec.name: table.num_rows for spec, table in tables},
+        {
+            spec.name: done.added + done.changed
+            for spec, done in published
+            if files.session <= (last_session(work.parent) or dt.date.min)
+        },
         work.news,
         work.report,
         dict(files.missing),

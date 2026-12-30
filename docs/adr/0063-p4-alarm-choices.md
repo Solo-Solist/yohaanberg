@@ -35,7 +35,7 @@
 - There is no VaR during the day. The volatility and VaR expected of a day are those of the plan for it (`live.plans`, ADR 0066 part 4); without a plan K2 has only its first limit, and K4 only the drawdown.
 - K2 to K4 are measured in rupees also for a long-only book, so a fall of the market sets them off (ADR 0066, findings of part 4). To be decided before such a book starts at the broker.
 - Position mismatch for more than 60 seconds (K1) is compared three times a day (ADR 0062). The reject rate (K0) does not apply to orders by hand.
-- No schedule (P4-13). If the machine, the database or the job itself fails, nobody is told: that needs a check from outside.
+- If the whole machine fails, nobody is told: that needs a check from outside (P4-14). A watch or a database that breaks off is told by the schedule (ADR 0068).
 - The hour of Muhurat trading is not watched, and neither is the paper book.
 - Charges are those of the cost model, not of the contract notes.
 - Not run against a real account. UNVERIFIED: the names `NSE:INDIA VIX`, `NSE:NIFTY 50` and `BSE:SENSEX` in Kite's quotes; that the close in a quote is the lowered one from the morning of an ex-date; that a day without trades is an empty list (anything else is an error, and K1 says so).

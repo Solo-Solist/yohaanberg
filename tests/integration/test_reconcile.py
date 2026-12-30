@@ -18,6 +18,7 @@ from psycopg.rows import dict_row
 from bt.common.rules.models import Side
 from bt.common.settings import Settings
 from bt.common.timeutil import FixedClock
+from bt.jobs import WAIT
 from bt.jobs import reconcile as job
 from bt.jobs import trades as trades_job
 from bt.live.broker import Ask, BrokerError, Question, trades_of_today
@@ -342,10 +343,9 @@ def test_no_answer_and_the_way_out(own: str, capsys: pytest.CaptureFixture[str])
 
     trades(own, clock(8), Account(), "adjust", "E1", "INFY", "300", "1500", "balance")
     capsys.readouterr()
-    code, sent = reconcile(own, clock(8, 20), asleep)
-    text = "kite --json orders trades: log in again"
-    title = "E1 was not compared with the broker"
-    assert (code, sent) == (1, [Alert("recon:E1", Severity.P1, title, text, "reconcile")])
+    assert reconcile(own, clock(8, 20), asleep) == (WAIT, [])
+    text = "not compared: kite --json orders trades: log in again\n"
+    assert capsys.readouterr() == ("", text)
     with pytest.raises(TicketError, match="not compared"):
         new_sheet(own, TOMORROW, clock(9))
     assert reconcile(own, clock(9), asleep, "--by-hand", "same as in the app") == (0, [])

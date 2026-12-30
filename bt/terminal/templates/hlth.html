@@ -1,6 +1,17 @@
 {% extends "base.html" %}
 {% block main %}
 <h1>Health</h1>
+{% if jobs %}
+<table class="steps">
+  <thead><tr><th scope="col">From</th><th scope="col" class="l">Job of today</th><th scope="col" class="l">State</th><th scope="col" class="l">Result</th></tr></thead>
+  <tbody>{% for job in jobs %}
+  <tr class="{{ job.state }}"><td>{{ job.time.strftime("%H:%M") }}</td><td class="l">{{ job.name }}</td><td class="l"><span class="state {{ job.state }}">{{ {"wrong": "look at it"}.get(job.state, job.state) }}</span></td><td class="l">{{ job.result }}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% else %}
+<p>The exchange is closed today, so no job starts.</p>
+{% endif %}
+<h2>What has to be right</h2>
 <table class="checks">
   <thead><tr><th scope="col" class="l">What</th><th scope="col" class="l">State</th><th scope="col" class="l">Last</th><th scope="col" class="l">What runs it</th></tr></thead>
   <tbody>{% for check in checks %}

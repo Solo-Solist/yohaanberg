@@ -54,11 +54,14 @@ Row = dict[str, Any]
 
 
 def results(conn: Connection, session: dt.date) -> list[Row]:
+    """Without those that a new sheet has replaced before anything was traded."""
+    query = """
+        SELECT * FROM live.ticket_results
+         WHERE session = %s AND (reason IS DISTINCT FROM 'new sheet' OR filled > 0)
+         ORDER BY book, number, rank
+    """
     with conn.cursor(row_factory=dict_row) as cursor:
-        return cursor.execute(
-            "SELECT * FROM live.ticket_results WHERE session = %s ORDER BY book, number, rank",
-            [session],
-        ).fetchall()
+        return cursor.execute(query, [session]).fetchall()
 
 
 def line(row: Row) -> str:
@@ -121,6 +124,7 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
             command.add_argument("note")
         command.add_argument("--file", type=Path, help="a tradebook instead of today's trades")
     day = commands.add_parser("day", help="what became of the tickets")
+    day.add_argument("book", nargs="?", help="all of them if not given")
     day.add_argument("--session", type=dt.date.fromisoformat)
     return parser.parse_args(argv)
 
@@ -181,7 +185,11 @@ def main(
     try:
         with psycopg.connect(str(settings.postgres_dsn)) as conn:
             if args.command == "day":
-                rows = results(conn, args.session or today)
+                rows = [
+                    row
+                    for row in results(conn, args.session or today)
+                    if args.book in (None, row["book"])
+                ]
             else:
                 text = run(conn, args, today, ask)
     except (BTError, psycopg.errors.IntegrityError) as error:

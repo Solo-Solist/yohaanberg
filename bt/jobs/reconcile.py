@@ -4,8 +4,9 @@
     python -m bt.jobs.reconcile E1 --by-hand "same as in the Kite app, 43 positions"
 
 Needs Zerodha's Kite CLI on this machine and the trader's login of the day (``kite auth
-login``). A difference, or no answer, is a P1 alert and exit code 1. New tickets wait until a
-comparison is clean; ``--by-hand`` is the way out when the program is not available.
+login``). A difference is a P1 alert and exit code 1; exit code 3 means that there was no
+answer, and the schedule tries again and tells it (P4-13). New tickets wait until a comparison
+is clean; ``--by-hand`` is the way out when the program is not available.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from bt.common.errors import ConfigError
 from bt.common.logging import configure_logging
 from bt.common.settings import Settings, get_settings
 from bt.common.timeutil import Clock, SystemClock, ist_date
+from bt.jobs import WAIT
 from bt.live.broker import Ask, BrokerError, ask_kite
 from bt.live.notifier import Alert, Severity, send_alert
 from bt.live.reconcile import ACTIONS, Difference, by_hand, compare
@@ -56,9 +58,8 @@ def main(
             else:
                 found = compare(conn, args.book, today, ask)
     except BrokerError as error:
-        title = f"{args.book} was not compared with the broker"
-        send(Alert(f"recon:{args.book}", Severity.P1, title, str(error), "reconcile"), settings)
-        return 1
+        sys.stderr.write(f"not compared: {error}\n")
+        return WAIT
     if found:
         send(alert(args.book, found), settings)
     sys.stdout.write("".join(f"{difference}\n" for difference in found) or "no difference\n")

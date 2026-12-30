@@ -64,6 +64,7 @@ class Settings(BaseSettings):
         secrets_dir=_SECRETS_DIR if _SECRETS_DIR.is_dir() else None,
         extra="forbid",
         frozen=True,
+        hide_input_in_errors=True,  # a value that is refused may be a secret
     )
 
     env: Literal["dev", "test", "paper", "live"] = "dev"

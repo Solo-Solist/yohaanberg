@@ -44,6 +44,7 @@ from bt.data.portal import PortalView
 from bt.data.released import open_portal
 from bt.data.store.release import Release, latest_release
 from bt.eval.event.engine import EventConfig, EventEngine, MarketData, TargetPortfolio
+from bt.jobs import WAIT
 from bt.live import nav, plans
 from bt.live.chain import Connection
 from bt.live.notifier import Alert, Severity, send_alert
@@ -53,7 +54,6 @@ from bt.live.signal_log import Signal, append_signals
 from bt.live.tickets import Ticket, given, issue, obstacles
 from bt.strategies import e2
 
-WAIT = 3
 PRE_OPEN = dt.time(9)  # the decision for a day has to be on record before
 RAW = ("open", "high", "low", "close", "prev_close", "volume", "vwap", "turnover_inr")
 SCORE = "score"

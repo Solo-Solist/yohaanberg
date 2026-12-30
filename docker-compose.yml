@@ -1,9 +1,9 @@
 # BharatTerminal stack (spec 11 s8.1, README R1, R2, R21).
 #
 #   core   postgres, redis, migrate, api, caddy, prometheus, alertmanager, grafana
-#   batch  prefect-server, prefect-worker
+#   batch  prefect-server, prefect-worker (nothing runs on them yet, ADR 0068)
 #   research  mlflow (trial registry)
-#   live   notifier (market-data gateway, reconciler etc. arrive in P4)
+#   live   notifier, schedule (starts the jobs of the day)
 #
 # There is no broker order gateway: trading is manual (R21).
 # Secrets are files under BT_SECRETS_DIR, mounted at /run/secrets/<name>. On the ops host
@@ -30,12 +30,17 @@ x-app: &app
     BT_ENV: ${BT_ENV:-dev}
     BT_LOG_LEVEL: ${BT_LOG_LEVEL:-INFO}
     BT_REDIS_URL: redis://redis:6379/0
+    BT_LAKE_ROOT: /data/lake
+    BT_RAW_ROOT: /data/raw
+    BT_ANCHOR_ROOT: /data/anchors
 
 services:
   postgres:
     <<: *hardening
     image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     profiles: [core]
+    # Compiling a query of the views in schema live takes 0.3 s, running it 2 ms.
+    command: ["postgres", "-c", "jit=off"]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     environment:
       POSTGRES_USER: bt
@@ -87,6 +92,7 @@ services:
       BT_TELEGRAM_DRY_RUN: ${BT_TELEGRAM_DRY_RUN:-true}
       BT_TELEGRAM_CHAT_ID: ${BT_TELEGRAM_CHAT_ID:-}
     secrets: [bt_postgres_dsn, bt_telegram_bot_token, bt_login_key]
+    volumes: ["anchors:/data/anchors:ro"]  # the page HLTH says when the last heads were stored
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -209,7 +215,7 @@ services:
 
   prefect-worker:
     <<: *hardening
-    # Stock image until the first flow exists; P4-03 switches this to the app image.
+    # Stock image until there is a flow. The jobs of the day do not need one (ADR 0068).
     image: prefecthq/prefect:3.9.6-python3.12@sha256:816066a3b3820b208daf9709b7084b0164128b1231c0942ebd1ee5369fb05468
     profiles: [batch]
     command: ["prefect", "worker", "start", "--pool", "bt-batch", "--type", "process"]
@@ -309,6 +315,22 @@ services:
       timeout: 5s
       retries: 5
 
+  # Starts the jobs of config/schedule.yaml. The Kite CLI is not in this image: with a book at
+  # the broker run `python -m bt.jobs.schedule` on the machine that has it, not here.
+  schedule:
+    <<: *app
+    profiles: [live]
+    init: true
+    command: ["python", "-m", "bt.jobs.schedule"]
+    environment:
+      <<: *app-env
+      BT_TELEGRAM_DRY_RUN: ${BT_TELEGRAM_DRY_RUN:-true}
+      BT_TELEGRAM_CHAT_ID: ${BT_TELEGRAM_CHAT_ID:-}
+    secrets: [bt_postgres_dsn, bt_telegram_bot_token]
+    volumes: ["lake:/data/lake", "raw:/data/raw", "anchors:/data/anchors"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
 secrets:
   postgres_password:
     file: ${BT_SECRETS_DIR:-./.secrets}/postgres_password
@@ -328,6 +350,9 @@ secrets:
 volumes:
   pgdata:
   redisdata:
+  lake:
+  raw:
+  anchors:
   caddydata:
   promdata:
   amdata:

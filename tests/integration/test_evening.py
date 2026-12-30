@@ -342,8 +342,8 @@ def test_a_late_file_is_waited_for_until_its_deadline(
 def test_there_is_no_session_without_prices_and_index_levels(started: Desk, source: str) -> None:
     started.publish(TUE, WED)
     started.nse.drop(source, TUE)
-    assert started.run(TUE, at="19:29") == evening.WAIT
-    assert started.run(TUE, at="19:30") == 1
+    assert started.run(TUE, at="20:29") == evening.WAIT
+    assert started.run(TUE, at="20:30") == 1
     assert started.last.severity is Severity.P1
     assert started.last.title == f"{TUE}: the data is not in"
     assert started.last.body.startswith(f"{source}: no file for {TUE}\n")
@@ -491,6 +491,33 @@ def test_data_that_is_right_after_all_is_accepted_with_a_reason(started: Desk) -
     assert "Q22 most previous closes" in started.last.body
     # A check that passes needs nobody to accept it.
     assert started.checks("Q23")[-2] == ("BLOCK", 0, None, 2)
+
+
+def test_what_was_accepted_holds_until_the_check_finds_something_else(started: Desk) -> None:
+    accept = ("--again", "--accept", "Q22", "--because", "checked with Kite")
+    started.publish(TUE, WED, off(TUE))
+    assert started.run(TUE) == 1
+    assert started.run(TUE, *accept) == 0
+    sent, note = len(started.sent), "accepted by hand: checked with Kite"
+    assert started.run(WED, "--again", at="08:10") == 0  # the schedule, in the morning
+    assert len(started.sent) == sent
+    assert started.checks("Q22")[-2:] == [("WARN", 1, note, 2), ("WARN", 1, note, 3)]
+    # A new reason takes the place of the one on record.
+    assert started.run(WED, *accept[:-1], "NSE says so", at="08:15") == 0
+    assert started.checks("Q22")[-1] == ("WARN", 1, "accepted by hand: NSE says so", 4)
+    # The file has changed, and still something is wrong with it.
+    started.publish(TUE, WED, [*market(TUE)[:1], *off(TUE)[1:], trade("SHAREK", "10")])
+    started.publish(WED, THU, off(WED))
+    assert started.run(WED, "--again", at="08:20") == 1
+    assert started.last.severity is Severity.P2
+    assert started.last.title == f"{TUE}: the new files are not in"
+    assert "Q22 most previous closes" in started.last.body
+    assert "What is there of this session stays as it is." in started.last.body
+    assert started.closes("SHAREA")[TUE] == 101
+    assert started.closes("SHAREK") == {}
+    # Another day is another matter.
+    assert started.run(WED) == 1
+    assert started.last.title == f"{WED}: the data is not in"
 
 
 def test_a_bad_file_of_derivatives_keeps_only_itself_out(started: Desk) -> None:
@@ -650,6 +677,9 @@ def test_a_corrected_file_is_taken_again(started: Desk) -> None:
     assert started.run(TUE) == 0  # nothing is due, so nobody looks
     assert started.closes("SHAREA")[TUE] == 105
     assert started.run(TUE, "--again") == 0
+    assert started.last.body.splitlines()[1] == (
+        "New or corrected: 2 rows of shares and bonds, 2 market values, 1 futures and options"
+    )
     assert started.closes("SHAREA") == {MON: 100, TUE: 101}
     assert started.closes("GHOST") == {}
     assert started.closes("SHAREB")[MON] == 100
@@ -665,11 +695,27 @@ def test_a_corrected_file_is_taken_again(started: Desk) -> None:
                          " AND dataset = 'eq_eod'") == [("GHOST",)]  # fmt: skip
 
 
+def test_what_cannot_be_downloaded_again_stays_as_it_was(started: Desk) -> None:
+    started.publish(MON, TUE, market(MON, {"SHAREA": trade("SHAREA", "101", "99")}))
+    assert started.run(MON, "--again") == 0
+    assert started.closes("SHAREA") == {MON: 101}
+    before = {d: started.rows(d) for d in ("eq_eod", "eq_size", "fo_eod", "index_eod")}
+    asked = len(started.nse.asked)
+    url = started.nse.sources.url_for
+    for source in ("NSE_CM_UDIFF", "NSE_FO_UDIFF", "NSE_PR_BUNDLE"):
+        started.nse.status[url(source, MON)[1]] = 503
+    started.nse.drop("NSE_INDEX_CLOSE", MON)
+    assert started.run(MON, "--again") == 0
+    assert (len(started.nse.asked) > asked, len(started.sent)) == (True, 2)
+    assert {d: started.rows(d) for d in before} == before
+
+
 def test_the_same_files_once_more_change_nothing(started: Desk) -> None:
     before = {d: started.rows(d) for d in ("eq_eod", "eq_size", "fo_eod", "index_eod")}
     counts = "SELECT count(*) FROM ref.security_attr"
     attrs = started.query(counts)
     assert started.run(MON, "--again") == 0
+    assert len(started.sent) == 1  # nobody has to know
     assert {d: started.rows(d) for d in before} == before
     assert started.query(counts) == attrs
     release = latest_release(started.settings.lake_root)

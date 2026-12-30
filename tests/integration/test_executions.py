@@ -441,6 +441,30 @@ def test_no_new_sheet_before_the_old_tickets_have_a_result(conn: Connection) -> 
 # ------------------------------------------------------------------------- command line
 
 
+def test_the_results_of_a_day(own: str, capsys: pytest.CaptureFixture[str]) -> None:
+    later = replace(SHEET, tickets=(replace(SHORT, rank=1),))
+    with psycopg.connect(own) as conn:
+        give_out(conn)
+        give_out(conn, later, book="E2")
+        set_clock(conn, clock(10))
+        log_fill(conn, FIRST, 10001, D("2985"), dt.time(9, 30))
+        give_out(conn, later, now=clock(11))
+    first = f"{FIRST} SELL M&M: 10,001 of 30,001 at 2,985.00, partial (new sheet)\n"
+    second, other = (
+        f"{book}-20260602-{number}-01 SELL INFY26JUNFUT: 0 of 40,400, open\n"
+        for book, number in (("E1", 2), ("E2", 1))
+    )
+    code, sent = run(own, "day")
+    # not SECOND: a new sheet replaced it before anything was traded
+    assert (code, capsys.readouterr().out) == (1, first + second + other)
+    assert [(alert.key, alert.body) for alert in sent] == [
+        ("tickets:E1", second.rstrip()),
+        ("tickets:E2", other.rstrip()),
+    ]
+    code, sent = run(own, "day", "E2")
+    assert (code, capsys.readouterr().out, len(sent)) == (1, other, 1)
+
+
 def test_the_command_line(own: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with psycopg.connect(own) as conn:
         give_out(conn)
