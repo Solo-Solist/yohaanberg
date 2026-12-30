@@ -59,7 +59,7 @@ from bt.data.parsers.nse_daily import (
     parse_price_bands,
     parse_surveillance,
 )
-from bt.data.portal import load_portal
+from bt.data.portal import PortalConfig, load_portal
 from bt.data.quality.config import DqConfig, clock, load_dq
 from bt.data.quality.eq_checks import q04_calendar
 from bt.data.quality.evening_checks import q22_sequence, q23_index_levels, q24_sizes, q25_lines
@@ -114,7 +114,7 @@ class Rules:
     dq: DqConfig
     adjustment: AdjustmentConfig
     indices: IndicesConfig
-    known_at: dt.time  # a file without a time of its own counts as public from then on
+    portal: PortalConfig
 
     @classmethod
     def load(cls, config_dir: Path) -> Rules:
@@ -124,8 +124,13 @@ class Rules:
             load_dq(config_dir),
             load_adjustment(config_dir),
             load_indices(config_dir),
-            load_portal(config_dir).eod_known_at["NSE"],
+            load_portal(config_dir),
         )
+
+    @property
+    def known_at(self) -> dt.time:
+        """A file without a time of its own counts as public from then on."""
+        return self.portal.eod_known_at["NSE"]
 
     def formats(self, session: dt.date) -> tuple[CmFormat, FoFormat]:
         switch = self.sources.routing
@@ -653,9 +658,10 @@ def new_release(
     return ReleaseBuilder(lake_root, catalog, kind, code_sha, parent, notes, FixedClock(row[0]))
 
 
-def alone(conn: Connection) -> bool:
-    """Whether nobody else publishes; holds that until the connection is closed."""
-    return conn.execute("SELECT pg_try_advisory_lock(hashtext('bt.release'))").fetchone() == (True,)
+def alone(conn: Connection, at: str = "bt.release") -> bool:
+    """Whether nobody else is ``at`` it (default: publishes); holds that until the connection
+    is closed."""
+    return conn.execute("SELECT pg_try_advisory_lock(hashtext(%s))", [at]).fetchone() == (True,)
 
 
 def take(

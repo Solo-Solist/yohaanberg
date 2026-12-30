@@ -11,6 +11,7 @@ import pytest
 from bt.common.calendars import TradingCalendar
 from bt.common.config import ConfigError, UniverseConfig, load_yaml_model
 from bt.common.errors import DataNotAvailable
+from bt.data.corpactions.subject import CaType
 from bt.data.master.identifiers import Attr
 from bt.data.master.index_membership import Interval
 from bt.factors.price_volume import NO_SECTOR
@@ -22,6 +23,7 @@ from bt.signals.panels import (
     tradable,
 )
 from tests.conftest import CONFIG_DIR
+from tests.unit.adjust.adjust_fixtures import event
 from tests.unit.signals.market_fixtures import CONFIG, LAST, Market, made_up
 
 NAN = float("nan")
@@ -87,9 +89,10 @@ def test_the_rate_of_a_day_is_the_last_one_before_it(tmp_path: Path) -> None:
         load_yaml_model(path, RiskFreeConfig)
 
 
-def test_the_shipped_rates_reach_back_far_enough_for_five_years() -> None:
+def test_the_shipped_rates_reach_back_far_enough(nse: TradingCalendar) -> None:
+    """The evening run asks for ten years (``history_sessions`` in E2.yaml)."""
     rates = CONFIG.risk_free.rates
-    assert rates[0].start == dt.date(2017, 7, 5)
+    assert rates[0].start < nse.shift(LAST, -2520)
     assert all(3.0 < rate.percent < 7.5 for rate in rates)
     assert CONFIG.risk_free.per_session([LAST]) == pytest.approx([0.061077 / 252])
 
@@ -197,6 +200,44 @@ def test_series_of_small_companies_are_no_trades(market: Market) -> None:
     assert np.isnan(panels.panel.close[-4:, 9]).tolist() == [False, True, True, True]
 
 
+# --------------------------------------------------------------------- prices in doubt
+
+
+def test_a_price_that_nobody_can_explain_takes_a_share_out_for_a_year(
+    nse: TradingCalendar,
+) -> None:
+    """The exchange gives a share another previous close when something happened to it. Its
+    returns from before are wrong as long as no corporate action says what."""
+    market = made_up(nse, rows=540, names=NAMES)
+    ids, days = market.ids, market.days
+    for j in (2, 3, 4, 5):
+        market.prev_close[270, j] = np.round(market.close[269, j] * 0.8, 2)
+    market.prev_close[270, 6] = np.round(market.close[269, 6] * 0.96, 2)  # a large dividend
+    market.events.append(event(ids[3], CaType.RIGHTS, days[270], r="0.8", m="1.1"))
+    market.events.append(event(ids[4], CaType.DEMERGER, days[270], status="pending_review"))
+    market.events.append(event(ids[5], CaType.DIVIDEND, days[271], r="0.8", cash="5"))
+    market.events.append(event(ids[7], CaType.DEMERGER, days[400], status="pending_review"))
+    before = nse.previous_session(days[0])  # prices from before are not read
+    market.events.append(event(ids[10], CaType.DEMERGER, before, status="pending_review"))
+    market.split(8, 300, 5)  # known, and the exchange says nothing else
+    panels = read(market)
+    assert panels.doubtful.any(axis=0).nonzero()[0].tolist() == [2, 4, 5, 7]
+    assert panels.doubtful[:, 2].nonzero()[0].tolist() == list(range(270, 270 + 252))
+    np.testing.assert_array_equal(panels.doubtful[:, 4], panels.doubtful[:, 2])
+    np.testing.assert_array_equal(panels.doubtful[:, 5], panels.doubtful[:, 2])
+    assert panels.doubtful[:, 7].nonzero()[0].tolist() == list(range(400, 540))
+    assert panels.risk.excluded is not None
+    for j in (2, 7):
+        assert not (panels.panel.universe[:, j] & panels.doubtful[:, j]).any()
+        assert panels.risk.excluded[panels.doubtful[:, j], j].all()
+    assert panels.panel.universe[-1, [2, 3, 7]].tolist() == [True, True, False]
+    # A gap in the trading does not hide it, and the evening before nothing is known.
+    market.quiet(9, slice(300, 304))
+    market.prev_close[304, 9] = np.round(market.close[299, 9] * 1.1, 2)
+    assert read(market).doubtful[[303, 304], 9].tolist() == [False, True]
+    assert not read(market, 269).doubtful.any()
+
+
 # ------------------------------------------------------------------------------ panels
 
 
@@ -208,6 +249,7 @@ def test_prices_are_adjusted_and_the_raw_close_is_kept(market: Market) -> None:
     panels = read(market)
     panel = panels.panel
     assert panel.sessions == market.days
+    assert read_panels(market.view(), CONFIG, sessions=99).panel.sessions == market.days[-99:]
     assert panel.next_session == dt.date(2026, 12, 30)
     assert panels.risk.raw_close == pytest.approx(market.close, nan_ok=True)
     assert panel.close[:, 2] == pytest.approx(whole[:, 2] / 5, rel=2e-4)

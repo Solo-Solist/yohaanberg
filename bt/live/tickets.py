@@ -27,10 +27,10 @@ from bt.common.rules.models import Segment, Side
 from bt.common.rules.registry import round_to_tick
 from bt.common.timeutil import ist_datetime
 from bt.live.chain import LOGS, Connection, verify_chain
-from bt.portfolio.limits import Plan, RiskDay
+from bt.portfolio.limits import Plan, RiskDay, in_words
 from bt.portfolio.optimiser import LotSizes
 from bt.portfolio.problem import Costs
-from bt.portfolio.route import Move, Step, Urgency, moves, route
+from bt.portfolio.route import Kind, Move, Step, Urgency, moves, route
 
 MARKET_OPEN, MARKET_CLOSE = dt.time(9, 15), dt.time(15, 30)
 
@@ -231,7 +231,7 @@ def _draft(day: RiskDay, move: Move, listed: Listed) -> Ticket:
     side = Side.BUY if lots > 0 else Side.SELL
     quantity = abs(round(lots)) * instrument.lot
     low, high = _limits(instrument, day.risk)
-    return Ticket(
+    draft = Ticket(
         rank=0,
         instrument=instrument,
         side=side,
@@ -247,23 +247,22 @@ def _draft(day: RiskDay, move: Move, listed: Listed) -> Ticket:
         cost_inr=_cost(day.inputs.costs, move) * listed.nav_inr,
         reason="",
     )
+    # A close is an average of prices, not always on the grid.
+    return replace(draft, limit=start_price(draft, instrument, day.risk))
 
 
-def _reason(day: RiskDay, step: Step) -> str:
+def _reason(day: RiskDay, step: Step, why: Sequence[str]) -> str:
     """For a risk ticket what it brings back, the worst first; otherwise the signal."""
     row = step.move.row
     if step.urgency == "risk":
-        own = "" if step.move.leg == "index" else str(day.inputs.risk.ids[row])
         levels = [(limit, limit.soft or limit.hard or 1.0) for limit in step.eases]
         levels.sort(key=lambda pair: -pair[0].value / pair[1])
         return "; ".join(
-            f"{limit.name}{'' if limit.where in ('', own) else ' ' + limit.where} "
-            f"{limit.value:.3g} over {level:g}"
-            for limit, level in levels
+            in_words(limit.name, limit.where, limit.value, level) for limit, level in levels
         )
     if step.move.leg == "index":
         return "hedge"
-    return f"signal {1e4 * day.inputs.alpha[row]:+.1f} bp a day"
+    return why[row] if why else f"signal {1e4 * day.inputs.alpha[row]:+.1f} bp a day"
 
 
 def make_sheet(
@@ -272,30 +271,28 @@ def make_sheet(
     listed: Listed,
     session: dt.date,
     at: dt.datetime,
-    *,
-    risk_only: bool = False,
+    kind: Kind = "rebalance",
+    why: Sequence[str] = (),
 ) -> Sheet:
-    """The trades from the book of ``day`` to that of ``plan`` (from ``plan_few``), made at
-    ``at`` for ``session``. Each keeps the hard limits by itself, so a plan that may not be
-    traded as a whole still gives those of its trades that may. ``risk_only``: nothing but
-    what brings a measure back that is over its soft level, for the days between two
-    rebalances."""
+    """The trades from the book of ``day`` to that of ``plan`` (from ``plan_few``, or of a
+    book that is being built from ``plan_day``), made at ``at`` for ``session``. Each keeps
+    the hard limits by itself, so a plan that may not be traded as a whole still gives those
+    of its trades that may. ``why``: for each name of the risk model what speaks for a trade
+    that no measure asks for."""
     trades = moves(day.inputs, plan.rounded.book)
     drafts = {move.key: _draft(day, move, listed) for move in trades}
     left_out = {}
     for key, draft in drafts.items():
         if problems := check(draft, session, draft.instrument, at, day.risk):
-            why = ", ".join(problems)
-            left_out[key] = why.replace(
-                "reduce_only", f"reduce_only ({draft.instrument.reduce_only})"
-            )
+            full = f"reduce_only ({draft.instrument.reduce_only})"
+            left_out[key] = ", ".join(problems).replace("reduce_only", full)
     good = [move for move in trades if move.key not in left_out]
-    way = route(day, plan.rounded.book, good, risk_only=risk_only)
+    way = route(day, plan.rounded.book, good, kind)
     left_out |= {move.key: why for move, why in way.left}
     tickets = []
     for rank, step in enumerate(way.steps, start=1):
         ticket = replace(
-            drafts[step.move.key], rank=rank, urgency=step.urgency, reason=_reason(day, step)
+            drafts[step.move.key], rank=rank, urgency=step.urgency, reason=_reason(day, step, why)
         )
         tickets.append(replace(ticket, limit=start_price(ticket, ticket.instrument, day.risk)))
     missing = way.steps[-1].missing if way.steps else way.missing
@@ -366,7 +363,7 @@ def way_out(
 
 # -------------------------------------------------------------------------------- record
 
-_SHEET = TypeAdapter(Sheet)
+_SHEET, _TICKETS = TypeAdapter(Sheet), TypeAdapter(tuple[Ticket, ...])
 
 
 def obstacles(
@@ -450,3 +447,13 @@ def issue(
     ).fetchone()
     assert row is not None
     return int(row[0])
+
+
+def given(conn: Connection, book: str, session: dt.date) -> tuple[Ticket, ...] | None:
+    """The tickets of the sheet that is in force for ``session``, if there is one."""
+    row = conn.execute(
+        "SELECT tickets FROM live.ticket_sheets WHERE book = %s AND session = %s "
+        "ORDER BY number DESC LIMIT 1",
+        [book, session],
+    ).fetchone()
+    return None if row is None else _TICKETS.validate_python(row[0])

@@ -72,6 +72,7 @@ def test_parses_a_udiff_file_from_a_zip() -> None:
     assert (row.last, row.prev_close) == (truth.last, truth.prev_close)
     assert (row.volume, row.trades) == (truth.volume, truth.trades)
     assert row.turnover_inr == truth.turnover  # TtlTrfVal read as INR
+    assert (row.exch_token, row.scrip_code) == (4, None)
     assert result.stats["fin_instrm_tp"] == {"STK": 60}
     assert result.stats["ssn_id"] == {"F1": 60}
     assert result.stats["turnover_rounded"] == 0
@@ -279,6 +280,7 @@ def test_attach_then_canonical_parquet_round_trip(tmp_path: Path) -> None:
     assert first["ingested_at"] == ingested
     assert (first["vwap"], first["deliv_qty"], first["deliv_pct"]) == (None, None, None)
     assert (first["source_format"], first["source_doc_id"]) == ("NSE_CM_UDIFF", 42)
+    assert back.column("exch_token").to_pylist()[:3] == [1, 2, 3]
     meta = pq.ParquetFile(path).metadata.row_group(0).column(0)
     assert meta.compression == "ZSTD"
 

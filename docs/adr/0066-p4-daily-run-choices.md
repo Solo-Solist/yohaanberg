@@ -1,7 +1,7 @@
 # ADR 0066: P4 live choices (the daily run)
 
-- Status: Accepted (2026-12-30), grows with each part of the ticket
-- Scope: choices made while building P4-03. Part 1: the exchange files that were not read yet, `bt/data/parsers/nse_daily.py`, `read_member` in `bt/data/parsers/common.py`, seven sources in `config/sources.yaml`, `names` in `config/indices.yaml`. Part 2: the list of securities, `bt/data/master/listings.py`, migration `0017`. Part 3: the evening itself, `bt/data/evening.py`, `bt/jobs/evening.py`, `bt/jobs/corporate_actions.py`, `bt/data/quality/evening_checks.py`.
+- Status: Accepted (2026-12-30)
+- Scope: choices made while building P4-03. Part 1: the exchange files that were not read yet, `bt/data/parsers/nse_daily.py`, `read_member` in `bt/data/parsers/common.py`, seven sources in `config/sources.yaml`, `names` in `config/indices.yaml`. Part 2: the list of securities, `bt/data/master/listings.py`, migration `0017`. Part 3: the evening itself, `bt/data/evening.py`, `bt/jobs/evening.py`, `bt/jobs/corporate_actions.py`, `bt/data/quality/evening_checks.py`. Part 4: from the data to targets and tickets, `bt/signals/{panels,core}.py`, `bt/data/released.py`, `bt/strategies/e2.py`, `config/strategies/E2.yaml`, `config/{sectors,risk_free}.yaml`, `bt/live/plans.py`, `bt/jobs/signals.py`, migration `0018`.
 
 ## Part 1: seven more files
 
@@ -71,3 +71,77 @@ What it does not do well: a share that is renamed tomorrow has its old symbol on
 - 46 tests of whole evenings: a made-up exchange, session after session, into a database and a lake of their own (`tests/integration/test_evening.py`), 29 of single parts. 158 deliberate errors, a test catches each one.
 - A made-up market of full size (2,900 shares and bonds, 41,000 contracts): 34 s for the first session, about 6 s for each later one, without the pauses between downloads. Five years of history are one night.
 - No real file was read. Before the first real evening: `check_cm_bhavcopy` and `check_fo_bhavcopy` from an Indian address, then `python -m bt.jobs.evening --from DATE`.
+
+## Findings of part 4 for the user
+
+1. **The first targets need 1,150 sessions of files, a little over four and a half years** (measured on made-up markets): 240 sessions until a share is in the universe, 24 month ends with finished labels until there are weights, 12 more of the score itself until it has an expected return, and a label takes up to a quarter to finish. With ten years the weights rest on more than one kind of market, so that many are read. The evening job can fetch them in a night or two.
+2. **The signal is momentum and low risk, nothing else.** Quality, value and earnings need accounts, and there is no source for them yet (P1-13). With two families the cap of 35% a family cannot hold: each gets about half.
+3. **K2 to K4 count losses in rupees, so they ring when the market falls.** For a book of shares only, a day on which the index loses 1.5% stops all purchases, and an index 10% below its high asks for half of the book to be sold. K1 is measured against the index, these three are not (spec 07 s8 was written for a neutral book). Nothing is changed. It has to be decided before the book at the broker starts: keep them as a brake on the market, or measure them against the index too.
+4. **Five numbers of `config/strategies/E2.yaml` are assumptions.** They are good enough for paper and need a registered trial on real data before any money follows them:
+
+| Number | Value | Why |
+|---|---|---|
+| `gamma_trade` | 0.15 | With the spec's 6 no trade is ever worth its cost (ADR 0053); 0.05 to 0.25 is what the arithmetic there suggests |
+| `market_premium` | 5% a year | Without it cash looks as good as shares, and the book rests on the edge of its limit for beta. [Damodaran's estimate for India](https://pages.stern.nyu.edu/%7eadamodar/New_Home_Page/datafile/ctryprem.html) is 7.1% (January 2026) |
+| `information_ratio` | 0.4 | The low end of spec 04 D11 |
+| `history_sessions` | 2,520 | Twice what is needed at least |
+| `paper_capital_inr` | 1 crore | The spec names no amount |
+
+## Part 4: from the data to targets and tickets
+
+`python -m bt.jobs.signals` runs after the evening job. It reads the last release together with the reference data of its moment, works out scores and expected returns, takes the paper book through the session that ended, and plans the next one. The plan of each book, or the reason why there is none, goes into the chained log `live.plans`. A paper book follows its plan by itself; the book at the broker gets a sheet of tickets.
+
+**The strategy**
+
+1. **E2 first: shares only, against the Nifty 500.** E1 also needs futures, lots, margins and a hedge twice a day, and nothing feeds those yet.
+2. **On paper only.** The build plan puts the validation on real data (P3-13) before this ticket. It cannot be done yet, so `broker_book` in `E2.yaml` is empty. With a name there, `book_mode` in `config/risk.yaml` has to be `long_only`, else the run refuses: the alarms would use the levels of the other strategy.
+3. **`prepare` and `decide` read nothing but their arguments**, so a backtest and the evening decide the same on the same data. What the books of an evening have in common is worked out once.
+4. **Three kinds of day.** The first session of a week gets the tickets of a full plan (at most 20), the others only what brings a measure back that is over its soft level. A book that is further from the index in beta than the hard limit, as one in cash is, gets a full plan every day until it is not, without a limit on turnover.
+5. **While a book is built, its plan has to keep the hard limits, not each step.** In cash it is over most of them, because they compare it with the index. Only what is not paid for yet has to wait.
+6. **"Taking risk off" goes towards the benchmark.** Deviation from ADR 0053 point 8 and spec 07 s3.2 step 4, where no position may grow. A long-only book in cash is as far from its index as it can be, and by the old rule it would have stayed there.
+7. **What is no longer in the universe is only sold.** Four things make a share wait: no trade today, too few trades to know its costs, a corporate action in the next session, a change of its price that nobody has explained.
+8. **The smallest trade also holds where a limit asks for less.** One share is not worth a ticket.
+
+**What the exchange does not say, and what is taken instead**
+
+| Missing | Taken | Effect |
+|---|---|---|
+| Members of the index before the first list | Shares with futures, from each day's file | Older scores come from the large shares only |
+| Free float | All shares | Companies with a large promoter weigh too much in the benchmark |
+| Sectors and share counts before the first file | Those of the first file, corrected for splits | Small |
+| Dividends of the index | None: it is the price index | The book looks better against it by the dividends of the index |
+| Who belongs to one business group; macro series | Nothing | Those limits are not measured; the report names the scenarios that could not be run |
+| Crowding of a factor | Nothing | The guard of spec 04 is off |
+
+A hand-kept table holds the yields of 91-day Treasury bills back to 2016 (`config/risk_free.yaml`, from the RBI's handbook).
+
+**When something is wrong**
+
+9. **Without the checked data of the session there are no targets.** The old ones stay on record as those of their day, no ticket goes out, and a P1 says what to do. A history that is still too short is a P3, not an alarm.
+10. **A changed price that nobody has explained takes a share out for a year.** The exchange changes the previous close when something happened to a share. Where no corporate action explains more than 5%, its returns are wrong. If the paper book holds such a share it stops until a person says what it was: `python -m bt.jobs.corporate_actions add`.
+11. **Each book is a transaction of its own.** A problem of one is none of the other. A book that an alarm has stopped gets tickets that make positions smaller, or none.
+12. **The same command runs again in the morning**, after `bt.jobs.evening --again` has read the lists of the day. The paper book keeps its first decision. The book at the broker is planned anew; it gets another sheet only if the tickets differ, with a P2. If the second run fails, the first tickets stay in force.
+13. **The forecast for the alarms** (K2, K4) is that of the book as it is or as it will be, whichever is larger: with the target book alone, a book in shares that is to be sold would have no level at all.
+
+**The paper book**
+
+14. **It trades at the average price of the day**: that of the delivery file, or what was paid over the shares traded where that file is missing. What the volume does not allow goes on until the next decision.
+15. **Its name carries the version** (`E2-paper-1`). A new version starts a new record.
+16. **It does not go back.** A corporate action that is listed only after its day was closed is not made up for, and a share that stops trading stays at its last price. The alarms do not watch it.
+
+## Not met in part 4
+
+- No real file was read, so nothing says yet whether the signal is worth anything.
+- No schedule (P4-13) and no watchdog for a run that never starts (P4-14).
+- The value of the paper book is not shown against the index: no index level is in the database.
+- A Muhurat session would get targets like any other.
+- A held share that is renamed overnight has its old symbol on the sheet; the comparison with the broker finds it.
+- All shares pay the trading costs of the bucket `OTHER`, the most cautious one.
+
+## Evidence of part 4
+
+- Acceptance ("DQ fail blocks run; stale targets flagged"): `test_without_the_data_of_the_day`, and `test_when_there_are_no_targets` for the page TGT.
+- `test_a_week_of_evenings` goes from the releases of a week to the pages of both books, with the trades of the trader in between: the books are built, one evening nobody starts the job, a new week begins.
+- 114 more tests: the data and scores (`test_panels.py` 26, `test_core.py` 9), the strategy (`test_e2.py` 24), the job without a database (`test_signal_run.py` 19) and with one (`test_signals.py` 24), the plans (`test_plans.py` 6), the pages of a paper book (`test_terminal_paper.py` 6).
+- 306 deliberate errors, each in a copy of the program, and a test catches every one. More than 60 slipped through at first; the tests for them came after.
+- One evening with 750 shares and ten years of sessions, on a made-up market: 3.5 minutes and 2.5 GB for `prepare`, 1 to 2 seconds for the decision of a book. With 500 shares and five years: 45 seconds and 1.4 GB.

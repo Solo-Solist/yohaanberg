@@ -37,6 +37,7 @@ from bt.data.portal import (
     knowledge_times,
     load_portal,
 )
+from bt.data.store.canonical import INDEX_EOD_SCHEMA
 from bt.data.store.release import LakeReader, LocalReleaseCatalog, ReleaseBuilder
 from tests.conftest import CONFIG_DIR
 from tests.unit.adjust.adjust_fixtures import event
@@ -423,6 +424,17 @@ def test_adjustment_uses_only_corporate_actions_published_by_the_decision_time(
     assert later["cpf"] == pytest.approx([0.245, 0.49, 1.0])
 
 
+def test_the_corporate_actions_announced_so_far(nse: TradingCalendar) -> None:
+    """Also those that are still to come, and those nobody has decided on."""
+    told = at(DAY, dt.time(18))
+    past = event(1, CaType.SPLIT, dt.date(2024, 3, 1), r="0.5", m="2")
+    coming = event(2, CaType.DIVIDEND, dt.date(2024, 4, 2), r="0.98", cash="1", published_at=told)
+    open_ = event(3, CaType.DEMERGER, NEXT, status="pending_review")
+    portal = make_portal(nse, [one(DAY)], corporate_actions=[past, coming, open_])
+    assert portal.at(told).events() == [past, coming, open_]
+    assert portal.at(told - dt.timedelta(minutes=1)).events() == [past, open_]
+
+
 def test_one_row_per_security_and_date_by_exchange_priority_and_series(
     nse: TradingCalendar,
 ) -> None:
@@ -517,6 +529,23 @@ def test_the_sessions_run_from_the_first_price_to_the_decision(nse: TradingCalen
     assert portal.at(at(dt.date(2024, 3, 9), dt.time(12))).following == dt.date(2024, 3, 11)
     assert portal.at(at(first)).sessions() == (first,)
     assert portal.at(at(dt.date(2024, 2, 26))).sessions() == ()
+
+
+def test_the_evening_of_a_session_seen_from_the_next_morning(nse: TradingCalendar) -> None:
+    morning = at(NEXT, dt.time(8, 10))
+    told = [fact(1, "I", NEXT, attr=Attr.SURV_GSM, told=morning)]
+    portal = make_portal(nse, [one(DAY), one(NEXT)], dated=told)
+    view = portal.at(morning, DAY)
+    assert (view.session, view.following, view.decision_ts) == (DAY, NEXT, to_utc(morning))
+    assert view.facts(Attr.SURV_GSM) == told
+    assert portal.at(at(DAY), DAY).facts(Attr.SURV_GSM) == []
+    late = portal.at(at(NEXT), DAY)
+    assert late.sessions() == (DAY,)
+    assert late.bars([1], ["close"], 1).column("trade_date").to_pylist() == [DAY]
+    with pytest.raises(LookaheadError, match="is no session that was over"):
+        portal.at(morning, dt.date(2024, 3, 11))
+    with pytest.raises(LookaheadError, match="is no session that was over"):
+        portal.at(at(dt.date(2024, 3, 11)), dt.date(2024, 3, 9))  # a Saturday
 
 
 def test_a_fact_is_seen_from_the_time_it_was_told_until_its_end_is_near(
@@ -726,6 +755,10 @@ def test_a_portal_holds_the_securities_and_tables_that_were_asked_for(
         rows = [one(day, security_id) for day in days for security_id in (1, 2, 3)]
         builder.add("eq_eod", {"exchange": "NSE", "year": 2024}, eq_table(rows))
         builder.add("eq_size", {"exchange": "NSE", "year": 2024}, size_table(sizes))
+        same = {"exchange": "NSE", "index_code": INDEX, "close": D(22000)}
+        levels = [{"trade_date": day, "ingested_at": at(day), **same} for day in days]
+        index = pa.Table.from_pylist(levels, schema=INDEX_EOD_SCHEMA)
+        builder.add("index_eod", {"exchange": "NSE", "year": 2024}, index)
         builder.commit()
 
     def portal(**more: Any) -> DataPortal:
@@ -734,11 +767,15 @@ def test_a_portal_holds_the_securities_and_tables_that_were_asked_for(
         )
 
     told = [fact(1, "Power", START, told=at(START))]
-    view = portal(security_ids={1, 3}, daily=["eq_size"], facts=told, start=days[1]).at(at(DAY))
+    tables = ["eq_size", "index_eod"]
+    view = portal(security_ids={1, 3}, daily=tables, facts=told, start=days[1]).at(at(DAY))
     bars = view.bars([1, 2, 3], ["close"], len(days))
     assert set(bars.column("security_id").to_pylist()) == {1, 3}
     assert view.sessions() == days[1:]
-    assert view.daily("eq_size", 9).column("trade_date").to_pylist().count(days[0]) == 0
+    asked = view.daily("eq_size", 9)
+    assert days[0] not in asked.column("trade_date").to_pylist()
+    assert set(asked.column("security_id").to_pylist()) == {1, 3}
+    assert view.daily("index_eod", 9).column("trade_date").to_pylist() == list(days[1:])
     assert view.facts(Attr.SECTOR) == told
     everything = portal().at(at(DAY)).bars([1, 2, 3], ["close"], 1)
     assert everything.num_rows == 3

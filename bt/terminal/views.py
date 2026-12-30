@@ -17,6 +17,8 @@ from bt.common.numbers import grouped, percent
 from bt.common.settings import Settings
 from bt.common.timeutil import ist_date, ist_datetime, to_ist
 from bt.jobs.alarms import Desk
+from bt.jobs.signals import KINDS
+from bt.live import plans
 from bt.live.alarms import STEPS, Do
 from bt.live.broker import Ask
 from bt.live.chain import LOGS, Connection
@@ -26,11 +28,14 @@ from bt.live.notifier import Alert
 from bt.live.reconcile import ACTIONS
 from bt.live.ticket_export import RULES, kite_baskets
 from bt.live.tickets import MARKET_CLOSE, MARKET_OPEN, TicketError, obstacles
+from bt.portfolio.limits import called as called_in_words
+from bt.portfolio.limits import written
 from bt.terminal import data, text
 from bt.terminal.commands import PAGES
 from bt.terminal.text import InputError
 
 Query = Mapping[str, str]
+PLANNED = dt.time(21)  # by then the evening run has the targets of the next session
 STOP: Mapping[str, Do] = {  # what each level asks for
     "K1": "reduce",
     "K2": "reduce",
@@ -57,8 +62,12 @@ class Context:
         return ist_date(self.now)
 
     @cached_property
+    def paper(self) -> bool:
+        return self.book in data.paper_books(self.conn)
+
+    @cached_property
     def seen(self) -> data.Now:
-        return data.see(self.conn, self.book, self.now, self.desk.calendar)
+        return data.see(self.conn, self.book, self.now, self.desk.calendar, paper=self.paper)
 
     @cached_property
     def tickets(self) -> data.Tickets | None:
@@ -75,6 +84,17 @@ class Context:
         told = {f"{stop['level']}: {stop['detail']}" for stop in self.stops}
         found = obstacles(self.conn, self.book, session, logs=())
         return [text for text in found if text not in told]
+
+    def last_due(self, time: dt.time) -> dt.date:
+        """The last session whose day has come to this time."""
+        day = self.desk.calendar.session_on_or_before(self.day)
+        late = self.now >= ist_datetime(day, time)
+        return day if late else self.desk.calendar.previous_session(day)
+
+    @property
+    def planned(self) -> dt.date:
+        """The session for which there have to be targets by now."""
+        return self.desk.calendar.next_session(self.last_due(PLANNED))
 
     @property
     def market(self) -> str:
@@ -140,7 +160,7 @@ def today(at: Context, _: Query) -> dict[str, Any]:
     return {
         "session": session,
         "steps": data.steps(at.conn, at.book, at.now, mine, at.desk.calendar) if session else [],
-        "ready": at.tickets.session if at.tickets and at.tickets.session != at.day else None,
+        "ready": at.tickets if at.tickets and at.tickets.session != at.day else None,
         "waiting": data.waiting(at.conn, at.book, at.day),
         "lost": [row for row in made if row["today"] < 0][:6],
         "gained": [row for row in reversed(made) if row["today"] > 0][:6],
@@ -307,41 +327,105 @@ def recon(at: Context, _: Query) -> dict[str, Any]:
 
 def sig(at: Context, query: Query) -> dict[str, Any]:
     if symbol := underlying(query.get("symbol", "")):
-        return {"symbol": symbol, "rows": data.signals_of(at.conn, symbol), "runs": []}
+        found = data.signals_of(at.conn, symbol)
+        return {"symbol": symbol, "rows": found, "runs": [], **_made_of(at, symbol, found)}
     runs = []
     for run in data.runs(at.conn):
-        names, found = data.signals(at.conn, run)
-        runs.append(run | {"names": names, "rows": found})
+        names, horizons, found = data.signals(at.conn, run)
+        chances = any(row["top"] is not None for row in found)
+        runs.append(run | {"names": names, "horizons": horizons, "rows": found, "chances": chances})
     return {"symbol": "", "runs": runs}
 
 
-def tgt(at: Context, _: Query) -> dict[str, Any]:
-    """Shares and futures of a name together, as in a target."""
-    held, tickets = defaultdict[str, list[data.Row]](list), defaultdict[str, list[data.Row]](list)
+def _made_of(at: Context, symbol: str, found: Sequence[data.Row]) -> dict[str, Any]:
+    """The factors behind the last score of a share, and its place in the last plan."""
+    last = next((row for row in found if row["payload"].get("factors")), None)
+    factors, weights = list[data.Row](), dict[str, dict[str, float]]()
+    if last is not None:
+        weights = data.weights(at.conn, last["run_id"])
+        factors = [
+            {"name": name, "value": value, "weights": [each.get(name) for each in weights.values()]}
+            for name, value in zip(last["feature_refs"], last["payload"]["factors"], strict=True)
+        ]
+    plan = data.last_plan(at.conn, at.book)
+    place = None
+    if plan is not None and plan["report"]:
+        positions = plans.read(plan["report"]).positions
+        place = next((one for one in positions if one.symbol == symbol), None)
+    return {
+        "factors": factors,
+        "horizons": [*weights],
+        "planned": plan["session"] if plan else None,
+        "place": place,
+    }
+
+
+def tgt(at: Context, query: Query) -> dict[str, Any]:
+    """The plan for a session against what is held now."""
+    last = data.last_plan(at.conn, at.book)
+    session = _date(query, last["session"] if last else at.day)
+    runs = data.plans_of(at.conn, at.book, session)
+    plan = next((row for row in runs if row["report"]), None)
+    late = last and last["session"] < at.planned and not query.get("session")
+    shown: dict[str, Any] = {
+        "session": session,
+        **_around(at, "live.plans", "session", session),
+        "problem_of_run": runs[0]["problem"] if runs else None,
+        "missing": at.planned if late else None,
+        "plan": plan,
+        "report": None,
+    }
+    if plan is None:
+        return shown
+    report = plans.read(plan["report"])
+    held, trades = defaultdict[str, list[data.Row]](list), defaultdict[str, list[data.Row]](list)
     for row in at.seen.positions:
         held[underlying(row["symbol"])].append(row)
-    for line in at.tickets.lines if at.tickets else ():
-        tickets[underlying(line["symbol"])].append(line)
-    runs = []
-    for run in data.runs(at.conn):
-        found = data.signals(at.conn, run)[1]
-        wanted = {row["symbol"]: row["target"] for row in found if row["target"] is not None}
-        if not wanted:
-            continue
-        lines = []
-        for name in wanted.keys() | held.keys():
-            goal = wanted.get(name, 0.0)
-            weights = [row["weight"] for row in held.get(name, ())]
-            now = None if None in weights else math.fsum(weights)
-            gap = None if now is None else goal - now
-            lines.append(
-                {"symbol": name, "goal": goal, "now": now, "gap": gap}
-                | {"tickets": tickets.get(name, [])}
-            )
-        lines.sort(key=lambda row: (-abs(row["gap"] or 0.0), row["symbol"]))
-        away = math.fsum(abs(row["gap"] or 0.0) for row in lines)
-        runs.append(run | {"lines": lines, "away": away})
-    return {"runs": runs}
+    called = {one.security_id: one.symbol for one in report.positions}
+    if at.paper:
+        for line in data.orders(at.conn, at.book, session):
+            trades[called[line["security_id"]]].append(line)
+    else:
+        found = data.tickets(at.conn, at.book, session, None, at.seen, at.desk.risk)
+        for line in found.lines if found else ():
+            trades[underlying(line["symbol"])].append(line)
+    wanted, lines = {one.symbol: one for one in report.positions}, list[data.Row]()
+    for name in wanted.keys() | held.keys():
+        weights = [row["weight"] for row in held.get(name, ())]
+        now = None if None in weights else math.fsum(weights)
+        goal = wanted[name].goal if name in wanted else 0.0
+        lines.append(
+            {
+                "symbol": name,
+                "plan": wanted.get(name),
+                "goal": goal,
+                "now": now,
+                "gap": None if now is None else goal - now,
+                "trades": trades.get(name, []),
+            }
+        )
+    lines.sort(key=lambda row: (-row["goal"], row["symbol"]))
+    order = {"block": 0, "alert": 1, "none": 2}
+    limits: list[data.Row] = [
+        {
+            "action": level.action,
+            "what": called_in_words(level.name, level.where),
+            "value": written(level.name, math.inf if level.value is None else level.value),
+            **{
+                name: None if value is None else written(level.name, value)
+                for name, value in (("soft", level.soft), ("hard", level.hard))
+            },
+        }
+        for level in sorted(report.limits, key=lambda level: order[level.action])
+    ]
+    return shown | {
+        "report": report,
+        "kind": KINDS[plan["kind"]],
+        "lines": lines,
+        "invested": math.fsum(one.goal for one in report.positions),
+        "away": math.fsum(abs(row["gap"] or 0.0) for row in lines),
+        "limits": limits,
+    }
 
 
 @dataclass(frozen=True)
@@ -362,35 +446,63 @@ def _when(at: dt.datetime) -> str:
 
 def _ran(at: Context) -> Sequence[Check]:
     """What has to run, and when it did."""
-    seen, conn, calendar = at.seen, at.conn, at.desk.calendar
-    last = data.rows(conn, "SELECT max(at) AS at FROM live.minutes WHERE book = %s", [at.book])
-    watched = last[0]["at"]
-    runs = data.comparisons(conn, at.book)
-    closed = data.rows(
-        conn, "SELECT max(session) AS day FROM live.nav_daily WHERE book = %s", [at.book]
-    )[0]["day"]
-
-    def last_due(time: dt.time) -> dt.date:
-        day = calendar.session_on_or_before(at.day)
-        return day if at.now >= ist_datetime(day, time) else calendar.previous_session(day)
-
-    due = last_due(data.EVENING)
+    conn, never = at.conn, "never"
+    release = data.last_release(conn)
+    checks = data.last_checks(conn)
+    plan = data.last_plan(conn, at.book)
+    due = at.last_due(data.EVENING)
     folders = (at.settings.anchor_root / log for log in LOGS)
     heads = (max((path.name for path in some.glob("*.json")), default="") for some in folders)
     oldest = min(heads)[:10]
-    quality = data.rows(
-        conn,
-        "SELECT max(run_at) AS at, count(*) AS checks, "
-        "count(*) FILTER (WHERE n_fail > 0 AND severity = 'BLOCK') AS blocks, "
-        "count(*) FILTER (WHERE n_fail > 0 AND severity <> 'BLOCK') AS warnings "
-        "FROM ops.dq_result WHERE run_at = (SELECT max(run_at) FROM ops.dq_result)",
-    )[0]
-    release = data.rows(conn, "SELECT * FROM ops.release ORDER BY release_id DESC LIMIT 1")
-    never = "never"
+    return (
+        *(() if at.paper else _at_the_broker(at)),
+        Check(
+            "Data of the day",
+            release is not None
+            and release["session"] is not None
+            and release["session"] >= at.last_due(PLANNED),
+            f"{text.day(release['session'])}, release {release['release_id']}"
+            if release and release["session"]
+            else never,
+            "python -m bt.jobs.evening, after 19:00",
+        ),
+        Check(
+            "Checks of the data",
+            not checks["blocks"] if checks else None,
+            f"{_when(checks['at'])}: {checks['checks']} checks, {checks['blocks']} block, "
+            f"{checks['warnings']} warn"
+            if checks
+            else never,
+            "part of the run above",
+        ),
+        Check(
+            "Targets",
+            plan["problem"] is None and plan["session"] >= at.planned if plan else None,
+            f"for {text.day(plan['session'])}{': none, ' if plan['problem'] else ', '}"
+            f"{_when(plan['created_at'])}"
+            if plan
+            else never,
+            "python -m bt.jobs.signals, after the run above and at 08:30",
+        ),
+        Check(
+            "Heads of the logs stored",
+            bool(oldest) and dt.date.fromisoformat(oldest) >= due,
+            text.day(dt.date.fromisoformat(oldest)) if oldest else never,
+            "python -m bt.jobs.anchor_logs, every night",
+        ),
+    )
+
+
+def _at_the_broker(at: Context) -> Sequence[Check]:
+    seen, conn, never = at.seen, at.conn, "never"
+    watched = data.last_watch(conn, at.book)
+    runs = data.comparisons(conn, at.book)
+    closes = data.history(conn, at.book)
+    closed = closes[-1]["session"] if closes else None
     return (
         Check(
             "Watch",
-            bool(watched and ist_date(watched) >= last_due(data.WATCHED) and not seen.late)
+            bool(watched and ist_date(watched) >= at.last_due(data.WATCHED) and not seen.late)
             if seen.positions
             else None,
             _when(watched) if watched else never,
@@ -404,32 +516,9 @@ def _ran(at: Context) -> Sequence[Check]:
         ),
         Check(
             "Value of the day",
-            closed is not None and closed >= due,
+            closed is not None and closed >= at.last_due(data.EVENING),
             text.day(closed) if closed else never,
             f"python -m bt.jobs.alarms close {at.book}, at 16:20",
-        ),
-        Check(
-            "Heads of the logs stored",
-            bool(oldest) and dt.date.fromisoformat(oldest) >= due if oldest else False,
-            text.day(dt.date.fromisoformat(oldest)) if oldest else never,
-            "python -m bt.jobs.anchor_logs, every night",
-        ),
-        Check(
-            "Checks of the data",
-            not quality["blocks"] if quality["checks"] else None,
-            f"{_when(quality['at'])}: {quality['checks']} checks, {quality['blocks']} block, "
-            f"{quality['warnings']} warn"
-            if quality["checks"]
-            else never,
-            "arrives with the daily run (P4-03)",
-        ),
-        Check(
-            "Release of the data",
-            True if release else None,
-            f"{release[0]['release_id']} of {_when(release[0]['created_at'])}"
-            if release
-            else never,
-            "arrives with the daily run (P4-03)",
         ),
     )
 

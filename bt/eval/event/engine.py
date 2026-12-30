@@ -45,7 +45,7 @@ from bt.costs.model import CostModel
 from bt.data.adjust.delisting import TerminalEvent
 from bt.data.adjust.engine import DIVIDEND_TYPES, Event
 from bt.data.portal import DataPortal, PortalView
-from bt.eval.event.fills import PHASE_OF, Bar, Fill, FillModel, Liquidity, Order, Phase
+from bt.eval.event.fills import PAISA, PHASE_OF, Bar, Fill, FillModel, Liquidity, Order, Phase
 from bt.eval.event.ledger import ONE, ZERO, ActionResult, Ledger
 from bt.eval.prices import FloatArray, PriceSet
 from bt.eval.registry.core import TrialRegistry, active_registry, summary_metrics
@@ -115,8 +115,10 @@ class MarketData:
         cls, raw: pa.Table, prices: PriceSet, *, buckets: Mapping[int, str] | None = None
     ) -> MarketData:
         """``raw``: unadjusted portal bars (``adjusted="none"``) with open, high, low,
-        close, prev_close, volume and optionally vwap. ``prices``: the adjusted panel of
-        the same sessions, built with a cost model, for the liquidity estimates."""
+        close, prev_close, volume and optionally vwap and turnover_inr. Where the file with
+        the average prices was missing, they are what was paid over the shares traded.
+        ``prices``: the adjusted panel of the same sessions, built with a cost model, for
+        the liquidity estimates."""
         if not prices.has_cost_inputs:
             raise BacktestError(
                 "the price set has no liquidity estimates; build it with a cost model"
@@ -126,16 +128,20 @@ class MarketData:
         assert prices.half_spread is not None
         columns = raw.to_pydict()
         vwaps = columns.get("vwap") or [None] * raw.num_rows
+        paid = columns.get("turnover_inr") or [None] * raw.num_rows
         bars: dict[dt.date, dict[int, Bar]] = {}
         for i, day in enumerate(columns["trade_date"]):
+            vwap, volume = vwaps[i], columns["volume"][i]
+            if vwap is None and paid[i] and volume:
+                vwap = (paid[i] / volume).quantize(PAISA)
             bars.setdefault(day, {})[columns["security_id"][i]] = Bar(
                 open=columns["open"][i],
                 high=columns["high"][i],
                 low=columns["low"][i],
                 close=columns["close"][i],
                 prev_close=columns["prev_close"][i],
-                volume=columns["volume"][i],
-                vwap=vwaps[i],
+                volume=volume,
+                vwap=vwap,
             )
         liquidity: dict[dt.date, dict[int, Liquidity]] = {}
         usable = (

@@ -23,7 +23,9 @@
   {% else %}
   <p>There is no trading today. The market is {{ at.market }}.</p>
   {% endif %}
-  {% if ready %}<p>The <a href="/{{ book|urlencode }}/TKT">tickets for {{ ready|day }}</a> are ready.</p>{% endif %}
+  {% if ready and ready.lines %}<p>The <a href="/{{ book|urlencode }}/TKT">tickets for {{ ready.session|day }}</a> are ready.</p>
+  {% elif ready %}<p>Nothing has to be traded on {{ ready.session|day }}. <a href="/{{ book|urlencode }}/TGT">Targets</a></p>{% endif %}
+
   {% if closest %}
   <h2>Closest to a <a href="/{{ book|urlencode }}/RISK">level of risk</a></h2>
   <div class="wide">{{ parts.levels(closest) }}</div>

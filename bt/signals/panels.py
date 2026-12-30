@@ -10,6 +10,9 @@ NSE keeps no history of some lists, so the panels fill it like this (ADR 0066, p
   shares with a future on them, which every day's file of derivatives names.
 - Before its first list a share has the sector of that list, and before the first file with
   market caps the number of shares of that file, corrected for splits.
+
+A share is ``doubtful`` for a year after a change of its prices that nobody has explained: its
+returns are wrong until somebody does (``bt.jobs.corporate_actions``).
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from pydantic import Field, model_validator
 
 from bt.common.config import ConfigModel, UniverseConfig, load_yaml_model
 from bt.common.errors import DataNotAvailable
-from bt.data.adjust.engine import floats
+from bt.data.adjust.engine import Event, floats
 from bt.data.master.identifiers import Attr
 from bt.data.master.timeline import AttrRow, Period
 from bt.data.portal import PortalView
@@ -52,6 +55,7 @@ from bt.factors.price_volume import (
 from bt.risk.exposures import RiskInputs
 
 BROAD, LARGE = "NIFTY500", "NIFTY50"
+REBASED = 0.05  # a previous close that far from the last close was changed by the exchange
 # The attributes that hold the stages of each surveillance framework.
 STAGES = {
     "ASM": (Attr.SURV_ASM_LT, Attr.SURV_ASM_ST),
@@ -149,6 +153,7 @@ class Panels:
 
     risk: RiskInputs
     fno: BoolArray  # there was a future on the share
+    doubtful: BoolArray  # its prices of the last year may be wrong
     config: PanelsConfig
     strange_sectors: tuple[str, ...]  # names that config/sectors.yaml does not have
 
@@ -221,6 +226,16 @@ class _Grid:
     def flags(self, periods: Iterable[tuple[int, Period]]) -> BoolArray:
         return np.asarray(self.codes(((i, period, 1) for i, period in periods), 0) == 1)
 
+    def days_of(self, marks: Iterable[tuple[int, dt.date]]) -> BoolArray:
+        """One session for each mark: that of its date, or the first one after it."""
+        out = np.zeros(self.shape, dtype=bool)
+        place = {security_id: j for j, security_id in enumerate(self.ids.tolist())}
+        days = self.days.tolist()
+        for security_id, day in marks:
+            if security_id in place and days[0] <= day <= days[-1]:
+                out[bisect_left(days, day), place[security_id]] = True
+        return out
+
 
 def _periods(facts: Iterable[AttrRow]) -> list[tuple[int, Period]]:
     return [(fact.security_id, fact.period) for fact in facts]
@@ -236,6 +251,21 @@ def _since_ever(facts: Iterable[AttrRow]) -> list[AttrRow]:
         seen.add(fact.security_id)
         out.append(fact)
     return out
+
+
+def _doubtful(
+    grid: _Grid, events: Collection[Event], before: FloatArray, last: FloatArray
+) -> BoolArray:
+    """``before``: the previous close as the exchange has it. ``last``: the close, both without
+    splits."""
+    known, undecided = (
+        grid.days_of((e.security_id, e.ex_date) for e in some)
+        for some in (events, [e for e in events if e.status == "pending_review"])
+    )
+    with np.errstate(invalid="ignore"):
+        moved = np.abs(before[1:] / forward_fill(last)[:-1] - 1.0) > REBASED
+    undecided[1:] |= moved & ~known[1:]
+    return np.asarray(rolling_mean(undecided.astype(np.float64), YEAR, 1) > 0)
 
 
 def _index_returns(view: PortalView, name: str, days: Sequence[dt.date]) -> FloatArray:
@@ -277,9 +307,15 @@ def tradable(
         )
 
 
-def read_panels(view: PortalView, config: PanelsConfig, held: Collection[int] = ()) -> Panels:
-    """The panels up to the session of ``view``, with the securities of ``held`` in any case."""
-    days = view.sessions()
+def read_panels(
+    view: PortalView,
+    config: PanelsConfig,
+    held: Collection[int] = (),
+    sessions: int | None = None,
+) -> Panels:
+    """The panels up to the session of ``view``, of the last ``sessions`` where a number is
+    given, with the securities of ``held`` in any case."""
+    days = view.sessions()[-(sessions or 0) :]
     if len(days) < 2:
         raise DataNotAvailable(f"no two sessions with prices up to {view.session}")
     after = (*days[1:], view.following)
@@ -312,7 +348,9 @@ def read_panels(view: PortalView, config: PanelsConfig, held: Collection[int] = 
     # Shares and prices as they would be without splits, so that either can be carried on.
     shares = grid.values(size, "shares") * forward_fill(csf[::-1])[::-1]
     shares = forward_fill(forward_fill(shares)[::-1])[::-1]
-    price = carry_forward(raw_close / csf, config.factors.max_stale_sessions)
+    whole = raw_close / csf
+    price = carry_forward(whole, config.factors.max_stale_sessions)
+    doubtful = _doubtful(grid, view.events(), before / cpf / csf, whole)
 
     reported = [grid.values(size, name) for name in ("upper_band_hit", "lower_band_hit")]
     at_band = np.fmax(*reported)
@@ -349,7 +387,7 @@ def read_panels(view: PortalView, config: PanelsConfig, held: Collection[int] = 
             ),
             NO_SECTOR,
         ),
-        universe=tradable(member, watched, value, at_band, config.universe),
+        universe=tradable(member, watched | doubtful, value, at_band, config.universe),
         market=_index_returns(view, BROAD, days),
         large_cap=_index_returns(view, LARGE, days),
         risk_free=config.risk_free.per_session(days),
@@ -357,8 +395,9 @@ def read_panels(view: PortalView, config: PanelsConfig, held: Collection[int] = 
     )
     excluded = np.any([*stage.values()], axis=0)
     return Panels(
-        RiskInputs(panel, raw_close, config.sectors.macro_of, excluded),
+        RiskInputs(panel, raw_close, config.sectors.macro_of, excluded | doubtful),
         fno,
+        doubtful,
         config,
         tuple(sorted({f.value for f in sectors if _plain(f.value) not in codes})),
     )

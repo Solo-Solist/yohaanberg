@@ -8,6 +8,7 @@ the optimiser's own account of it.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -42,6 +43,49 @@ OUTSIDE = frozenset(
         "book_liquidation",
     }
 )
+
+# What a limit is called for the trader, and how its values are written.
+WORDS: Mapping[str, tuple[str, str]] = {
+    "tracking_error_annual": ("tracking error in a year", ".1%"),
+    "active_beta_abs_hard": ("beta against the index", ".2f"),
+    "gross_hard": ("invested", ".1%"),
+    "overlay_gross_hard": ("index futures", ".1%"),
+    "single_name_active_abs": ("weight of {} against the index", ".1%"),
+    "ex_ante_vol_annual": ("volatility in a year", ".1%"),
+    "net_exposure_abs": ("net weight", ".1%"),
+    "predicted_beta_abs": ("beta", ".2f"),
+    "gross": ("gross weight", ".0%"),
+    "single_name_long": ("weight of {}", ".1%"),
+    "single_name_short": ("short weight of {}", ".1%"),
+    "top10_gross": ("weight of the ten largest", ".0%"),
+    "non_fno_gross": ("weight of shares without futures", ".0%"),
+    "sector_net_abs": ("net weight of {}", ".1%"),
+    "sector_gross": ("gross weight of {}", ".1%"),
+    "business_group_net_abs": ("net weight of group {}", ".1%"),
+    "business_group_gross": ("gross weight of group {}", ".1%"),
+    "style_exposure_abs_std": ("exposure to {}", ".2f"),
+    "days_to_liquidate_name": ("days to sell {}", ".1f"),
+    "book_liquidation": ("left after the days to sell the book", ".0%"),
+    "var_1d_99": ("VaR of a day", ".2%"),
+    "cvar_1d_975": ("expected shortfall of a day", ".2%"),
+    "worst_historical_stress": ("loss in {}", ".1%"),
+    "worst_hypothetical_stress": ("loss in {}", ".1%"),
+    "margin_utilisation": ("margin in use", ".0%"),
+    "margin_after_shock": ("margin in use after a shock", ".0%"),
+    "ssf_mwpl_no_increase_above": ("new futures of {}", ".1%"),
+}
+
+
+def called(name: str, where: str) -> str:
+    return WORDS[name][0].format(where)
+
+
+def written(name: str, value: float) -> str:
+    return "without end" if math.isinf(value) else f"{value:{WORDS[name][1]}}"
+
+
+def in_words(name: str, where: str, value: float, level: float) -> str:
+    return f"{called(name, where)} {written(name, value)} (at most {written(name, level)})"
 
 
 @dataclass(frozen=True)
@@ -86,6 +130,12 @@ class RiskDay:
     episodes: Mapping[str, Episode]
     config: ScenarioConfig
     risk: RiskConfig
+    symbols: Sequence[object] = ()  # what the limits call the shares; otherwise by their id
+    sectors: Sequence[object] = ()  # the same by the number of a sector
+
+    @property
+    def names(self) -> Sequence[object]:
+        return self.symbols or self.inputs.risk.ids
 
     @property
     def offset(self) -> FloatArray:
@@ -124,9 +174,9 @@ class RiskDay:
         )
 
 
-def _by_code(codes: IntArray, values: FloatArray) -> tuple[list[str], FloatArray]:
+def _by_code(codes: IntArray, values: FloatArray) -> tuple[IntArray, FloatArray]:
     groups = np.unique(codes[codes != NO_GROUP])
-    return [str(g) for g in groups], np.array([values[codes == g].sum() for g in groups])
+    return groups, np.array([values[codes == g].sum() for g in groups])
 
 
 def _table(
@@ -167,7 +217,7 @@ def _table(
 
     volatility = float(inputs.risk.volatility(total, annual=True))
     beta = abs(float(inputs.beta @ total))
-    names, gross = inputs.risk.ids, np.abs(x)
+    names, gross = day.names, np.abs(x)
     overlay = float(np.abs(book.index).sum())
     if long_only:
         both("tracking_error_annual", [volatility], rules.tracking_error_annual)
@@ -189,7 +239,9 @@ def _table(
     for kind, code in codes.items():
         if code is None:
             continue
-        labels, net = _by_code(code, total)
+        groups, net = _by_code(code, total)
+        called = day.sectors if kind == "sector" else ()
+        labels = [called[g] if called else g for g in groups]
         both(f"{kind}_net_abs", np.abs(net), getattr(limits, f"{kind}_net_abs"), labels)
         if not long_only:
             sums = _by_code(code, gross)[1]

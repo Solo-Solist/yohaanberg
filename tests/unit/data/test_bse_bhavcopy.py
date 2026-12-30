@@ -70,6 +70,7 @@ def test_parses_a_bse_udiff_file() -> None:
             bse_scrip_code(i),
             bse_group(t),
         )
+        assert row.exch_token == int(bse_scrip_code(i))
         assert row.isin == t.isin
         assert (row.open, row.high, row.low, row.close) == (t.open, t.high, t.low, t.close)
         assert (row.volume, row.turnover_inr, row.trades) == (t.volume, t.turnover, t.trades)

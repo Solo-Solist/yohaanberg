@@ -3,6 +3,7 @@
     python -m bt.jobs.corporate_actions
     python -m bt.jobs.corporate_actions factor 17 0.8231 "demerger, NSE's own previous close"
     python -m bt.jobs.corporate_actions ignore 17 "a buyback, the price does not change"
+    python -m bt.jobs.corporate_actions add XYZ 2026-06-02 SPLIT 0.2 "the notice of the company"
 
 The feed names demergers, mergers and capital reductions without terms, and a few actions in
 words nobody has seen before. Until somebody decides, their prices are not adjusted and the
@@ -10,7 +11,8 @@ share gets no new tickets.
 
 The first form lists them. ``factor`` is what every price before the ex-date is multiplied
 by: 0.5 for a bonus of 1:1. When NSE adjusted the previous close itself, the list shows that
-factor. ``ignore`` says that the action does not move the price. No feed changes a decision
+factor. ``ignore`` says that the action does not move the price. ``add`` is for a change of the
+prices that no feed explains (check Q05 of the evening names it). No feed changes a decision
 later. Each one makes a new release, for the signals to be worked out again.
 """
 
@@ -36,7 +38,12 @@ from bt.data import evening
 from bt.data.adjust.config import load_adjustment
 from bt.data.adjust.prices import PriceBook
 from bt.data.corpactions.factors import MAX_FACTOR, ONE, observed_ratio
-from bt.data.corpactions.store import CorporateActionStore, Override, StoredCa
+from bt.data.corpactions.store import (
+    CorporateActionError,
+    CorporateActionStore,
+    Override,
+    StoredCa,
+)
 from bt.data.corpactions.subject import CaType
 from bt.data.master.identifiers import Attr, IdentifierIndex
 from bt.data.master.security_master import SecurityMaster
@@ -48,6 +55,10 @@ from bt.live.chain import Connection
 MORE_SHARES = frozenset(
     {CaType.SPLIT, CaType.CONSOLIDATION, CaType.BONUS, CaType.CAPITAL_REDUCTION}
 )
+# What moves a price, apart from dividends.
+PRICED = (*sorted(MORE_SHARES), CaType.RIGHTS, CaType.DEMERGER)
+
+Key = tuple[int, CaType, dt.date]
 
 
 def undecided(conn: Connection) -> list[StoredCa]:
@@ -99,24 +110,33 @@ def listed(conn: Connection, settings: Settings) -> list[str]:
     return lines
 
 
+def new_action(conn: Connection, symbol: str, ex_date: dt.date, kind: CaType) -> Key:
+    """The one a person enters. ``symbol``: as of the ex-date."""
+    names = IdentifierIndex(SecurityMaster(conn).rows_as_of([Attr.NSE_SYMBOL]))
+    security_id = names.lookup(Attr.NSE_SYMBOL, symbol, ex_date)
+    if security_id is None:
+        raise CorporateActionError(f"no share was called {symbol} on {ex_date}")
+    for ca in CorporateActionStore(conn).current(security_id, ex_from=ex_date, ex_to=ex_date):
+        if ca.record.ca_type is kind:
+            raise CorporateActionError(f"it is there already: no. {ca.ca_id}")
+    return security_id, kind, ex_date
+
+
 def decide(
     conn: Connection,
     settings: Settings,
-    number: int,
+    action: Key,
     factor: Decimal | None,
     reason: str,
     now: dt.datetime,
 ) -> str:
     """``factor`` for the action, or ``None``: it does not move the price."""
     store = CorporateActionStore(conn)
-    record = store.get(number).record
     shares = None
     if factor is not None:
-        shares = 1 / factor if record.ca_type in MORE_SHARES else ONE
+        shares = 1 / factor if action[1] in MORE_SHARES else ONE
     decision = Override(
-        record.security_id,
-        record.ca_type,
-        record.ex_date,
+        *action,
         reason,
         getpass.getuser(),
         price_factor=factor,
@@ -124,9 +144,9 @@ def decide(
         reject=factor is None,
     )
     store.add_override(decision)
-    store.apply_override(decision, now=now)
+    done = store.apply_override(decision, now=now)
     parent = latest_release(settings.lake_root)
-    notes = f"corporate action {number}: {reason}"
+    notes = f"corporate action {done.ca_id}: {reason}"
     root = settings.lake_root
     with evening.new_release(conn, root, "adhoc", git_sha(), parent, notes) as builder:
         release = builder.commit(lambda _: conn.commit())
@@ -153,10 +173,16 @@ def main(
     for name, words in (
         ("factor", "prices before the ex-date times FACTOR"),
         ("ignore", "the action does not move the price"),
+        ("add", "an action that no feed has"),
     ):
         command = commands.add_parser(name, help=words)
-        command.add_argument("number", type=int, help="from the list")
-        if name == "factor":
+        if name == "add":
+            command.add_argument("symbol")
+            command.add_argument("ex_date", type=dt.date.fromisoformat)
+            command.add_argument("kind", type=CaType, choices=PRICED)
+        else:
+            command.add_argument("number", type=int, help="from the list")
+        if name != "ignore":
             command.add_argument("factor", type=a_factor)
         command.add_argument("reason")
     args = parser.parse_args(argv)
@@ -173,9 +199,13 @@ def main(
             sys.stderr.write("not recorded: the evening run is at work, try again in a minute\n")
             return 1
         try:
-            factor = args.factor if args.command == "factor" else None
+            if args.command == "add":
+                action = new_action(conn, args.symbol, args.ex_date, args.kind)
+            else:
+                action = CorporateActionStore(conn).get(args.number).record.key
+            factor = None if args.command == "ignore" else args.factor
             now = (clock or SystemClock()).now()
-            text = decide(conn, settings, args.number, factor, args.reason, now)
+            text = decide(conn, settings, action, factor, args.reason, now)
         except BTError as error:
             sys.stderr.write(f"not recorded: {error}\n")
             return 1

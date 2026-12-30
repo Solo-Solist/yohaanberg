@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 from functools import cache
@@ -11,12 +12,13 @@ import numpy as np
 import pytest
 
 import bt.portfolio.route as module
+from bt.common.config import SoftHard
 from bt.portfolio.limits import Plan, RiskDay, RiskReport, blocked, plan_day
 from bt.portfolio.optimiser import LotSizes, OptimiserError
 from bt.portfolio.problem import Holdings, Inputs
 from bt.portfolio.route import Move, moves, plan_few, route
 from tests.unit.live.ticket_fixtures import CHEAP, situation
-from tests.unit.portfolio.optimiser_fixtures import FULL, RISK, N, day, ready
+from tests.unit.portfolio.optimiser_fixtures import FULL, LONG_ONLY, RISK, N, day, ready
 
 NOTHING = Holdings(np.zeros(N), np.zeros(N), np.zeros(1))
 MOST = RISK.tickets.max_per_day
@@ -176,7 +178,7 @@ def test_a_purchase_waits_for_the_sale_that_makes_room() -> None:
     assert way.steps[-1].missing == pytest.approx(0, abs=1e-12)
 
     alone = route(today, plan, [purchase])
-    assert (alone.steps, [why for _, why in alone.left]) == ((), ["sector_net_abs"])
+    assert (alone.steps, [why for _, why in alone.left]) == ((), ["net weight of 1"])
     # after the sale nothing but the number of trades is in its way
     first = route(at_most(today, 1), plan, [purchase, sale])
     assert [(move.key, why) for move, why in first.left] == [(purchase.key, "max_per_day")]
@@ -211,7 +213,7 @@ def test_half_of_a_pair_is_not_traded_alone_unless_a_limit_asks_for_it() -> None
 def test_only_what_brings_a_limit_back() -> None:
     today, plan, _ = planned("breach", 0)
     trades = moves(today.inputs, plan.rounded.book)
-    way = route(today, plan.rounded.book, trades, risk_only=True)
+    way = route(today, plan.rounded.book, trades, kind="risk")
     every = route(today, plan.rounded.book, trades)
     urgent = [step for step in every.steps if step.urgency == "risk"]
     assert 0 < len(urgent) < len(every.steps)
@@ -220,7 +222,67 @@ def test_only_what_brings_a_limit_back() -> None:
     # nothing over a soft level: nothing to do
     today, plan, _ = planned("ordinary", 0)
     trades = moves(today.inputs, plan.rounded.book)
-    assert route(today, plan.rounded.book, trades, risk_only=True).steps == ()
+    assert route(today, plan.rounded.book, trades, kind="risk").steps == ()
+
+
+def long_only(cash: np.ndarray) -> RiskDay:
+    base = ready(0, LONG_ONLY, episodes={})
+    current = Holdings(cash, np.zeros(N), np.zeros(1))
+    return replace(base, inputs=replace(base.inputs, current=current, adv=np.full(N, 5.0)))
+
+
+def test_a_book_in_cash_is_built_by_what_brings_it_closest_to_the_plan() -> None:
+    """It is over most of its levels as long as it is not there, and so is each step."""
+    today = long_only(np.zeros(N))
+    limits = LONG_ONLY.limits.model_copy(
+        update={"style_exposure_abs_std": SoftHard(soft=0.02, hard=0.03)}
+    )
+    today = replace(today, risk=LONG_ONLY.model_copy(update={"limits": limits}))
+    goal = Holdings(0.98 * today.offset, np.zeros(N), np.zeros(1))
+    trades = moves(today.inputs, goal)
+    way = route(today, goal, trades, "build")
+    assert len(way.steps) == MOST
+    book, left, before = today.inputs.current, list(trades), today.report(today.inputs.current)
+    held_up = 0
+    for step in way.steps:
+        assert step.urgency == "normal"
+        ends = [distance(today.inputs, move.on(book), goal) for move in left]
+        assert step.missing == pytest.approx(min(ends), abs=1e-12)
+        left.remove(step.move)
+        book = step.move.on(book)
+        after = today.report(book)
+        held_up += bool(blocked(before, after))
+        before = after
+    assert held_up > 0
+    assert {why for _, why in way.left} == {"max_per_day"}
+
+
+def test_a_book_is_built_with_the_cash_there_is() -> None:
+    """Forty small sales pay for five large purchases, and these would come first."""
+    small, large = np.arange(40), np.arange(40, 45)
+    held, wanted = np.zeros(N), np.zeros(N)
+    held[small], wanted[large] = 0.015, 0.19
+    base = long_only(held)
+    today = replace(base, inputs=replace(base.inputs, benchmark=wanted / wanted.sum()))
+    goal = Holdings(wanted, np.zeros(N), np.zeros(1))
+    way = route(at_most(today, 45), goal, moves(today.inputs, goal), "build")
+    assert [step.move.row in large for step in way.steps[:3]] == [True, True, False]
+    book, paid = today.inputs.current, []
+    for step in way.steps:
+        book = step.move.on(book)
+        paid.append(book.cash.sum())
+    assert len(way.steps) == 45
+    assert max(paid) <= 1.0 + 1e-6
+
+
+def test_a_plan_over_a_hard_limit_is_no_reason_to_pass_it() -> None:
+    today = long_only(np.zeros(N))
+    cash = np.zeros(N)
+    cash[7] = 0.5
+    goal = Holdings(cash, np.zeros(N), np.zeros(1))
+    way = route(today, goal, moves(today.inputs, goal), "build")
+    assert way.steps == ()
+    assert re.search(r"weight of \d+ against the index", way.left[0][1])
 
 
 def test_a_position_that_cannot_be_sold_does_not_hide_the_rest() -> None:

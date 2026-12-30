@@ -37,6 +37,7 @@ LOGS = (
     "live.money",
     "live.nav_daily",
     "live.alarms",
+    "live.plans",
 )
 
 _ROWS = """

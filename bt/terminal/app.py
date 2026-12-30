@@ -286,6 +286,8 @@ def create_terminal(
             raise HTTPException(404, f"there is no page {code}")
         with connect(read_only=True) as conn:
             at = context(conn, book)
+            if at.paper and not PAGES[code].paper:
+                return RedirectResponse(f"/{quote(book)}/TGT", 303)
             try:
                 return show(at, code, request.query_params)
             except text.InputError as problem:

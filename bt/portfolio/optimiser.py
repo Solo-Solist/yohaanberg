@@ -2,8 +2,9 @@
 
 ``optimise`` maximises alpha less risk, trading costs and the cost of holding futures,
 under the limits of the day. Where they cannot all be met it loosens turnover, then
-style, then sector net limits, and as a last step only takes risk off. Bans, position
-limits, participation and capital are never loosened. ``to_lots`` turns the answer into
+style, then sector net limits, and as a last step only takes risk off: positions then move
+towards nothing, those of a long-only book towards the benchmark. Bans, position limits,
+participation and capital are never loosened. ``to_lots`` turns the answer into
 whole shares and lots that still keep the limits.
 """
 
@@ -141,12 +142,12 @@ def _solve(
     capital = cp.sum(cash) + inputs.margin @ cp.abs(futures) + inputs.index_margin @ cp.abs(index)
     if inputs.collateral is not None:
         capital = capital - inputs.collateral @ cash
+    least, most = limits.cash_low, limits.cash_high
+    if reduce_only:  # between where a position is and where it carries no risk
+        least = np.maximum(least, np.minimum.reduce([held.cash, limits.offset, limits.name_high]))
+        most = np.minimum(most, np.maximum(held.cash, limits.offset))
     rules = [
-        *_bounds(
-            cash,
-            np.where(still, held.cash, limits.cash_low),
-            np.where(still, held.cash, limits.cash_high),
-        ),
+        *_bounds(cash, np.where(still, held.cash, least), np.where(still, held.cash, most)),
         *_bounds(x[~still], limits.name_low[~still], limits.name_high[~still]),
         traded[~still] <= (limits.trade_max / _UNIT)[~still],
         capital <= limits.capital / _UNIT,
@@ -160,9 +161,7 @@ def _solve(
         )
     if limits.index_gross is not None:
         rules += [index <= 0, cp.norm1(index) <= limits.index_gross / _UNIT]
-    if reduce_only:
-        rules.append(trade_cash[~still] <= 0)
-    else:
+    if not reduce_only:
         rules += [
             cp.abs(limits.net_rows @ total - limits.net_offset / _UNIT) <= limits.net_bound / _UNIT,
             cp.norm2(deviation) <= limits.daily_volatility / _UNIT**2,
@@ -444,7 +443,8 @@ def _whole_shares(
     smallest: float,
 ) -> tuple[FloatArray, BoolArray]:
     """Trades in whole shares, rounded towards no trade, and which names do not trade. A
-    name that would end outside its bounds trades one share more, however small."""
+    name that would end outside its bounds trades one share more, and at least the smallest
+    size where its volume allows that: a sale of one share is not worth a ticket."""
     held = inputs.current.cash
     trade = target - held
     whole = np.trunc(trade / share + np.sign(trade) * 1e-9) * share
@@ -454,7 +454,12 @@ def _whole_shares(
     over = out + futures - limits.name_high
     under = limits.name_low - out - futures
     movable = limits.trade_max > 0
-    out = np.where(movable & (over > 1e-9), out - np.ceil(over / share) * share, out)
-    out = np.where(movable & (under > 1e-9), out + np.ceil(under / share) * share, out)
+    least = np.minimum(smallest, limits.trade_max)
+    for gap, sign in ((over, -1), (under, 1)):
+        # Of a trade the other way that is made anyway, only as much as is needed.
+        done = np.maximum(sign * (out - held), 0.0)
+        size = np.maximum(gap, np.where(sign * (out - held) >= 0, least - done, 0.0))
+        shares = np.ceil(size / share - 1e-9)
+        out = np.where(movable & (gap > 1e-9), out + sign * shares * share, out)
     out = np.maximum(out, 0.0)
     return out, np.abs(out - held) < 1e-12

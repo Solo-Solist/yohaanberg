@@ -45,6 +45,7 @@ EQ_EOD_SCHEMA = pa.schema(
         pa.field("trades", pa.int64()),
         pa.field("deliv_qty", pa.int64()),  # P1-06
         pa.field("deliv_pct", pa.float64()),  # P1-06
+        pa.field("exch_token", pa.int64()),  # P4-03, for baskets; from the UDiFF files on
         pa.field("source_format", pa.string(), nullable=False),
         pa.field("source_doc_id", pa.int64()),
         pa.field("published_at", _TS),
@@ -170,6 +171,7 @@ def eq_eod_table(
         "trades": [a.row.trades for a in ordered],
         "deliv_qty": [d.deliv_qty if d else None for d in extra],
         "deliv_pct": [float(d.deliv_pct) if d and d.deliv_pct is not None else None for d in extra],
+        "exch_token": [a.row.exch_token for a in ordered],
         "source_format": [source_format.value] * count,
         "source_doc_id": [source_doc_id] * count,
         "published_at": [published] * count,

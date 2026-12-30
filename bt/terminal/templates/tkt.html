@@ -13,7 +13,8 @@
     <a class="button" href="{{ here }}/basket/{{ i }}?session={{ session }}" download>Basket for Kite{% if baskets > 1 %}, part {{ i }} of {{ baskets }}{% endif %}</a>
     {% endfor %}
     {% endif %}
-    <a class="button second" href="{{ here }}/sheet?session={{ session }}&amp;sheet={{ found.number }}" target="_blank">Sheet to print</a>
+    {% if found.lines %}<a class="button second" href="{{ here }}/sheet?session={{ session }}&amp;sheet={{ found.number }}" target="_blank">Sheet to print</a>{% endif %}
+
   </div>
   {% endif %}
 </div>
@@ -31,12 +32,14 @@
 {% endif %}
 {% if not found %}
 {% if not waits %}
-<p class="quiet">There are no tickets for {{ session|day }}. The daily run makes them after the close of the day before; until it is built (P4-03), <code>issue</code> in <code>bt/live/tickets.py</code> puts a sheet on record.</p>
+<p class="quiet">There are no tickets for {{ session|day }}. The evening run makes them after 19:00 of the day before, for the <code>broker_book</code> of <code>config/strategies/E2.yaml</code>: <code>python -m bt.jobs.signals</code></p>
 {% endif %}
 {% else %}
 <p>Sheet {{ found.number }}{% if found.sheets > 1 %} of {{ found.sheets }}{% endif %}, given out {{ found.given_at|time }}{% if found.given_at|ist_date != session %} on {{ found.given_at|ist_date|day }}{% endif %}:
-  {% for name, text in (("open", "open"), ("done", "done"), ("partial", "done in part"), ("skipped", "not traded")) if count[name] %}{{ count[name] }} {{ text }}{{ ", " if not loop.last }}{% endfor %}.
+  {% if found.lines %}{% for name, text in (("open", "open"), ("done", "done"), ("partial", "done in part"), ("skipped", "not traded")) if count[name] %}{{ count[name] }} {{ text }}{{ ", " if not loop.last }}{% endfor %}.
   Buy ₹{{ bought|crore }} crore, sell ₹{{ sold|crore }} crore, expected cost ₹{{ cost|grouped }}. They take the book {{ found.done|percent(0) }} of the way to the plan.
+  {% else %}no tickets, nothing has to be traded. <a href="/{{ book|urlencode }}/TGT?session={{ session }}">Targets</a>{% endif %}
+
   {% for i in range(1, found.sheets + 1) if i != found.number %}<a href="{{ here }}?session={{ session }}&amp;sheet={{ i }}">Sheet {{ i }}</a>{{ " " }}{% endfor %}
 </p>
 {% if found.open and trading %}
@@ -46,6 +49,7 @@
   </ol></details>
 {% endif %}
 {% if no_basket and found.open %}<p class="quiet">There is no basket for Kite: {{ no_basket }}.</p>{% endif %}
+{% if found.lines %}
 <div class="wide">
 <table class="tickets">
   <thead><tr>
@@ -115,12 +119,7 @@
 <datalist id="reasons">
   {% for reason in ("the price stayed outside the limits", "too little trading", "results or news", "trading in it is halted", "I do not agree with it") %}<option value="{{ reason }}"></option>{% endfor %}
 </datalist>
-{% if found.sheet.left_out %}
-<details id="left-out"><summary>Left out of the sheet: {{ found.sheet.left_out|length }}</summary>
-<table>
-  <thead><tr><th scope="col" class="l">Side</th><th scope="col" class="l">Symbol</th><th scope="col">Quantity</th><th scope="col" class="l">Why</th></tr></thead>
-  <tbody>{% for out in found.sheet.left_out %}<tr><td class="l">{{ parts.side(out.side.value) }}</td><td class="l">{{ out.symbol }}</td><td>{{ out.quantity|grouped }}</td><td class="l">{{ out.why|replace("_", " ") }}</td></tr>{% endfor %}</tbody>
-</table></details>
 {% endif %}
+{{ parts.left_out(found.sheet.left_out) }}
 {% endif %}
 {% endblock %}

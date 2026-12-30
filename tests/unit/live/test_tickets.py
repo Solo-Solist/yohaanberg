@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import replace
 from decimal import Decimal as D
 from functools import cache
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -183,6 +186,30 @@ def test_what_a_ticket_says() -> None:
     alpha = ready(0).inputs.alpha
     assert sale.reason == f"signal {1e4 * alpha[3]:+.1f} bp a day"
     assert by_symbol["INDEXFUT"].reason == "hedge"
+
+
+def test_a_close_between_two_ticks_is_rounded_to_the_patient_side() -> None:
+    """The close of a day is an average."""
+    between = {("cash", row): {"price": D("1000.03")} for row in (3, 9)}
+    sheet = by_hand({("cash", 3): 4000, ("cash", 9): 5000}, {("cash", 3): 9000}, between)
+    assert sheet.left_out == ()
+    limits = {ticket.side: ticket.limit for ticket in sheet.tickets}
+    assert limits == {SELL: D("1000.05"), BUY: D("1000.00")}
+
+
+def test_what_speaks_for_a_trade_can_be_said_for_each_name() -> None:
+    why = [f"reason of {row}" for row in range(N)]
+    held = {("cash", 3): 9000, ("index", 0): -650}
+    goal = {("cash", 3): 4000, ("index", 0): -130, ("cash", 5): 5000, ("cash", 9): 5000}
+    banned = {("cash", 5): {"reduce_only": "ASM 2"}}
+    sheet = by_hand(goal, held, banned, why=why)
+    assert [(out.symbol, out.why) for out in sheet.left_out] == [("N6", "reduce_only (ASM 2)")]
+    reasons = {ticket.instrument.symbol: ticket.reason for ticket in sheet.tickets}
+    assert reasons == {"N4": "reason of 3", "N10": "reason of 9", "INDEXFUT": "hedge"}
+    day, names, plan, _ = made("breach", 0)
+    sheet = make_sheet(day, plan, names, SESSION, EVENING, "risk", why)
+    assert sheet.tickets
+    assert not any("reason of" in ticket.reason for ticket in sheet.tickets)
 
 
 def test_the_expected_cost_is_that_of_the_cost_model() -> None:
@@ -367,30 +394,33 @@ def test_tickets_that_bring_a_limit_back() -> None:
     assert first.side is SELL
     limit, *_ = first.reason.split("; ")
     level = RISK.limits.single_name_long.soft
-    assert limit == f"single_name_long {first.before:.3g} over {level:g}"
+    share = next(i for i, one in names.shares.items() if one.symbol == first.instrument.symbol)
+    assert limit == f"weight of {share} {first.before:.1%} (at most {level:.1%})"
     assert first.limit < first.instrument.price
-    only = make_sheet(day, plan, names, SESSION, EVENING, risk_only=True)
+    only = make_sheet(day, plan, names, SESSION, EVENING, kind="risk")
     assert only.tickets == tuple(urgent)
     assert {out.why for out in only.left_out} == {"risk_only"}
     assert only.done < sheet.done
     # nothing is over a limit: nothing to do
-    quiet = made("ordinary", 0, risk_only=True)[3]
+    quiet = made("ordinary", 0, kind="risk")[3]
     assert (quiet.tickets, quiet.done) == ((), 0)
 
 
 def test_the_worst_breach_comes_first_in_the_reason() -> None:
     _, _, _, sheet = made("over", 1)
-    limits = {"net_exposure_abs", "gross", "sector_net_abs", "top10_gross", "single_name_long"}
-    seen = 0
+    seen = Counter[str]()
     for ticket in sheet.tickets:
         if ticket.urgency != "risk":
             continue
-        parts = [part.rsplit(" over ", 1) for part in ticket.reason.split("; ")]
-        ratios = [float(left.rsplit(" ", 1)[1]) / float(level) for left, level in parts]
-        assert ratios == sorted(ratios, reverse=True)
-        assert all(ratio > 0.99 for ratio in ratios)
-        seen += len(limits & {left.split(" ")[0] for left, _ in parts})
-    assert seen > 5
+        parts = [re.fullmatch(r"(.+?)( \d+)? ([\d.]+)%? \(at most ([\d.]+)%?\)", part)
+                 for part in ticket.reason.split("; ")]  # fmt: skip
+        found = [part.groups() for part in parts if part]
+        assert len(found) == len(parts)
+        ratios = [float(value) / float(level) for _, _, value, level in found]
+        assert all(one > other - 0.05 for one, other in pairwise(ratios))  # they are rounded
+        assert all(ratio > 0.97 for ratio in ratios)
+        seen.update(what for what, *_ in found)
+    assert {"net weight", "net weight of", "weight of", "days to sell"} <= seen.keys()
 
 
 def test_nothing_to_trade() -> None:

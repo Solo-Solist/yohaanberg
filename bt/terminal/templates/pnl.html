@@ -22,9 +22,9 @@
 {% if closes %}
 <div class="wide">
 <table>
-  <thead><tr><th scope="col" class="l">Close of</th><th scope="col">Value, ₹</th><th scope="col">Made, ₹</th><th scope="col">Return</th><th scope="col">Below the highest</th><th scope="col">Paid in or out, ₹</th></tr></thead>
+  <thead><tr><th scope="col" class="l">Close of</th><th scope="col">Value, ₹</th><th scope="col">Made, ₹</th><th scope="col">Return</th><th scope="col">Below the highest</th>{% if not at.paper %}<th scope="col">Paid in or out, ₹</th>{% endif %}</tr></thead>
   <tbody>{% for row in closes[:60] %}
-  <tr><th scope="row" class="l">{{ row.session|day }} {{ row.session.year }}</th><td>{{ row.nav|grouped }}</td><td>{{ parts.made(row.pnl) }}</td><td>{{ parts.share(row.share) }}</td><td>{{ row.drawdown|percent }}</td><td>{{ row.paid|grouped(0, True) if row.paid|abs > 0.5 else "-" }}</td></tr>
+  <tr><th scope="row" class="l">{{ row.session|day }} {{ row.session.year }}</th><td>{{ row.nav|grouped }}</td><td>{{ parts.made(row.pnl) }}</td><td>{{ parts.share(row.share) }}</td><td>{{ row.drawdown|percent }}</td>{% if not at.paper %}<td>{{ row.paid|grouped(0, True) if row.paid|abs > 0.5 else "-" }}</td>{% endif %}</tr>
   {% endfor %}</tbody>
 </table>
 </div>
@@ -32,6 +32,7 @@
 <p class="quiet">No close is on record yet. <code>python -m bt.jobs.alarms close {{ book }}</code> writes one down after the last comparison with the broker; the drawdown is measured from the highest of them.</p>
 {% endif %}
 </section>
+{% if not at.paper %}
 <section>
 <h2>Money that came or went</h2>
 {% if query.get("paid") %}<p class="notice" role="status">It is on record.</p>{% endif %}
@@ -52,5 +53,6 @@
 </table>
 {% endif %}
 </section>
+{% endif %}
 </div>
 {% endblock %}

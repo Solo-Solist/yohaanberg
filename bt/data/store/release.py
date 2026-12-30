@@ -87,6 +87,11 @@ class Release:
     def manifest_sha256(self) -> str:
         return sha256_hex(self.to_bytes())
 
+    @property
+    def snapshot_id(self) -> str:
+        """Its name in the logs, with its content."""
+        return f"release-{self.release_id:08d}:{self.manifest_sha256[:16]}"
+
     def dataset(self, name: str) -> tuple[ReleaseFile, ...]:
         return tuple(f for f in self.files if f.dataset == name)
 

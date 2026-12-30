@@ -595,14 +595,14 @@ def test_what_a_book_needs_to_have_a_value(conn: Connection) -> None:
     worth = see(conn, MONDAY, kite)
     assert (worth.nav, worth.base, worth.today) == (202_000, 200_000, 2000)
     set_clock(conn, clock(16, day=MONDAY))
-    nav.close(conn, "E1", MONDAY, worth, volatility=0.006, var=0.011)
+    nav.close(conn, "E1", MONDAY, worth)
     # a position without a price keeps its last value; a sale counts all the same
     kite.price = {}
     kite.trade("INFY", SELL, 40, clock(10), "1530")
     worth = see(conn, SESSION, kite)
     assert worth.held == {"INFY": 60}
     assert worth.today == pytest.approx(40 * 10 - 40 * 1530 * 11e-4)
-    assert (worth.volatility, worth.base) == (0.006, 202_000)
+    assert (worth.volatility, worth.var, worth.base) == (None, None, 202_000)
     # what is gone needs none either
     kite.trade("INFY", SELL, 60, clock(11), "1530")
     assert see(conn, SESSION, kite).held == {}
@@ -621,35 +621,66 @@ def test_what_a_book_needs_to_have_a_value(conn: Connection) -> None:
 
 
 def test_the_light_of_the_var_model(conn: Connection) -> None:
-    """Losses are held against the VaR of the evening before."""
+    """Losses are held against the VaR that the plan of the day had."""
     set_clock(conn, clock(8, day=dt.date(2026, 1, 1)))
     nav.pay_in(conn, "E1", D(100), "start", income=False)
-    days = CALENDAR.sessions_in_range(dt.date(2026, 1, 1), MONDAY)[: VAR.red_above + 3]
-    book = Worth({}, {}, {}, 100.0, 100.0, 0.0, 0.0, clock(8), None, False)
+    days = CALENDAR.sessions_in_range(dt.date(2026, 1, 1), MONDAY)[: VAR.red_above + 2]
+    book = Worth({}, {}, {}, 100.0, 100.0, 0.0, 0.0, clock(8), None, None, False)
 
     def red(wide: int | None = None, flat: int | None = None) -> bool:
-        """2% lost each day but one, and a VaR of 1% each evening but one."""
+        """2% lost each day but one, and a VaR of 1% for each day but one."""
         with conn.transaction(force_rollback=True):
             value = 100.0
             for i, day in enumerate(days):
                 set_clock(conn, clock(16, day=day))
                 after = value * (1.0 if i == flat else 0.98)
-                worth = replace(book, nav=after, base=value)
-                nav.close(conn, "E1", day, worth, var=0.03 if i == wide else 0.01)
+                var = 0.03 if i == wide else 0.01
+                nav.close(conn, "E1", day, replace(book, nav=after, base=value, var=var))
                 value = after
             return see(conn, SESSION, Market()).var_red
 
-    # the first loss has no VaR before it, the last VaR no loss after it
     assert red()
     assert red(wide=len(days) - 1)
     assert red(wide=0)  # one of them can be missing
-    assert red(wide=3, flat=4)  # the same one
-    assert not red(wide=3, flat=3)
+    assert red(wide=3, flat=3)  # the same one
+    assert not red(wide=3, flat=4)
     days = days[:-1]
     assert red()
     assert not red(wide=3)
     days = days[:1]
     assert not red()
+
+
+def test_the_value_after_a_day(conn: Connection) -> None:
+    """The next plan starts from it. A day without shares and trades has no row."""
+
+    def missing(day: dt.date) -> None:
+        with pytest.raises(NavError, match=f"^the value of E1 on {day} is not on record$"):
+            nav.closed(conn, "E1", day)
+
+    was = Worth({}, {}, {}, 100.0, 100.0, 0.0, 0.0, clock(8), None, None, False)
+    set_clock(conn, clock(9, day=MONDAY))
+    nav.pay_in(conn, "E2", D(5), "another account", income=False)
+    with pytest.raises(NavError, match=r"^E1 has no money on record$"):
+        nav.closed(conn, "E1", MONDAY)
+    nav.pay_in(conn, "E1", D(100), "start", income=False)
+    assert nav.closed(conn, "E1", MONDAY) == (100, {})
+    adopt(conn, "E1", [Trade("INFY", BUY, 1, D(50), clock(9, day=MONDAY))], "by phone")
+    missing(MONDAY)
+    set_clock(conn, clock(16, day=MONDAY))
+    nav.close(conn, "E1", MONDAY, replace(was, nav=110.0))
+    assert nav.closed(conn, "E1", MONDAY) == (110, {MONDAY: 1.1})
+    missing(SESSION)  # it holds a share
+    set_clock(conn, clock(10))
+    adopt(conn, "E1", [Trade("INFY", SELL, 1, D(50), clock(10))], "by phone")
+    missing(SESSION)  # and it has sold it
+    set_clock(conn, clock(16))
+    nav.close(conn, "E1", SESSION, replace(was, nav=99.0, base=110.0))
+    set_clock(conn, clock(9, day=TOMORROW))
+    nav.pay_in(conn, "E1", D(50), "more", income=False)
+    value, growth = nav.closed(conn, "E1", TOMORROW)
+    assert value == 149
+    assert growth == pytest.approx({MONDAY: 1.1, SESSION: 0.99})
 
 
 # ------------------------------------------------------------------------------- the messages

@@ -17,7 +17,16 @@ from numpy.typing import NDArray
 
 from bt.common.logging import get_logger
 from bt.portfolio.config import OptimiserConfig
-from bt.portfolio.limits import TOLERANCE, Limit, Plan, RiskDay, RiskReport, blocked, plan_day
+from bt.portfolio.limits import (
+    TOLERANCE,
+    Limit,
+    Plan,
+    RiskDay,
+    RiskReport,
+    blocked,
+    called,
+    plan_day,
+)
 from bt.portfolio.optimiser import LotSizes, OptimiserError
 from bt.portfolio.problem import Holdings, Inputs
 from bt.portfolio.sizing import Exposure
@@ -26,6 +35,9 @@ FloatArray = NDArray[np.float64]
 Leg = Literal["cash", "futures", "index"]
 LEGS: tuple[Leg, ...] = ("cash", "futures", "index")
 Urgency = Literal["risk", "normal"]
+# What a day is for: a book that starts in cash, the new plan of a week, or only what brings
+# a measure back that is over its soft level.
+Kind = Literal["build", "rebalance", "risk"]
 
 log = get_logger(__name__)
 
@@ -97,13 +109,15 @@ def _eased(before: RiskReport, after: RiskReport) -> tuple[Limit, ...]:
     )
 
 
-def route(
-    day: RiskDay, goal: Holdings, trades: Sequence[Move], *, risk_only: bool = False
-) -> Route:
+def route(day: RiskDay, goal: Holdings, trades: Sequence[Move], kind: Kind = "rebalance") -> Route:
     """``trades`` (some or all of ``moves``) one after another, at most as many as a day
     allows. First those that bring back what is over its soft level, the one that helps
     most in front; then always the one after which the book is closest to the plan. A
-    trade that would take a measure over its hard level, or further over it, has to wait."""
+    trade that would take a measure over its hard level, or further over it, has to wait.
+
+    A book that is being built is over most of its levels, because they compare it with an
+    index. So the second rule holds alone, and it is the plan that has to keep the hard
+    levels, not each step on the way; only what is not paid for yet has to wait."""
     inputs, most = day.inputs, day.risk.tickets.max_per_day
     aim = _net(inputs, goal)
 
@@ -112,7 +126,8 @@ def route(
 
     book, report = inputs.current, day.report(inputs.current)
     left, steps = list(trades), list[Step]()
-    urgency: Urgency = "risk"
+    urgency: Urgency = "normal" if kind == "build" else "risk"
+    free = kind == "build" and not blocked(report, day.report(goal))
     waits: dict[int, str] = {}
     while left and len(steps) < most:
         found: tuple[int, RiskReport] | None = None
@@ -122,15 +137,19 @@ def route(
             found = min(tries, key=lambda t: _excess(t[1]), default=None)
             if found is None or _excess(found[1]) >= _excess(report) - TOLERANCE:
                 found, urgency = None, "normal"
-        if urgency == "normal" and not risk_only:
+        if urgency == "normal" and kind != "risk":
             gaps = _net(inputs, book) - aim + np.array([move.effect for move in left])
             for j in map(int, np.argsort(inputs.risk.variance(gaps), kind="stable")):
                 after = day.report(left[j].on(book))
-                over = blocked(report, after)
+                over = [
+                    limit
+                    for limit in blocked(report, after)
+                    if not free or limit.name == "gross_hard"
+                ]
                 if not over:
                     found = j, after
                     break
-                waits[j] = ", ".join(sorted({limit.name for limit in over}))
+                waits[j] = ", ".join(sorted({called(one.name, one.where) for one in over}))
         if found is None:
             break
         waits.clear()
@@ -143,7 +162,7 @@ def route(
     first = sum(step.urgency == "risk" for step in steps)
     ends = [start, *(step.missing for step in steps)]
     end = min(range(first, len(ends)), key=lambda k: ends[k])
-    rest = "risk_only" if risk_only else "max_per_day"
+    rest = "risk_only" if kind == "risk" else "max_per_day"
     return Route(
         tuple(steps[:end]),
         (

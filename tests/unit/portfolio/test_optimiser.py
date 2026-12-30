@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+from types import SimpleNamespace
+from typing import cast
 
 import numpy as np
 import pytest
@@ -357,6 +359,55 @@ def test_long_only_stays_near_the_benchmark(seed: int) -> None:
     assert to_lots(solution, inputs, lot_sizes(inputs), config).violations == {}
 
 
+def test_what_may_only_be_sold_is_never_bought() -> None:
+    """Not even when the book is too far below the benchmark in it."""
+    inputs = long_only_day(0)
+    weights = inputs.index_weights[:, 0]
+    largest = int(weights.argmax())
+    assert weights[largest] > 0.04
+    alpha = np.where(np.arange(80) == largest, 0.01, inputs.alpha)
+    for now in (0.0, 0.01):
+        cash = np.where(np.arange(80) == largest, now, 0.98 * weights)
+        today = replace(inputs, alpha=alpha, current=replace(inputs.current, cash=cash))
+        assert optimise(today, EAGER, LONG_ONLY).book.cash[largest] > weights[largest] - 0.021
+        closed = replace(today, sell_only=np.arange(80) == largest)
+        solution = optimise(closed, EAGER, LONG_ONLY)
+        assert solution.constraints.violations(closed, solution.book) == {}
+        assert solution.book.cash[largest] <= now + 1e-7
+        rounded = to_lots(solution, closed, lot_sizes(closed), EAGER)
+        assert rounded.violations == {}
+        assert rounded.book.cash[largest] <= now
+    # What is not too far below the benchmark may go.
+    row = int(np.flatnonzero(weights < 0.015)[0])
+    mine = np.arange(80) == row
+    today = replace(inputs, alpha=np.where(mine, -0.05, inputs.alpha), sell_only=mine)
+    assert optimise(today, EAGER, LONG_ONLY).book.cash[row] < 1e-6
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_a_long_only_book_in_cash_goes_towards_the_benchmark(seed: int) -> None:
+    """The limits for a whole book cannot be met in one day, and in cash there is nothing to
+    take off: the least risk is where the benchmark is."""
+    inputs = long_only_day(seed)
+    weights = inputs.index_weights[:, 0]
+    held, adv = np.where(np.arange(80) < 5, weights + 0.03, 0.0), inputs.adv.copy()
+    # Of the first one there is less trading than its weight in the benchmark would need.
+    limits, most = LONG_ONLY.limits, 0.9 * weights[0]
+    held[0] = 1.01 * weights[0]
+    adv[0] = most / limits.days_to_liquidate_name.soft / limits.liquidation.adv_participation
+    today = replace(inputs, current=replace(inputs.current, cash=held), adv=adv)
+    solution = optimise(today, EAGER, LONG_ONLY)
+    assert solution.reduce_only
+    book = solution.book.cash
+    assert book[0] <= most + 1e-7
+    assert (book[1:5] < weights[1:5] + 0.019).all()  # further than the cap of 2% asks for
+    assert (book[1:5] >= weights[1:5] - 1e-7).all()
+    assert (book[5:] <= weights[5:] + 1e-7).all()
+    assert book[5:].sum() > 0.8 * weights[5:].sum()
+    before, after = (inputs.risk.volatility(cash - weights) for cash in (held, book))
+    assert after < 0.5 * before
+
+
 def test_long_only_needs_a_benchmark() -> None:
     with pytest.raises(ValueError, match="benchmark"):
         optimise(day(20, 0), CONFIG, LONG_ONLY)
@@ -399,6 +450,7 @@ def test_inputs_are_checked() -> None:
         ({"beta": np.full(20, np.nan)}, "finite"),
         ({"current": Holdings(np.full(20, -0.01), np.zeros(20), np.zeros(1))}, "short"),
         ({"adv": np.full(20, -1.0)}, "adv"),
+        ({"sell_only": np.zeros(3, dtype=bool)}, "sell_only needs one entry"),
     ):
         with pytest.raises(ValueError, match=message):
             replace(inputs, **change)  # type: ignore[arg-type]
@@ -411,6 +463,37 @@ def test_a_position_too_small_for_a_lot_stays_out() -> None:
     rounded = to_lots(solution, inputs, sizes, CONFIG)
     assert rounded.violations == {}
     assert np.abs(rounded.book.futures).max() == 0.0
+
+
+@pytest.mark.parametrize(
+    ("held", "target", "low", "high", "volume", "expected"),
+    [
+        (0.0205, 0.0200, 0.00, 0.02, 1.00, 0.0105),  # over by a hair: a sale of the smallest size
+        (0.0195, 0.0200, 0.02, 0.06, 1.00, 0.0295),
+        (0.0150, 0.0180, 0.00, 0.06, 1.00, 0.0150),  # nothing asks for a small trade
+        (0.0500, 0.0205, 0.00, 0.02, 1.00, 0.0200),  # a large one: only as much more as needed
+        (0.0100, 0.0305, 0.00, 0.0295, 1.00, 0.0295),  # a purchase is cut, not turned round
+        (0.0205, 0.0200, 0.00, 0.02, 0.004, 0.0165),  # no more than the volume allows
+        (0.0205, 0.0200, 0.00, 0.02, 0.00, 0.0205),
+        (0.0060, 0.0050, 0.00, 0.005, 1.00, 0.0000),  # no more than there is
+    ],
+)
+def test_a_trade_that_a_limit_asks_for_is_worth_a_ticket(
+    held: float, target: float, low: float, high: float, volume: float, expected: float
+) -> None:
+    """Shares of 0.05% of NAV, and trades from 1% on."""
+    inputs = cast(Inputs, SimpleNamespace(current=SimpleNamespace(cash=np.array([held]))))
+    limits = cast(
+        Constraints,
+        SimpleNamespace(
+            name_low=np.array([low]), name_high=np.array([high]), trade_max=np.array([volume])
+        ),
+    )
+    out, still = module._whole_shares(
+        np.array([target]), np.zeros(1), inputs, limits, np.array([0.0005]), 0.01
+    )
+    assert out == pytest.approx([expected], abs=1e-9)
+    assert still.tolist() == [held == expected]
 
 
 def test_a_book_that_cannot_keep_its_limits_says_so() -> None:

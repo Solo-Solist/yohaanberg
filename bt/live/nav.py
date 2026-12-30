@@ -15,7 +15,6 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from itertools import pairwise
 
 import numpy as np
 from psycopg.types.json import Jsonb
@@ -72,7 +71,8 @@ class Worth:
     today: float  # made since yesterday's close, after charges
     drawdown: float  # below the highest close on record, free of deposits
     peak_at: dt.datetime  # when that close went on record
-    volatility: float | None  # expected for today, a share of NAV
+    volatility: float | None  # expected for today by the plan, a share of NAV
+    var: float | None  # the same, one day, 99%
     var_red: bool
 
     @property
@@ -114,7 +114,7 @@ def days(conn: Connection, book: str) -> list[Day]:
 
 
 def _var_red(rows: list[Day], config: VarConfig) -> bool:
-    pairs = [(later.growth - 1.0, row.var) for row, later in pairwise(rows) if row.var is not None]
+    pairs = [(row.growth - 1.0, row.var) for row in rows if row.var is not None]
     if len(pairs) < 2:
         return False
     returns, var = np.array(pairs).T
@@ -201,6 +201,12 @@ def look(
         if held:
             marks[symbol] = worth / held
 
+    planned = conn.execute(
+        "SELECT volatility, var FROM live.plans WHERE book = %s AND session = %s AND NOT paper "
+        "AND problem IS NULL ORDER BY seq DESC LIMIT 1",
+        [book, today],
+    ).fetchone()
+    volatility, var_today = planned or (None, None)
     today_made = sum(change.values())
     if nav <= today_made:
         raise NavError(f"{book} had no value at yesterday's close")
@@ -215,21 +221,15 @@ def look(
         today_made,
         max(1.0 - index[-1] * nav / base / index[top], 0.0),
         rows[top - 1].created_at if top else BEGINNING,
-        last.volatility if last else None,
+        volatility,
+        var_today,
         _var_red(rows, var),
     )
 
 
-def close(
-    conn: Connection,
-    book: str,
-    session: dt.date,
-    worth: Worth,
-    volatility: float | None = None,
-    var: float | None = None,
-) -> None:
-    """``worth`` at the prices after the close goes on record. ``volatility`` and ``var``:
-    of the risk report for the next session."""
+def close(conn: Connection, book: str, session: dt.date, worth: Worth) -> None:
+    """``worth`` at the prices after the close goes on record, with what the plan of the
+    session had expected."""
     conn.execute(
         "INSERT INTO live.nav_daily (book, session, nav, pnl, marks, volatility, var) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s)",
@@ -239,10 +239,35 @@ def close(
             worth.nav,
             worth.nav - worth.base,
             Jsonb(dict(worth.marks)),
-            volatility,
-            var,
+            worth.volatility or None,
+            worth.var or None,
         ],
     )
+
+
+def closed(conn: Connection, book: str, session: dt.date) -> tuple[float, dict[dt.date, float]]:
+    """The value of the book after ``session``, and what one rupee in it had become at each
+    close on record, free of deposits. A day without shares and trades has no row: the book
+    is worth what it was before, and what was paid in since."""
+    rows = days(conn, book)
+    growth = np.cumprod([row.growth for row in rows]).tolist()
+    index = dict(zip([row.session for row in rows], growth, strict=True))
+    if rows and rows[-1].session == session:
+        return rows[-1].nav, index
+    query = """
+        SELECT (SELECT count(*) FROM live.positions WHERE book = %(book)s)
+               + (SELECT count(*) FROM live.fills WHERE book = %(book)s AND created_at > %(at)s),
+               (SELECT coalesce(sum(amount), 0) FROM live.money
+                 WHERE book = %(book)s AND created_at > %(at)s)
+    """
+    since = {"book": book, "at": rows[-1].created_at if rows else BEGINNING}
+    [(busy, paid_in)] = conn.execute(query, since).fetchall()
+    if busy:
+        raise NavError(f"the value of {book} on {session} is not on record")
+    value = (rows[-1].nav if rows else 0.0) + float(paid_in)
+    if value <= 0:
+        raise NavError(f"{book} has no money on record")
+    return value, index
 
 
 def pay_in(conn: Connection, book: str, amount: Decimal, note: str, *, income: bool) -> None:

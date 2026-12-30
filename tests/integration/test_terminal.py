@@ -218,13 +218,11 @@ def day(shared: str) -> Market:
         "as_of": clock(19, 30, day=MONDAY), "strategy_id": "E1", "strategy_version": "0.3.0",
         "code_git_sha": "4f1c" * 10, "data_snapshot_id": "2026-06-01.1",
     }  # fmt: skip
-    targets = {"INFY": 0.3, "SBIN": -0.35, "NIFTY": -0.1, "NEWCO": 0.05}
+    values = [("INFY", "ensemble", -0.5)]
+    values += [(name, "alpha", 1.25) for name in ("INFY", "SBIN", "NIFTY", "NEWCO")]
     signals = [
-        Signal(**common, symbol="INFY", signal_name="ensemble", value=-0.5),  # type: ignore[arg-type]
-        *(
-            Signal(**common, symbol=name, signal_name="alpha", value=1.25, target_weight=weight)  # type: ignore[arg-type]
-            for name, weight in targets.items()
-        ),
+        Signal(**common, symbol=symbol, signal_name=name, value=value)  # type: ignore[arg-type]
+        for symbol, name, value in values
     ]
     with psycopg.connect(at(shared, clock(19, 40, day=MONDAY))) as conn:
         append_signals(conn, UUID(int=7), signals)
@@ -517,33 +515,24 @@ def test_profit_and_loss(shared: str) -> None:
     assert drawdown["levels"] == [["K3", -0.1], ["K4", -0.15]]
 
 
-def test_signals_and_targets(shared: str, day: Market) -> None:
+def test_signals(shared: str, day: Market) -> None:
     desk = Terminal(shared, day, OPEN)
     page = desk.open("/DAY/SIG")
     assert page.rows == [
-        ["Symbol", "ensemble", "alpha", "Target weight"],
-        ["INFY", "-0.5000", "+1.2500", "+30.00%"],
-        ["NEWCO", "-", "+1.2500", "+5.00%"],
-        ["NIFTY", "-", "+1.2500", "-10.00%"],
-        ["SBIN", "-", "+1.2500", "-35.00%"],
+        ["Symbol", "ensemble", "alpha"],
+        ["INFY", "-0.50", "+1.25"],
+        ["NEWCO", "-", "+1.25"],
+        ["NIFTY", "-", "+1.25"],
+        ["SBIN", "-", "+1.25"],
     ]
     assert "E1 0.3.0, as of Mon 1 Jun 19:30" in page.text
     page = desk.open("/DAY/SIG?symbol=INFY26JUNFUT")  # a future is asked by its share
-    assert page.rows[1:] == [
-        ["Mon 1 Jun 19:30", "E1", "alpha", "+1.2500", "+30.00%"],
-        ["Mon 1 Jun 19:30", "E1", "ensemble", "-0.5000", "-"],
+    assert page.rows == [
+        ["As of", "Strategy", "Signal", "Value", "Expected in 21 sessions"],
+        ["Mon 1 Jun 19:30", "E1", "alpha", "+1.25", "-"],
+        ["Mon 1 Jun 19:30", "E1", "ensemble", "-0.50", "-"],
     ]
     assert "There are no signals of WIPRO on record." in desk.open("/DAY/SIG?symbol=WIPRO").text
-    page = desk.open("/DAY/TGT")
-    assert page.rows[1:] == [
-        ["TCS", "0.00%", "-31.79%", "+31.79%", "+31,50,000", ""],
-        ["M&M", "0.00%", "+30.58%", "-30.58%", "-30,30,000", "SELL 500 shares, open"],
-        ["INFY", "+30.00%", "+59.33%", "-29.33%", "-29,07,000", "SELL 800 in futures, open"],
-        ["NIFTY", "-10.00%", "0.00%", "-10.00%", "-9,91,000", ""],
-        ["NEWCO", "+5.00%", "0.00%", "+5.00%", "+4,95,500", ""],
-        ["SBIN", "-35.00%", "-30.27%", "-4.73%", "-4,68,500", ""],
-    ]
-    assert "The book is 111.4% of its value away from the targets" in page.text
 
 
 # ------------------------------------------------------------------------------ the forms
@@ -1007,9 +996,8 @@ def test_what_ran_and_what_did_not(shared: str, tmp_path: Path) -> None:
     for log in LOGS[1:]:
         (tmp_path / log / f"{SESSION}-9-{'a' * 12}.json").write_text("{}")
     assert look(clock(16, 20), heads) == ("look at it", "Mon 1 Jun")  # one log is behind
-    # what the daily run will write
-    for name in ("Checks of the data", "Release of the data"):
-        assert look(OPEN, name) == ("", "never")
+    # the checks of the evening
+    assert look(OPEN, "Checks of the data") == ("", "never")
     with psycopg.connect(at(shared, OPEN)) as conn:
         conn.execute(
             "INSERT INTO ops.dq_result (dataset, business_date, check_id, severity, n_checked, "

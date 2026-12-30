@@ -5,7 +5,7 @@ winning a little and there is something for the signals to find."""
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
@@ -23,6 +23,7 @@ from bt.data.master.index_membership import Interval
 from bt.data.master.timeline import AttrRow, Period
 from bt.data.portal import DataPortal, PortalView, load_portal
 from bt.data.store.canonical import EQ_EOD_SCHEMA, EQ_SIZE_SCHEMA, INDEX_EOD_SCHEMA
+from bt.signals.core import SignalsConfig
 from bt.signals.panels import PanelsConfig
 from tests.conftest import CONFIG_DIR
 from tests.unit.adjust.adjust_fixtures import INGESTED, event
@@ -30,6 +31,22 @@ from tests.unit.adjust.adjust_fixtures import INGESTED, event
 FloatArray = NDArray[np.float64]
 CONFIG = PanelsConfig.load(CONFIG_DIR)
 PORTAL, ADJUSTMENT = load_portal(CONFIG_DIR), load_adjustment(CONFIG_DIR)
+SPEC = SignalsConfig.load(CONFIG_DIR)
+# Half of the spec's months, or the market of these tests would need six years.
+SHORT = replace(
+    SPEC,
+    factors=SPEC.factors.model_copy(
+        update={"linear": SPEC.factors.linear.model_copy(update={"min_months": 12})}
+    ),
+    calibration=SPEC.calibration.model_copy(
+        update={
+            "expected_return": SPEC.calibration.expected_return.model_copy(
+                update={"min_ic_months": 3}
+            ),
+            "probabilities": SPEC.calibration.probabilities.model_copy(update={"min_points": 100}),
+        }
+    ),
+)
 LAST = dt.date(2026, 12, 29)
 SECTORS = ("Financial Services", "Information Technology", "Healthcare", "Capital Goods")
 EVENING = dt.time(20, 30)
@@ -140,6 +157,7 @@ class Market:
                 volume=np.nan_to_num(self.value / self.close).astype(np.int64),
                 turnover_inr=np.round(self.value, 2),
                 deliv_pct=self.delivery,
+                exch_token=ids + 5000,
                 source_format="TEST",
             ),
             "eq_size": long_table(
@@ -238,4 +256,6 @@ def made_up(
         if j != 1:
             market.fact(j, Attr.FO_ELIGIBLE, "1")
         market.fact(j, Attr.SECTOR, SECTORS[sector[j]], first)
+        market.fact(j, Attr.NSE_SYMBOL, f"S{ids[j]}")
+        market.fact(j, Attr.PRICE_BAND, "0.2" if j == 1 else "NONE", first)
     return market

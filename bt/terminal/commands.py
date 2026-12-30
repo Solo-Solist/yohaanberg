@@ -18,6 +18,7 @@ class Page:
     text: str
     takes: Literal["", "session", "symbol"] = ""
     words: tuple[str, ...] = ()  # also understood
+    paper: bool = False  # a paper book has it too
 
 
 PAGES = {
@@ -38,14 +39,33 @@ PAGES = {
             "session",
             ("TRADES", "FILLS"),
         ),
-        Page("POS", "Positions", "What is held, its value and what it made today"),
-        Page("PNL", "Profit", "Value, profit and drawdown by day, deposits and dividends"),
+        Page("POS", "Positions", "What is held, its value and what it made today", paper=True),
+        Page(
+            "PNL",
+            "Profit",
+            "Value, profit and drawdown by day, deposits and dividends",
+            paper=True,
+        ),
         Page("RISK", "Risk", "Each level K0 to K5, stops and how to go on", "", ("KILL", "ALRT")),
         Page("RECON", "Broker", "The book compared with the account at the broker"),
-        Page("SIG", "Signals", "The last signals, or those of one name", "symbol", ("SIGNALS",)),
-        Page("TGT", "Targets", "Target weights against what is held", "", ("TARGETS",)),
-        Page("HLTH", "Health", "What ran, and when", "", ("HEALTH", "JOBS")),
-        Page("HELP", "Help", "Pages, commands and keys"),
+        Page(
+            "SIG",
+            "Signals",
+            "The last signals, or those of one name and what they are made of",
+            "symbol",
+            ("SIGNALS",),
+            paper=True,
+        ),
+        Page(
+            "TGT",
+            "Targets",
+            "What the evening run wants for a day, against what is held",
+            "session",
+            ("TARGETS", "PLAN"),
+            paper=True,
+        ),
+        Page("HLTH", "Health", "What ran, and when", "", ("HEALTH", "JOBS"), paper=True),
+        Page("HELP", "Help", "Pages, commands and keys", paper=True),
     )
 }
 _BY_WORD = {word: page for page in PAGES.values() for word in (page.code, *page.words)}

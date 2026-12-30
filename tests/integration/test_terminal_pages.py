@@ -6,15 +6,18 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import replace
 from decimal import Decimal as D
+from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
 from bt.common.rules.models import Side
+from bt.live import plans
 from bt.live.signal_log import Signal, append_signals
 from tests.integration.test_alarms import MONDAY, SBIN, TCS, TOMORROW, Market, alarms, begin
 from tests.integration.test_executions import SELL, at, clock
+from tests.integration.test_plans import MADE, REPORT, write
 from tests.integration.test_reconcile import trades
 from tests.integration.test_terminal import TWO, Terminal, issue, shared
 from tests.unit.live.test_ticket_export import SALE
@@ -295,6 +298,27 @@ def test_a_day_without_tickets(shared: str) -> None:
     assert tickets(clock(9, 15)) == ["done", "there are none for today"]
 
 
+def test_a_sheet_without_tickets(shared: str) -> None:
+    kite = Market()
+    alarms(shared, clock(8, day=MONDAY), kite, "money", "CALM", "10000000", "start")
+    issue(shared, clock(20, day=MONDAY), replace(TWO, tickets=()), "CALM")
+    page = Terminal(shared, kite, clock(20, 1, day=MONDAY)).open("/CALM/TODAY")
+    assert "Nothing has to be traded on Tue 2 Jun. Targets" in page.text
+    desk = Terminal(shared, kite, clock(8, 5))
+    page = desk.open("/CALM/TKT")
+    text = "Sheet 1, given out 20:00 on Mon 1 Jun: no tickets, nothing has to be traded. Targets"
+    assert text in page.text
+    assert page.links["Targets"] == f"/CALM/TGT?session={SESSION}"
+    assert page.rows == []
+    assert "Sheet to print" not in page.links
+    row = desk.open("/CALM/TODAY").row("Tickets")
+    assert row[2:] == ["done", "nothing has to be traded today"]
+    issue(shared, clock(8, 30), book="CALM")
+    page = Terminal(shared, kite, clock(8, 31)).open("/CALM/TKT")
+    assert "Sheet 2 of 2, given out 08:30: 2 open." in page.text
+    assert "Sheet to print" in page.links
+
+
 def test_the_tickets_that_a_stop_ended(shared: str) -> None:
     kite = begin(shared, "ENDED")
     issue(shared, clock(8, 30), THREE, "ENDED")
@@ -321,46 +345,206 @@ def test_the_tickets_that_a_stop_ended(shared: str) -> None:
     assert two in desk.client.get("/ENDED/TKT").text
 
 
+# ------------------------------------------------------------------------------- targets
+
+
+def planned(
+    dsn: str, book: str, session: dt.date = SESSION, plan: plans.Made | str = MADE, **more: Any
+) -> None:
+    """By the run of the evening before."""
+    with psycopg.connect(dsn) as conn:
+        write(conn, session, plan, book, **more)
+
+
+def test_targets_against_what_is_held(shared: str) -> None:
+    kite = begin(shared, "AIMS")
+    positions = (
+        plans.Position("ZYDUS", 13, 0, 700, None, 0.05, 0.01, None, "no trade today"),
+        plans.Position("M&M", 12, 1000, 500, 0.3, 0.15, 0.02, 0.00001),
+        plans.Position("INFY", 11, 4000, 2000, 0.6, 0.3, 0.06, -0.012),
+    )
+    planned(shared, "AIMS", MONDAY)
+    planned(shared, "AIMS", plan=replace(MADE, kind="build"))
+    planned(shared, "AIMS", plan=replace(MADE, report=replace(REPORT, positions=positions)))
+    issue(shared, clock(8, 30), book="AIMS")
+    desk = Terminal(shared, kite, clock(9, 16))
+    page = desk.open("/AIMS/TGT")
+    assert page.row("M&M")[3:5] == ["no price", "-"]
+    assert "It is 5.0% of its value away from the targets now" in page.text  # ZYDUS
+    assert alarms(shared, clock(9, 16), kite, "watch", "AIMS")[0] == 0
+    page = desk.open("/AIMS/TGT")
+    assert page.said == []
+    assert page.rows[:12] == [
+        ["Symbol", "Shares", "Target", "Now", "Difference", "In the index",
+         "Expected in 21 sessions", "Ticket"],
+        ["INFY", "2,000", "30.00%", "60.00%", "-30.00%", "6.00%", "-1.20%", "SELL 800, open"],
+        ["M&M", "500", "15.00%", "30.00%", "-15.00%", "2.00%", "0.00%", "SELL 500, open"],
+        ["ZYDUS", "700", "5.00%", "0.00%", "+5.00%", "1.00%", "-", "waits: no trade today"],
+        ["SBIN", "0", "0.00%", "-30.00%", "+30.00%", "-", "-", ""],
+        ["TCS", "0", "0.00%", "-31.50%", "+31.50%", "-", "-", ""],
+        ["Measure", "Value", "Alert above", "No ticket makes it worse above", ""],
+        ["days to sell GONE", "without end", "3.0", "5.0", "over"],
+        ["invested", "97.0%", "-", "100.0%", ""],
+        ["Side", "Symbol", "Quantity", "Why"],
+        ["BUY", "L&T<b>", "1,200", "reduce only"],
+    ]  # fmt: skip
+    for text in (
+        "Targets Mon 1 Jun Tue 2 Jun 2026",
+        "The plan of the week, made Mon 1 Jun 20:00 for a value of ₹1,00,00,000. With its trades "
+        "filled 50% is in shares; the book is then expected to move 0.60% in the day, and to "
+        "lose no more than 1.10% on 99 days of 100. It is 111.5% of its value away",
+        "Not worked out, for want of history or data: H6.",
+        "Data release-00000007:abc, program aaaaaaaaaaaa, version 1 of E2.",
+    ):
+        assert text in page.text
+    html = desk.client.get("/AIMS/TGT").text
+    assert '<span class="loss">\N{MINUS SIGN}1.20%</span>' in html
+    assert '<span class="">0.00%</span>' in html  # neither a gain nor a loss
+    desk.send(desk.open("/AIMS/TKT").form("/skip", ticket="AIMS-20260602-1-02"), reason="news")
+    assert desk.open("/AIMS/TGT").row("INFY")[-1] == "SELL 800, not traded"
+    # another day, with the tickets of that day
+    page = desk.open(f"/AIMS/TGT?session={MONDAY}")
+    assert "Targets Mon 1 Jun 2026 Tue 2 Jun" in page.text
+    assert page.row("INFY")[-1] == ""
+
+
+def test_a_book_at_its_targets(shared: str) -> None:
+    kite = begin(shared, "THERE")
+    assert alarms(shared, clock(9, 16), kite, "watch", "THERE")[0] == 0
+    goals = {"INFY": 0.6004, "M&M": 0.3, "TCS": -0.315, "SBIN": -0.3}
+    for off, text in ((0.0, "It is at its targets now."), (0.0002, "It is 0.1% of its value away")):
+        positions = tuple(
+            plans.Position(symbol, i, 1, 1, 0.1, goal + off, 0.0, None)
+            for i, (symbol, goal) in enumerate(goals.items(), 1)
+        )
+        planned(shared, "THERE", plan=replace(MADE, report=replace(REPORT, positions=positions)))
+        assert text in Terminal(shared, kite, clock(9, 16)).open("/THERE/TGT").text
+
+
+def test_when_there_are_no_targets(shared: str) -> None:
+    alarms(shared, clock(8, day=dt.date(2026, 5, 28)), Market(), "money", "LACK", "10000000", "x")
+
+    def said(now: dt.datetime, day: str = "") -> list[str]:
+        return Terminal(shared, Market(), now).open(f"/LACK/TGT{day}").said
+
+    assert "There are no targets on record. The evening run makes them" in (
+        Terminal(shared, Market(), clock(8)).open("/LACK/TGT").text
+    )
+    planned(shared, "LACK", dt.date(2026, 5, 29))
+    planned(shared, "LACK", MONDAY)
+    late = (
+        "There are no targets for Tue 2 Jun yet. The evening run makes them after 19:00: "
+        "python -m bt.jobs.signals. These are those for Mon 1 Jun."
+    )
+    assert said(SUNDAY) == []
+    assert said(clock(20, 59, day=MONDAY)) == []
+    assert said(clock(21, day=MONDAY)) == [late]
+    assert said(clock(9)) == [late]
+    assert said(clock(9), f"?session={MONDAY}") == []
+    page = Terminal(shared, Market(), clock(9)).open(f"/LACK/TGT?session={SESSION}")
+    assert "There are no targets on record for this day." in page.text
+    planned(shared, "LACK", plan="the data is not in")
+    assert said(clock(9)) == ["There are no targets for this day: the data is not in."]
+    planned(shared, "LACK")
+    assert said(clock(9)) == []
+    planned(shared, "LACK", plan="the comparison is missing")
+    page = Terminal(shared, Market(), clock(9)).open("/LACK/TGT")
+    assert page.said == ["The last run for this day has no targets: the comparison is missing."]
+    assert page.row("INFY")[1] == "120"  # those of the run before are in force
+    # on a day without trading those of the next session are due
+    friday = dt.date(2026, 6, 5)
+    planned(shared, "LACK", friday)
+    [text] = said(clock(10, day=dt.date(2026, 6, 6)))
+    assert text.startswith("There are no targets for Mon 8 Jun yet.")
+    assert said(clock(20, 59, day=friday)) == []
+
+
 # ---------------------------------------------------------------------- signals and health
 
 
+def signals(
+    dsn: str, run: int, strategy: str, day: dt.date, *rows: tuple[str, str, float, dict[str, Any]]
+) -> None:
+    common = {
+        "as_of": clock(19, 30, day=day), "strategy_id": strategy, "strategy_version": "1",
+        "code_git_sha": "4f1c" * 10, "data_snapshot_id": "2026-06-01.1",
+    }  # fmt: skip
+    made = [
+        Signal(**common, symbol=symbol, signal_name=name, value=value, payload=payload,  # type: ignore[arg-type]
+               feature_refs=("MOM_12_1", "VOL_252") if "factors" in payload else ())
+        for symbol, name, value, payload in rows
+    ]  # fmt: skip
+    with psycopg.connect(at(dsn, clock(19, 40, day=day))) as conn:
+        append_signals(conn, UUID(int=run), made)
+
+
 def test_signals_of_several_runs(shared: str) -> None:
-    """The last run of each strategy, and on TGT only those with targets."""
+    """The last run of each strategy, the highest expected return first."""
     begin(shared, "RUNS")
-    kite = Market()
-
-    def log(
-        run: int, strategy: str, day: dt.date, *rows: tuple[str, str, float, float | None]
-    ) -> None:
-        common = {
-            "as_of": clock(19, 30, day=day), "strategy_id": strategy, "strategy_version": "1",
-            "code_git_sha": "4f1c" * 10, "data_snapshot_id": "2026-06-01.1",
-        }  # fmt: skip
-        signals = [
-            Signal(**common, symbol=name, signal_name=what, value=value, target_weight=weight)  # type: ignore[arg-type]
-            for name, what, value, weight in rows
-        ]
-        with psycopg.connect(at(shared, clock(19, 40, day=day))) as conn:
-            append_signals(conn, UUID(int=run), signals)
-
     friday = dt.date(2026, 5, 29)
-    log(11, "E1", friday, ("TCS", "alpha", 1.0, 0.9))
-    log(12, "E1", MONDAY, ("SBIN", "alpha", 1.0, -0.2), ("SBIN", "ensemble", 0.5, None),
-        ("ACC", "ensemble", 0.1, None))  # fmt: skip
-    log(13, "WATCHLIST", friday, ("TCS", "alpha", 2.0, None))
-    desk = Terminal(shared, kite, clock(8, 30))
-    page = desk.open("/RUNS/SIG")
+    signals(shared, 11, "E1", friday, ("TCS", "alpha", 1.0, {}))
+    signals(
+        shared, 12, "E1", MONDAY,
+        ("SBIN", "alpha", 1.0, {}), ("SBIN", "ensemble", 0.5, {}), ("ACC", "ensemble", 0.1, {}),
+    )  # fmt: skip
+    signals(
+        shared, 13, "E2", friday,
+        ("LOW", "score", -1.0, {"expected": {"5": 0.02, "21": -0.0123}, "top": 0.1, "bottom": 0.4}),
+        ("HIGH", "score", 0.9, {"expected": {"21": 0.01, "63": 0.03, "5": 0.001}}),
+        ("NONE", "score", 3.0, {"expected": {}}),
+    )  # fmt: skip
+    page = Terminal(shared, Market(), clock(8, 30)).open("/RUNS/SIG")
     assert page.rows == [
-        ["Symbol", "alpha", "ensemble", "Target weight"],
-        ["SBIN", "+1.0000", "+0.5000", "-20.00%"],
-        ["ACC", "-", "+0.1000", "-"],
-        ["Symbol", "alpha", "Target weight"],
-        ["TCS", "+2.0000", "-"],
+        ["Symbol", "alpha", "ensemble"],
+        ["ACC", "-", "+0.10"],
+        ["SBIN", "+1.00", "+0.50"],
+        ["Symbol", "score", "Expected, 5 sessions", "Expected, 21 sessions",
+         "Expected, 63 sessions", "Chance to be among the best", "Among the worst"],
+        ["HIGH", "+0.90", "+0.10%", "+1.00%", "+3.00%", "-", "-"],
+        ["LOW", "-1.00", "+2.00%", "-1.23%", "-", "10%", "40%"],
+        ["NONE", "+3.00", "-", "-", "-", "-", "-"],
+    ]  # fmt: skip
+    assert page.text.count("Expected returns are those beyond the market.") == 1
+
+
+def test_what_a_signal_is_made_of(shared: str) -> None:
+    begin(shared, "MADE")
+    weights = {5: {"MOM_12_1": 1.0}, 21: {"MOM_12_1": 0.3, "VOL_252": -0.7}}
+    report = replace(REPORT, factors=weights)
+    old, new = ({"expected": {"21": value}, "factors": [value, -2]} for value in (0.5, 0.013))
+    signals(shared, 21, "E2", MONDAY, ("GONE", "score", 1.0, old))
+    signals(shared, 22, "E2", SESSION, ("GONE", "score", 1.5, new), ("NEWCO", "score", 1.0, new))
+    signals(shared, 23, "E5", SESSION, ("GONE", "news", 1.0, {}))
+    desk = Terminal(shared, Market(), clock(20, 30))
+    page = desk.open("/MADE/SIG?symbol=GONE")
+    assert page.rows[1:] == [
+        ["Tue 2 Jun 19:30", "E5", "news", "+1.00", "-"],
+        ["Tue 2 Jun 19:30", "E2", "score", "+1.50", "+1.30%"],
+        ["Mon 1 Jun 19:30", "E2", "score", "+1.00", "+50.00%"],
+        ["Factor", "Value"],
+        ["MOM_12_1", "+0.01"],
+        ["VOL_252", "-2.00"],
     ]
-    page = desk.open("/RUNS/TGT")
-    assert "WATCHLIST" not in page.text
-    # nothing has a price yet, so nobody knows the weights
-    assert page.row("SBIN") == ["SBIN", "-20.00%", "no price", "-", "-", ""]
+    planned(shared, "OTHER", plan="the data is not in", of={"run_id": UUID(int=22)})
+    planned(shared, "MADE", plan="the data is not in")
+    page = desk.open("/MADE/SIG?symbol=GONE")
+    assert "In the plan" not in page.text
+    assert page.rows[4] == ["Factor", "Value"]
+    planned(shared, "MADE", plan=replace(MADE, report=report), of={"run_id": UUID(int=22)})
+    planned(shared, "OTHER", plan=MADE, of={"run_id": UUID(int=21)})
+    page = desk.open("/MADE/SIG?symbol=GONE")
+    assert page.rows[4:] == [
+        ["Factor", "Value", "Weight, 5 sessions", "Weight, 21 sessions"],
+        ["MOM_12_1", "+0.01", "+100%", "+30%"],
+        ["VOL_252", "-2.00", "-", "-70%"],
+    ]
+    assert (
+        "In the plan for Tue 2 Jun: 0 shares, 0.00% of the value and 0.00% of the index; it waits: "
+        "no trade today. All targets" in page.text
+    )
+    page = desk.open("/MADE/SIG?symbol=NEWCO")  # not in the plan
+    assert "In the plan" not in page.text
+    assert page.rows[1][0] == "Tue 2 Jun 19:30"
 
 
 def test_health_of_what_ran_long_ago(shared: str) -> None:
@@ -379,16 +563,18 @@ def test_health_of_what_ran_long_ago(shared: str) -> None:
             (clock(18, day=MONDAY), "WARN", 1),
             (clock(9), "BLOCK", 3),
             (clock(10), "BLOCK", 0),
+            (clock(10), "WARN", 0),
+            (clock(10), "WARN", 2),
         ):
             conn.execute(
                 "INSERT INTO ops.dq_result (dataset, business_date, check_id, severity, "
-                "n_checked, n_fail, run_at) VALUES ('eod', %s, 'a', %s, 9, %s, %s)",
-                [MONDAY, severity, failed, run_at],
+                "n_checked, n_fail, run_at) VALUES ('eod', %s, %s, %s, 9, %s, %s)",
+                [MONDAY, f"{severity} {failed}", severity, failed, run_at],
             )
             wanted = "look at it" if failed == 3 else "good"
             conn.commit()
             assert state("Checks of the data")[0] == wanted
-    assert state("Checks of the data")[1] == "Tue 2 Jun 10:00: 1 checks, 0 block, 0 warn"
+    assert state("Checks of the data")[1] == "Tue 2 Jun 10:00: 3 checks, 0 block, 1 warn"
     bot = {"telegram_bot_token": "1:x", "telegram_chat_id": "7"}
     assert state("Telegram") == ["look at it", "no bot is set up"]
     assert state("Telegram", telegram_bot_token="1:x")[1] == "no bot is set up"
@@ -396,3 +582,40 @@ def test_health_of_what_ran_long_ago(shared: str) -> None:
         "look at it", "messages are only written to the log (BT_TELEGRAM_DRY_RUN)",
     ]  # fmt: skip
     assert state("Telegram", **bot, telegram_dry_run="false") == ["good", "messages go out"]
+
+
+def test_health_of_the_evening(shared: str) -> None:
+    alarms(shared, clock(8), Market(), "money", "NIGHT", "10000000", "start")
+
+    def state(name: str, now: dt.datetime = CLOSED) -> list[str]:
+        return Terminal(shared, Market(), now).open("/NIGHT/HLTH").row(name)[1:3]
+
+    assert state("Targets") == ["", "never"]
+    assert state("Data of the day") == ["look at it", "never"]
+    planned(shared, "NIGHT")
+    text = "for Tue 2 Jun, Mon 1 Jun 20:01"
+    assert state("Targets", clock(20, 59)) == ["good", text]
+    assert state("Targets", clock(21)) == ["look at it", text]
+    planned(shared, "NIGHT", plan="the data is not in")
+    assert state("Targets") == ["look at it", "for Tue 2 Jun: none, Mon 1 Jun 20:01"]
+    friday, saturday = dt.date(2026, 6, 5), dt.date(2026, 6, 6)
+    with psycopg.connect(shared) as conn:
+        for number, day in ((1, SESSION), (2, MONDAY), (3, friday)):
+            conn.execute(
+                "INSERT INTO ops.release (release_id, created_at, kind, code_sha, manifest_sha256) "
+                "VALUES (%s, now(), 'daily', 'a', repeat('a', 64))",
+                [number],
+            )
+            for dataset, last in (("eq_eod", day), ("index_eod", dt.date(2026, 6, 30))):
+                conn.execute(
+                    "INSERT INTO ops.release_file (release_id, dataset, path, sha256, row_count, "
+                    "min_date, max_date) VALUES (%s, %s, 'x', repeat('b', 64), 5, %s, %s)",
+                    [number, dataset, MONDAY, last],
+                )
+            conn.commit()
+            if number == 2:
+                text = "Mon 1 Jun, release 2"  # the last release counts, not the last day
+                assert state("Data of the day", clock(20, 59)) == ["good", text]
+                assert state("Data of the day", clock(21)) == ["look at it", text]
+    text = "Fri 5 Jun, release 3"
+    assert state("Data of the day", clock(22, day=saturday)) == ["good", text]

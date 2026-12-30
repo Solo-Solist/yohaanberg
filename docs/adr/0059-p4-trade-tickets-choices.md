@@ -37,12 +37,12 @@
 
 ## Finding
 
-- **20 tickets once a week carry only about half of a plan.** R21 has a weekly rebalance for E1 and E2 and about 20 tickets a day. With signals that lose half of their strength in 10 sessions, 20 tickets a week kept 63% (49% to 74%) of what 20 a day keep, and 55% of the full plan. Either rebalance every day or trade the rest of the plan on the following days. `risk_only` gives the sheet for a day without a rebalance.
+- **20 tickets once a week carry only about half of a plan.** R21 has a weekly rebalance for E1 and E2 and about 20 tickets a day. With signals that lose half of their strength in 10 sessions, 20 tickets a week kept 63% (49% to 74%) of what 20 a day keep, and 55% of the full plan. Either rebalance every day or trade the rest of the plan on the following days. Sheets of the kind `risk` are for the days without a rebalance (P4-03), and a book that is being built gets a full one every day.
 
 ## Not met
 
 - **UNVERIFIED: the Kite file.** Zerodha documents no format, so it follows the one example there is. One basket exported from Kite web would settle it.
-- No job makes a sheet (P4-03), and nothing fills `Instrument` from the exchange's files: ticks, lots, freeze quantities, bands, tokens, ban, ASM and GSM lists.
+- `bt.jobs.signals` makes the sheet and fills `Instrument` for shares (P4-03). Freeze quantities, lots and the F&O ban come with the first strategy that holds futures.
 - Nothing repeats `check` while the market is open (P4-10). Until then the trader compares the market with lowest and highest.
 - The expected cost has no fixed charges per order or per sale (depository charge, capped brokerage).
 - Kill levels, the daily loss limit and duplicates (spec 11 s4.4) come with P4-07 and P4-09.

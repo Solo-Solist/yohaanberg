@@ -3,7 +3,7 @@
 <h1>Positions</h1>
 {% if query.get("added") %}<p class="notice" role="status">{{ query.get("added") }} is entered.</p>{% endif %}
 {% if not seen.positions %}
-<p class="quiet">Nothing is held. Shares that are in the account already are entered below, each at the price of its last close; the first money on <a href="/{{ book|urlencode }}/PNL">PNL</a> has to contain their value.</p>
+<p class="quiet">Nothing is held.{% if not at.paper %} Shares that are in the account already are entered below, each at the price of its last close; the first money on <a href="/{{ book|urlencode }}/PNL">PNL</a> has to contain their value.{% endif %}</p>
 {% else %}
 <p>Long ₹{{ long|crore }} crore, short ₹{{ short|crore }} crore, together ₹{{ (long + short)|crore }} crore{% if seen.nav %} or {{ ((long + short) / seen.nav)|percent(0) }} of the value; net {{ ((long - short) / seen.nav)|percent(1, True) }}{% endif %}.
   {% if missing %}<b class="warn">{{ missing }} without a price.</b>{% endif %}</p>
@@ -13,7 +13,7 @@
 <div class="wide">
 <table>
   <thead><tr>
-    <th scope="col" class="l">Symbol</th><th scope="col">Quantity</th><th scope="col">Price</th><th scope="col">₹</th><th scope="col">% of value</th><th scope="col">Today, ₹</th>{% if apart %}<th scope="col">In the book</th>{% endif %}
+    <th scope="col" class="l">Symbol</th><th scope="col">Quantity</th><th scope="col">Price</th><th scope="col">₹</th><th scope="col">% of value</th>{% if not at.paper %}<th scope="col">Today, ₹</th>{% endif %}{% if apart %}<th scope="col">In the book</th>{% endif %}
 
   </tr></thead>
   <tbody>
@@ -24,7 +24,8 @@
     <td>{{ row.mark|grouped(2) if row.mark is not none else "-" }}</td>
     <td>{{ row.value|grouped if row.value is not none else "-" }}</td>
     <td>{{ row.weight|percent if row.weight is not none else "-" }}</td>
-    <td>{{ parts.made(row.today) }}</td>
+    {% if not at.paper %}<td>{{ parts.made(row.today) }}</td>{% endif %}
+
     {% if apart %}<td>{% if row.recorded != row.quantity %}<b class="warn">{{ row.recorded|grouped }}</b>{% endif %}</td>{% endif %}
 
   </tr>
@@ -33,6 +34,7 @@
 </table>
 </div>
 {% endif %}
+{% if not at.paper %}
 <h2>Shares that came or went without a trade</h2>
 <p>For a bonus, a split or the first balance of a book. New shares cost 0; shares that go out have a minus.</p>
 {% if problem %}{{ parts.problem_of(problem) }}{% endif %}
@@ -44,4 +46,5 @@
   <label>Because <input name="note" size="24" required autocomplete="off" placeholder="bonus 1:1" value="{{ typed.get('note', '') }}"></label>
   <button>Enter them</button>
 </form>
+{% endif %}
 {% endblock %}

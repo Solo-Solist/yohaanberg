@@ -153,7 +153,7 @@ def read(
     ladder, lost = risk.kill_ladder, now.lost
     book, k4 = ladder.k2_book_intraday, ladder.k4_drawdown
     most = book.loss_nav
-    if now.volatility is not None:
+    if now.volatility:  # none is expected of a book without shares
         most = min(most, book.loss_daily_vol_multiple * now.volatility)
     below, today = "{:.2%} below the highest close", "{:.2%} of NAV lost today"
     rows = [

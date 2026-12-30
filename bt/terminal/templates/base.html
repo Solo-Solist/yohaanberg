@@ -26,7 +26,7 @@
       {% else %}
       <b>₹{{ seen.nav|grouped }}</b>
       {% if seen.today is not none %}
-      <span class="{{ 'gain' if seen.today > 0 else 'loss' if seen.today < 0 }}">{{ seen.today|grouped(plus=True) }} ({{ seen.share|percent(plus=True) }}) today</span>
+      {{ parts.signed(seen.today|grouped(plus=True) ~ " (" ~ seen.share|percent(plus=True) ~ ") today") }}
       {% endif %}
       <span>{{ seen.drawdown|percent }} below the highest close</span>
       {% endif %}
@@ -53,7 +53,7 @@
   <p class="clock" id="clock"><time datetime="{{ now.isoformat() }}">{{ now|time }}</time> IST, {{ at.market }}</p>
 </header>
 <nav class="tabs" id="tabs" aria-label="Pages">
-  {% for entry in pages.values() %}
+  {% for entry in pages.values() if entry.paper or not at.paper %}
   <a href="/{{ book|urlencode }}/{{ entry.code }}"{% if entry.code == page.code %} aria-current="page"{% endif %}><b>{{ entry.code }}</b> {{ entry.name }}
     {%- if entry.code == "TKT" and at.tickets and at.tickets.open %} <span class="count">{{ at.tickets.open|length }} open</span>{% endif %}</a>
   {% endfor %}

@@ -11,28 +11,11 @@ from bt.common.calendars import TradingCalendar
 from bt.data.master.identifiers import Attr
 from bt.factors.price_volume import PRICE_VOLUME, compute_price_volume, daily_returns
 from bt.factors.stage_a import rank_ic_series
-from bt.signals.core import Signals, SignalsConfig, work_out
+from bt.signals.core import Signals, work_out
 from bt.signals.panels import Panels, read_panels
 from bt.signals.targets import build_targets
-from tests.conftest import CONFIG_DIR
-from tests.unit.signals.market_fixtures import CONFIG, Market, made_up
+from tests.unit.signals.market_fixtures import CONFIG, SHORT, Market, made_up
 
-SPEC = SignalsConfig.load(CONFIG_DIR)
-# Half of the spec's months, or the market of these tests would need six years.
-SHORT = replace(
-    SPEC,
-    factors=SPEC.factors.model_copy(
-        update={"linear": SPEC.factors.linear.model_copy(update={"min_months": 12})}
-    ),
-    calibration=SPEC.calibration.model_copy(
-        update={
-            "expected_return": SPEC.calibration.expected_return.model_copy(
-                update={"min_ic_months": 3}
-            ),
-            "probabilities": SPEC.calibration.probabilities.model_copy(update={"min_points": 100}),
-        }
-    ),
-)
 CORE = tuple(name for name, d in PRICE_VOLUME.items() if d.tier == "CORE")
 ROWS, NAMES, EARLIER = 760, 40, 735
 

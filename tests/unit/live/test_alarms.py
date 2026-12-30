@@ -48,7 +48,7 @@ def quote(price: float | str, close: float | str, at: dt.datetime = NOW) -> Quot
 def worth(lost: float = 0.0, **changes: Any) -> Worth:
     """A book of a crore at yesterday's close that has ``lost`` a share of it since."""
     made = -lost * 1e7
-    book = Worth({}, {}, {}, 1e7 + made, 1e7, made, 0.0, EVENING, None, False)
+    book = Worth({}, {}, {}, 1e7 + made, 1e7, made, 0.0, EVENING, None, None, False)
     return replace(book, **changes)
 
 
@@ -74,6 +74,7 @@ def found(
         (worth(0.01, volatility=0.004), [("K2", "loss", "reduce")]),
         (worth(0.0149, volatility=0.009), [("K1", "loss", "reduce")]),
         (worth(0.015, volatility=0.009), [("K2", "loss", "reduce")]),
+        (worth(volatility=0.0), []),  # a book without shares
         (worth(drawdown=0.0999), []),
         (worth(drawdown=0.10), [("K3", "drawdown", "cut")]),
         (worth(drawdown=0.1499), [("K3", "drawdown", "cut")]),

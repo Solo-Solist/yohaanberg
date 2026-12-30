@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 
 import numpy as np
@@ -9,7 +10,7 @@ import pytest
 
 import bt.portfolio.limits as module
 from bt.common.config import Limits, LongOnlyLimits, SoftHard
-from bt.portfolio.limits import RiskReport, blocked, plan_day
+from bt.portfolio.limits import WORDS, RiskReport, blocked, in_words, plan_day
 from bt.portfolio.optimiser import optimise
 from bt.portfolio.problem import NO_GROUP, Holdings, build_constraints
 from bt.portfolio.stress import Market, Shock, leave, locked_share
@@ -249,6 +250,35 @@ def test_t16_the_long_only_limits() -> None:
         rules = LONG_ONLY.long_only.model_copy(update={name: new})
         got = replace(base, risk=LONG_ONLY.model_copy(update={"long_only": rules})).report(book)
         assert name in {limit.name for limit in got.limits if limit.action == "block"}
+
+
+def test_each_limit_can_be_said_in_words() -> None:
+    names = [f"SHARE{i}" for i in range(N)]
+    sectors = [f"Sector {i}" for i in range(20)]
+    said = dict[str, str]()
+    for risk in (RISK, LONG_ONLY):
+        base = ready(5, risk, symbols=names, sectors=sectors)
+        for limit in base.report(base.inputs.current).limits:
+            said.setdefault(limit.name, in_words(limit.name, limit.where, limit.value, 0.05))
+            asks = "{}" in WORDS[limit.name][0]
+            assert asks == bool(limit.where)
+            if limit.name.startswith("sector_"):
+                assert limit.where in sectors
+            elif limit.name.startswith("business_group_"):
+                assert limit.where.isdigit()
+            elif "name" in limit.name:
+                assert limit.where in names
+    assert said.keys() == WORDS.keys()
+    assert re.fullmatch(
+        r"net weight of Sector \d+ [\d.]+% \(at most 5\.0%\)", said["sector_net_abs"]
+    )
+    assert in_words("days_to_liquidate_name", "INFY", float("inf"), 3.0) == (
+        "days to sell INFY without end (at most 3.0)"
+    )
+    assert (
+        in_words("active_beta_abs_hard", "", 0.123, 0.1)
+        == "beta against the index 0.12 (at most 0.10)"
+    )
 
 
 def test_a_long_only_book_is_measured_against_its_benchmark() -> None:

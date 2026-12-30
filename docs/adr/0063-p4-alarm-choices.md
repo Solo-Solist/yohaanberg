@@ -32,7 +32,8 @@
 
 ## Not met
 
-- Two limits rest until the daily risk report exists (P4-03): K2's expected volatility and K4's VaR model. `nav.close` takes both numbers. There is no VaR during the day.
+- There is no VaR during the day. The volatility and VaR expected of a day are those of the plan for it (`live.plans`, ADR 0066 part 4); without a plan K2 has only its first limit, and K4 only the drawdown.
+- K2 to K4 are measured in rupees also for a long-only book, so a fall of the market sets them off (ADR 0066, findings of part 4). To be decided before such a book starts at the broker.
 - Position mismatch for more than 60 seconds (K1) is compared three times a day (ADR 0062). The reject rate (K0) does not apply to orders by hand.
 - No schedule (P4-13). If the machine, the database or the job itself fails, nobody is told: that needs a check from outside.
 - The hour of Muhurat trading is not watched, and neither is the paper book.

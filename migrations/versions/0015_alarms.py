@@ -34,8 +34,8 @@ def upgrade() -> None:
         """
     )
     # After the close. pnl: made since the row before, after charges. marks: value of one
-    # share held, by symbol. volatility and var: of one day, for the next session, as shares
-    # of NAV; NULL when there was no risk report.
+    # share held, by symbol. volatility and var: what the plan had expected of the session, as
+    # shares of NAV; NULL when there was none.
     op.execute(
         """
         CREATE TABLE live.nav_daily (

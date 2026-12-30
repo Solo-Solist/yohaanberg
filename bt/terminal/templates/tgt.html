@@ -1,19 +1,37 @@
 {% extends "base.html" %}
 {% block main %}
-<h1>Targets</h1>
-{% for run in runs %}
-<h2>{{ run.strategy_id }}, as of {{ run.as_of|ist_date|day }} {{ run.as_of|time }}</h2>
-<p>The book is {{ run.away|percent(1) }} of its value away from the targets, buys and sales together.</p>
+<div class="head">
+  <h1>Targets</h1>
+  {{ parts.days(book, "TGT", session, before, after) }}
+</div>
+{% if missing %}<p class="problem" role="alert">There are no targets for {{ missing|day }} yet. The evening run makes them after 19:00: <code>python -m bt.jobs.signals</code>. These are those for {{ session|day }}.</p>{% endif %}
+{% if problem_of_run %}<p class="problem" role="alert">{{ "The last run for this day has no targets" if plan else "There are no targets for this day" }}: {{ problem_of_run }}.</p>{% endif %}
+{% if report %}
+<p>{{ kind[:1]|upper }}{{ kind[1:] }}, made {{ plan.as_of|ist_date|day }} {{ plan.as_of|time }} for a value of ₹{{ plan.nav|grouped }}. With its trades filled {{ invested|percent(0) }} is in shares; the book is then expected to move {{ plan.volatility|percent }} in the day, and to lose no more than {{ plan.var|percent }} on 99 days of 100.</p>
+<p>{% if away|percent(1) == 0|percent(1) %}It is at its targets now.{% else %}It is {{ away|percent(1) }} of its value away from the targets now, buys and sales together.{% endif %}</p>
 <div class="wide">
 <table>
-  <thead><tr><th scope="col" class="l">Symbol</th><th scope="col">Target</th><th scope="col">Now</th><th scope="col">Difference</th><th scope="col">₹</th><th scope="col" class="l">Ticket</th></tr></thead>
-  <tbody>{% for row in run.lines %}
-  <tr><th scope="row" class="l"><a href="/{{ book|urlencode }}/SIG?symbol={{ row.symbol|urlencode }}">{{ row.symbol }}</a></th><td>{{ row.goal|percent(2, True) }}</td><td>{{ row.now|percent(2, True) if row.now is not none else "no price" }}</td><td>{{ row.gap|percent(2, True) if row.gap is not none else "-" }}</td><td>{{ (row.gap * seen.nav)|grouped(0, True) if row.gap is not none and seen.nav else "-" }}</td>
-    <td class="l">{% for line in row.tickets %}<div>{{ parts.side(line.side) }} {{ line.quantity|grouped }} {{ "shares" if line.symbol == row.symbol else "in futures" }}, {{ {"skipped": "not traded", "partial": "done in part"}.get(line.status, line.status) }}</div>{% endfor %}</td></tr>
+  <thead><tr><th scope="col" class="l">Symbol</th><th scope="col">Shares</th><th scope="col">Target</th><th scope="col">Now</th><th scope="col">Difference</th><th scope="col">In the index</th><th scope="col">Expected in 21 sessions</th><th scope="col" class="l">{{ "Order" if at.paper else "Ticket" }}</th></tr></thead>
+  <tbody>{% for row in lines %}
+  <tr><th scope="row" class="l"><a href="/{{ book|urlencode }}/SIG?symbol={{ row.symbol|urlencode }}">{{ row.symbol }}</a></th>
+    <td>{{ row.plan.target|grouped if row.plan else 0 }}</td><td>{{ row.goal|percent }}</td><td>{{ row.now|percent if row.now is not none else "no price" }}</td><td>{{ row.gap|percent(2, True) if row.gap is not none else "-" }}</td>
+    <td>{{ row.plan.benchmark|percent if row.plan else "-" }}</td><td>{{ parts.share(row.plan.expected if row.plan else none) }}</td>
+    <td class="l why">{% for line in row.trades %}<div>{{ parts.side(line.side) }} {{ line.quantity|grouped }}, {{ {"skipped": "not traded", "partial": "done in part"}.get(line.status, line.status) }}</div>{% endfor %}
+      {%- if row.plan and row.plan.waits %}<span class="quiet">waits: {{ row.plan.waits }}</span>{% endif %}</td></tr>
   {% endfor %}</tbody>
 </table>
 </div>
-{% else %}
-<p class="quiet">There are no targets on record. The daily run (P4-03) writes them down each evening, with the signals.</p>
-{% endfor %}
+<h2>Limits of the book with its trades filled</h2>
+<div class="wide">
+<table>
+  <thead><tr><th scope="col" class="l">Measure</th><th scope="col">Value</th><th scope="col">Alert above</th><th scope="col">No ticket makes it worse above</th><th scope="col" class="l"></th></tr></thead>
+  <tbody>{% for row in limits %}<tr><td class="l">{{ row.what }}</td><td>{{ row.value }}</td><td>{{ row.soft or "-" }}</td><td>{{ row.hard or "-" }}</td><td class="l">{% if row.action != "none" %}<b class="{{ 'loss' if row.action == 'block' else 'warn' }}">over</b>{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+{% if report.missing %}<p class="quiet">Not worked out, for want of history or data: {{ report.missing|join(", ") }}.</p>{% endif %}
+{{ parts.left_out(report.sheet.left_out) }}
+<p class="quiet">Data {{ plan.data_snapshot_id }}, program {{ plan.code_git_sha[:12] }}, version {{ plan.strategy_version }} of {{ plan.strategy_id }}.</p>
+{% elif not problem_of_run %}
+<p class="quiet">There are no targets on record{{ " for this day" if before or after }}. The evening run makes them after 19:00, for the books that <code>config/strategies/E2.yaml</code> names: <code>python -m bt.jobs.signals</code></p>
+{% endif %}
 {% endblock %}

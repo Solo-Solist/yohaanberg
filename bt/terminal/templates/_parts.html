@@ -1,12 +1,11 @@
 {% macro side(word) %}<span class="side {{ word|lower }}">{{ word }}</span>{% endmacro %}
 
-{% macro made(value) %}
-{% if value is none %}-{% else %}<span class="{{ 'gain' if value > 0 else 'loss' if value < 0 }}">{{ value|grouped(plus=True) }}</span>{% endif %}
-{% endmacro %}
+{# A gain or a loss with its sign. What is rounded to nothing is neither. #}
+{% macro signed(text) %}<span class="{{ {"+": "gain", "\u2212": "loss"}.get(text[0], "") }}">{{ text }}</span>{% endmacro %}
 
-{% macro share(value, places=2) %}
-{% if value is none %}-{% else %}<span class="{{ 'gain' if value > 0 else 'loss' if value < 0 }}">{{ value|percent(places, plus=True) }}</span>{% endif %}
-{% endmacro %}
+{% macro made(value) %}{{ "-" if value is none else signed(value|grouped(plus=True)) }}{% endmacro %}
+
+{% macro share(value, places=2) %}{{ "-" if value is none else signed(value|percent(places, plus=True)) }}{% endmacro %}
 
 {% macro days(book, code, session, before, after) %}
 <nav class="days" aria-label="Other days">
@@ -43,4 +42,15 @@
 {# What went wrong in the form that was sent. #}
 {% macro problem_of(problem) %}
 <p class="problem" role="alert">{{ (problem|string)[:1]|upper }}{{ (problem|string)[1:] }}.</p>
+{% endmacro %}
+
+{# Trades that a sheet does not have, and why. #}
+{% macro left_out(trades) %}
+{% if trades %}
+<details id="left-out"><summary>Left out of the sheet: {{ trades|length }}</summary>
+<table>
+  <thead><tr><th scope="col" class="l">Side</th><th scope="col" class="l">Symbol</th><th scope="col">Quantity</th><th scope="col" class="l">Why</th></tr></thead>
+  <tbody>{% for out in trades %}<tr><td class="l">{{ side(out.side.value) }}</td><td class="l">{{ out.symbol }}</td><td>{{ out.quantity|grouped }}</td><td class="l">{{ out.why|replace("_", " ") }}</td></tr>{% endfor %}</tbody>
+</table></details>
+{% endif %}
 {% endmacro %}

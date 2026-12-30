@@ -121,6 +121,23 @@ class PaperBook:
         self._sha = code_git_sha
         self._settings = {k: v for k, v in config.settings().items() if k != "data_snapshot_id"}
 
+    def standing(self) -> tuple[dt.date | None, frozenset[int]]:
+        """The last session on record, and what the book holds or has orders for."""
+        last = self._last()
+        if last is None:
+            return None, frozenset()
+        orders = frozenset(order.security_id for order in last.book.orders)
+        return last.session, orders | last.book.ledger.positions.keys()
+
+    def values(self) -> dict[dt.date, float]:
+        """NAV at each close on record."""
+        return dict(
+            self._conn.execute(
+                "SELECT session, nav FROM live.paper_nav_daily WHERE book = %s ORDER BY session",
+                [self.name],
+            ).fetchall()
+        )
+
     # ------------------------------------------------------------------------ evening
 
     def close(self, engine: EventEngine, session: dt.date) -> DayRecord:

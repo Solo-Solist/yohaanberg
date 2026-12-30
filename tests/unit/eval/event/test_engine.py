@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 
 import numpy as np
+import pyarrow as pa
 import pytest
 
 from bt.common.calendars import TradingCalendar
@@ -23,11 +24,13 @@ from bt.eval.event.engine import (
     TargetPortfolio,
 )
 from bt.eval.event.ledger import CashFlow, Ledger
+from bt.eval.prices import PriceSet
 from bt.eval.registry import InMemoryRegistry
 from bt.eval.vector import BacktestError, VectorCosts, Weights, vector_backtest
 from tests.conftest import CONFIG_DIR
 from tests.unit.adjust.adjust_fixtures import event
 from tests.unit.eval.event.engine_fixtures import (
+    APRIL,
     BIG,
     CASH,
     IDS,
@@ -489,6 +492,28 @@ def test_buy_and_hold_parity_through_corporate_actions(
     assert len(held.fills) == 5
     before_payout = [i for i, day in enumerate(sessions) if day < PAYOUT]
     assert gap[before_payout].max() < 1e-9
+
+
+def test_an_average_price_that_is_missing_is_what_was_paid_for_the_shares(
+    nse: TradingCalendar,
+) -> None:
+    days, ids = nse.sessions_in_range(*APRIL)[:1], (1, 2, 3, 4)
+    raw = pa.table(
+        {
+            "trade_date": [days[0]] * 4,
+            "security_id": ids,
+            **dict.fromkeys(("open", "high", "low", "close", "prev_close"), [D("101.50")] * 4),
+            "volume": [9900, 9900, 0, 9900],
+            "vwap": [D("101.10"), None, None, None],
+            "turnover_inr": [D("1000000"), D("1000000"), D("1000"), None],
+        }
+    )
+    one = np.ones((1, 4))
+    prices = PriceSet(
+        days, ids, one, one > 0, one > 0, adv_inr=one, sigma=one, half_spread=one, y=one[0]
+    )
+    bars = MarketData.from_tables(raw, prices).bars(days[0])
+    assert [bars[i].vwap for i in ids] == [D("101.10"), D("101.01"), None, None]
 
 
 def test_a_replay_takes_every_decision_on_record(

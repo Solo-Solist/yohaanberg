@@ -40,6 +40,7 @@ _MODES = {"split": Mode.SPLIT_ONLY, "total_return": Mode.SPLIT_DIV}
 _TS = pa.timestamp("us", tz="UTC")
 _PROVENANCE = ("source_format", "source_doc_id", "published_at", "ingested_at")
 KNOWLEDGE = "knowledge_ts"
+_OF_SECURITIES = ("eq_eod", "eq_size")  # tables with one row for each security and day
 _KEY = ("trade_date", "security_id")
 _MICROS_PER_MINUTE = 60_000_000
 _IST_OFFSET_MINUTES = 330  # IST is UTC+05:30 all year, no daylight saving
@@ -180,17 +181,22 @@ class DataPortal:
         vault: VaultWindow | None = None,
         vault_open: bool = False,
     ) -> DataPortal:
-        """``daily`` names further daily tables to hold. ``security_ids``: hold the prices of
+        """``daily`` names further daily tables to hold. ``security_ids``: hold the rows of
         these only."""
         release = reader.release(release_id)
         wanted = None if security_ids is None else pc.field("security_id").isin([*security_ids])
+
+        def load(name: str) -> pa.Table:
+            where = wanted if name in _OF_SECURITIES else None
+            return reader.load(name, release_id, start=start, end=end, where=where)
+
         return cls(
-            eq_eod=reader.load("eq_eod", release_id, start=start, end=end, where=wanted),
-            daily={name: reader.load(name, release_id, start=start, end=end) for name in daily},
+            eq_eod=load("eq_eod"),
+            daily={name: load(name) for name in daily},
             calendar=calendar,
             config=config,
             adjustment=adjustment,
-            snapshot=f"release-{release_id:08d}:{release.manifest_sha256[:16]}",
+            snapshot=release.snapshot_id,
             events=events,
             memberships=memberships,
             facts=facts,
@@ -198,10 +204,15 @@ class DataPortal:
             vault_open=vault_open,
         )
 
-    def at(self, decision_ts: dt.datetime) -> PortalView:
-        """The data as known at ``decision_ts`` (timezone-aware)."""
+    def at(self, decision_ts: dt.datetime, session: dt.date | None = None) -> PortalView:
+        """The data as known at ``decision_ts`` (timezone-aware). ``session``: the last one
+        that is over, for a decision that is made before the next one opens."""
         decision = to_utc(decision_ts)
-        session = self._calendar.session_on_or_before(ist_date(decision))
+        last = self._calendar.session_on_or_before(ist_date(decision))
+        if session is None:
+            session = last
+        elif session > last or not self._calendar.is_session(session):
+            raise LookaheadError(f"{session} is no session that was over on {ist_date(decision)}")
         self.check_vault(session)
         return PortalView(self, decision, session)
 
@@ -357,6 +368,10 @@ class PortalView:
                 row = replace(row, period=Period(start))
             known.append(row)
         return known
+
+    def events(self) -> list[Event]:
+        """The corporate actions announced by then, also those that are still to come."""
+        return [e for e in self._portal._events if to_utc(e.published_at) <= self.decision_ts]
 
     def members(self, name: str) -> list[Interval]:
         """The history of index ``name``, dummies included, as announced by then.

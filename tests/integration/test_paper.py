@@ -247,6 +247,7 @@ def test_steps_that_do_not_follow_from_the_record(conn: Connection, costs: CostM
     first, second, third, *_ = engine.market.sessions
     target = targets[first]
     book = paper(conn)
+    assert (book.standing(), book.values()) == ((None, frozenset()), {})
     with pytest.raises(PaperError, match=r"not the last closed session \(never\)"):
         book.decide(engine, first, target, uuid4())
     book.close(engine, first)
@@ -271,7 +272,15 @@ def test_steps_that_do_not_follow_from_the_record(conn: Connection, costs: CostM
         other.close(engine, session)
     book.close(engine, second)
     assert other.context(engine, second).positions == {}
-    assert len(book.context(engine, second).positions) > 5
+    context = book.context(engine, second)
+    assert len(context.positions) > 5
+    assert 9 not in context.positions  # it had no trades, so its order goes on
+    assert book.standing() == (second, frozenset(context.positions) | {9})
+    assert book.values() == {first: 1e7, second: context.nav}
+    assert other.standing() == (second, frozenset())
+    other.decide(engine, second, target, uuid4())
+    assert target.weights is not None
+    assert other.standing()[1] == {sid for sid, weight in target.weights.items() if weight}
 
 
 def test_a_decision_after_the_open_does_not_count(

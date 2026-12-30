@@ -5,10 +5,16 @@
 # tenth of a percent a year changes nothing: add a row once in a while.
 # Sources: Reserve Bank of India, Handbook of Statistics on Indian Economy, "Auctions of 91-Day
 # Government of India Treasury Bills", https://www.rbi.org.in/scripts/PublicationsView.aspx?id=
-# 18680 (from July 2017), 19204, 19946, 20615, 21307, 22019, 22687, 23391, 24043 (to June 2026).
+# 17354 (to July 2016), 17996, 18680, 19204, 19946, 20615, 21307, 22019, 22687, 23391,
+# 24043 (to June 2026).
 # SECONDARY for December 2026: https://news.tulsian.ai/news/macro/rbi-t-bill-auction-91-day-yield-6-1077.html
 rates:
-  - {start: 2017-07-05, percent: 6.1495}   # the auction of 26 July; the first row of the table
+  - {start: 2016-03-30, percent: 7.2689}
+  - {start: 2016-06-29, percent: 6.7292}
+  - {start: 2016-09-28, percent: 6.5219}
+  - {start: 2016-12-28, percent: 6.2735}
+  - {start: 2017-03-29, percent: 5.8189}
+  - {start: 2017-06-28, percent: 6.2735}
   - {start: 2017-09-27, percent: 6.1081}
   - {start: 2017-12-27, percent: 6.1908}
   - {start: 2018-03-27, percent: 6.1081}

@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, Literal
+from uuid import UUID
 
 from psycopg.rows import dict_row
 from pydantic import TypeAdapter
@@ -18,6 +19,7 @@ from pydantic import TypeAdapter
 from bt.common.calendars import TradingCalendar
 from bt.common.config import RiskConfig
 from bt.common.timeutil import ist_date, ist_datetime, to_ist
+from bt.data.store.publish import EQ_EOD
 from bt.live import nav
 from bt.live.chain import Connection
 from bt.live.nav import listing
@@ -53,10 +55,16 @@ def rows(conn: Connection, query: str, values: Sequence[object] = ()) -> list[Ro
 
 
 def books(conn: Connection) -> list[str]:
+    """Those with money, then the paper books."""
     query = """
         SELECT book FROM live.money UNION SELECT book FROM live.fills
         UNION SELECT book FROM live.ticket_sheets ORDER BY book
     """
+    return [*(row["book"] for row in rows(conn, query)), *paper_books(conn)]
+
+
+def paper_books(conn: Connection) -> list[str]:
+    query = "SELECT DISTINCT book FROM live.plans WHERE paper ORDER BY book"
     return [row["book"] for row in rows(conn, query)]
 
 
@@ -65,6 +73,27 @@ def written(conn: Connection, book: str, log: Literal["live.money", "live.fills"
     query = f"SELECT count(*) AS count FROM {log} WHERE book = %s"  # noqa: S608
     [row] = rows(conn, query, [book])
     return int(row["count"])
+
+
+def last_release(conn: Connection) -> Row | None:
+    """With the last session whose prices it holds."""
+    query = """
+        SELECT r.release_id, r.created_at, max(f.max_date) AS session FROM ops.release AS r
+          LEFT JOIN ops.release_file AS f ON (f.release_id, f.dataset) = (r.release_id, %s)
+         GROUP BY r.release_id ORDER BY r.release_id DESC LIMIT 1
+    """
+    return next(iter(rows(conn, query, [EQ_EOD.name])), None)
+
+
+def last_checks(conn: Connection) -> Row | None:
+    """What the last run of the data checks found."""
+    query = """
+        SELECT run_at AS at, count(*) AS checks,
+               count(*) FILTER (WHERE n_fail > 0 AND severity = 'BLOCK') AS blocks,
+               count(*) FILTER (WHERE n_fail > 0 AND severity <> 'BLOCK') AS warnings
+          FROM ops.dq_result GROUP BY run_at ORDER BY run_at DESC LIMIT 1
+    """
+    return next(iter(rows(conn, query)), None)
 
 
 # -------------------------------------------------------------------------- the book now
@@ -95,11 +124,15 @@ def is_open(now: dt.datetime, calendar: TradingCalendar) -> bool:
     return calendar.is_session(ist_date(now)) and (MARKET_OPEN <= to_ist(now).time() < MARKET_CLOSE)
 
 
-def see(conn: Connection, book: str, now: dt.datetime, calendar: TradingCalendar) -> Now:
-    recorded = {
-        row["symbol"]: row["quantity"]
-        for row in rows(conn, "SELECT * FROM live.positions WHERE book = %s", [book])
-    }
+def see(
+    conn: Connection, book: str, now: dt.datetime, calendar: TradingCalendar, *, paper: bool = False
+) -> Now:
+    held = (
+        _on_paper(conn, book)
+        if paper
+        else rows(conn, "SELECT * FROM live.positions WHERE book = %s", [book])
+    )
+    recorded = {row["symbol"]: row["quantity"] for row in held}
     query = "SELECT * FROM live.minutes WHERE book = %s ORDER BY at DESC LIMIT 1"
     last, day = rows(conn, query, [book]), ist_date(now)
     seen, names = dict[str, Row](), {*recorded}
@@ -134,15 +167,52 @@ def see(conn: Connection, book: str, now: dt.datetime, calendar: TradingCalendar
         SELECT 1 FROM live.ticket_results
          WHERE book = %s AND session = %s AND status = 'open' LIMIT 1
     """
-    due = is_open(now, calendar) and to_ist(now).time() >= WATCHED
+    due = not paper and is_open(now, calendar) and to_ist(now).time() >= WATCHED
     late = due and not found.fresh and bool(positions or rows(conn, query, [book, day]))
     return replace(found, positions=positions, late=late)
+
+
+def _on_paper(conn: Connection, book: str) -> list[Row]:
+    """What a paper book holds, with the last prices. The plans have the symbols."""
+    query = """
+        SELECT coalesce(n.symbol, p.security_id::text) AS symbol, p.quantity,
+               p.close::float8 AS close
+          FROM live.paper_positions AS p
+          LEFT JOIN (
+            SELECT q.symbol, q.security_id
+              FROM live.plans AS l,
+                   jsonb_to_recordset(l.report -> 'positions') AS q (
+                     symbol text, security_id bigint)
+             WHERE l.seq = (SELECT max(seq) FROM live.plans
+                             WHERE book = %(book)s AND problem IS NULL)
+          ) AS n USING (security_id)
+         WHERE p.book = %(book)s
+           AND p.session = (SELECT max(session) FROM live.paper_nav_daily WHERE book = %(book)s)
+    """
+    return conn.cursor(row_factory=dict_row).execute(query, {"book": book}).fetchall()
+
+
+def _paper_days(conn: Connection, book: str) -> list[nav.Day]:
+    """It opens in cash, so its first day has made nothing. Only the last close has prices."""
+    query = """
+        SELECT session, nav, nav - lag(nav, 1, nav) OVER (ORDER BY session) AS pnl
+          FROM live.paper_nav_daily WHERE book = %s ORDER BY session
+    """
+    days = [
+        nav.Day(
+            row["session"], row["nav"], row["pnl"], {}, None, None,
+            ist_datetime(row["session"], MARKET_CLOSE),
+        )
+        for row in rows(conn, query, [book])
+    ]  # fmt: skip
+    marks = {row["symbol"]: row["close"] for row in _on_paper(conn, book)}
+    return [*days[:-1], *(replace(day, marks=marks) for day in days[-1:])]
 
 
 def history(conn: Connection, book: str) -> list[Row]:
     """Each close, and the drawdown free of deposits."""
     found, index, top, before = list[Row](), 1.0, 1.0, 0.0
-    for close in nav.days(conn, book):
+    for close in nav.days(conn, book) or _paper_days(conn, book):
         index *= close.growth
         top = max(top, index)
         found.append(
@@ -332,10 +402,11 @@ def steps(
             "tickets wait for it",
         )
     ]
-    if found is None:
-        waits = obstacles(conn, book, today, logs=()) if good and now < closing else []
-        text = "; ".join(waits) or "there are none for today"
-        over = good is not None and clock >= MARKET_OPEN
+    if found is None or not found.lines:
+        waits = [] if found or not good or now >= closing else obstacles(conn, book, today, logs=())
+        text = "nothing has to be traded today" if found else "there are none for today"
+        text = "; ".join(waits) or text
+        over = found is not None or (good is not None and clock >= MARKET_OPEN)
         out.append(
             Step(MORNING, "Tickets", "wrong" if waits else state(over, MARKET_CLOSE), text, "TKT")
         )
@@ -422,6 +493,12 @@ def money(conn: Connection, book: str) -> list[Row]:
     return rows(conn, "SELECT * FROM live.money WHERE book = %s ORDER BY seq DESC", [book])
 
 
+def last_watch(conn: Connection, book: str) -> dt.datetime | None:
+    last = rows(conn, "SELECT max(at) AS at FROM live.minutes WHERE book = %s", [book])
+    found: dt.datetime | None = last[0]["at"]
+    return found
+
+
 def minutes(conn: Connection, book: str, today: dt.date) -> list[Row]:
     """The course of the day."""
     query = """
@@ -429,6 +506,35 @@ def minutes(conn: Connection, book: str, today: dt.date) -> list[Row]:
          WHERE book = %s AND at >= %s ORDER BY at
     """
     return rows(conn, query, [book, ist_datetime(today, dt.time())])
+
+
+# ---------------------------------------------------------------- the plans and the signals
+
+
+def plans_of(conn: Connection, book: str, session: dt.date) -> list[Row]:
+    """What the evening runs decided for a session, the last one first."""
+    query = "SELECT * FROM live.plans WHERE book = %s AND session = %s ORDER BY seq DESC"
+    return rows(conn, query, [book, session])
+
+
+def last_plan(conn: Connection, book: str) -> Row | None:
+    query = "SELECT * FROM live.plans WHERE book = %s ORDER BY seq DESC LIMIT 1"
+    return next(iter(rows(conn, query, [book])), None)
+
+
+def orders(conn: Connection, book: str, session: dt.date) -> list[Row]:
+    """Those of a paper book, in the form of ticket lines."""
+    query = """
+        SELECT o.security_id, o.side, o.quantity,
+               CASE WHEN f.quantity >= o.quantity THEN 'done' WHEN f.quantity > 0 THEN 'partial'
+                    WHEN n.session IS NULL THEN 'open' ELSE 'skipped' END AS status
+          FROM live.paper_orders AS o
+          LEFT JOIN live.paper_fills AS f
+                 ON (f.book, f.order_id, f.session) = (o.book, o.order_id, o.eligible_from)
+          LEFT JOIN live.paper_nav_daily AS n ON (n.book, n.session) = (o.book, o.eligible_from)
+         WHERE o.book = %s AND o.eligible_from = %s
+    """
+    return rows(conn, query, [book, session])
 
 
 def runs(conn: Connection) -> list[Row]:
@@ -441,31 +547,45 @@ def runs(conn: Connection) -> list[Row]:
     return rows(conn, query)
 
 
-def signals(conn: Connection, run: Row) -> tuple[list[str], list[Row]]:
-    """The names of the numbers of a run, and a row for each symbol."""
+HORIZON = "21"  # sessions of the expected return that comes first
+
+
+def signals(conn: Connection, run: Row) -> tuple[list[str], list[str], list[Row]]:
+    """The names of the numbers of a run, the horizons of its expected returns, and a row for
+    each symbol."""
     query = """
-        SELECT symbol, signal_name, value, target_weight FROM live.signal_log
+        SELECT symbol, signal_name, value, payload FROM live.signal_log
          WHERE run_id = %s AND strategy_id = %s ORDER BY seq
     """
-    names, found = list[str](), dict[str, Row]()
+    names, horizons, found = list[str](), set[str](), dict[str, Row]()
     for row in rows(conn, query, [run["run_id"], run["strategy_id"]]):
         if row["signal_name"] not in names:
             names.append(row["signal_name"])
-        mine = found.setdefault(
-            row["symbol"], {"symbol": row["symbol"], "values": {}, "target": None}
-        )
+        empty = {"symbol": row["symbol"], "values": {}, "expected": {}, "top": None, "bottom": None}
+        mine = found.setdefault(row["symbol"], empty)
         mine["values"][row["signal_name"]] = row["value"]
-        if row["target_weight"] is not None:
-            mine["target"] = row["target_weight"]
-    return names, sorted(
-        found.values(),
-        key=lambda row: (row["target"] is None, -(row["target"] or 0.0), row["symbol"]),
-    )
+        mine |= {key: row["payload"][key] for key in empty if key in row["payload"]}
+        horizons |= mine["expected"].keys()
+
+    def order(row: Row) -> tuple[float, str]:
+        expected = row["expected"].get(HORIZON)
+        return -expected if expected is not None else float("inf"), row["symbol"]
+
+    return names, sorted(horizons, key=int), sorted(found.values(), key=order)
 
 
 def signals_of(conn: Connection, symbol: str) -> list[Row]:
     query = """
-        SELECT as_of, strategy_id, signal_name, value, target_weight FROM live.signal_log
-         WHERE symbol = %s ORDER BY seq DESC LIMIT 100
+        SELECT run_id, as_of, strategy_id, signal_name, value, feature_refs, payload
+          FROM live.signal_log WHERE symbol = %s ORDER BY seq DESC LIMIT 100
     """
     return rows(conn, query, [symbol])
+
+
+def weights(conn: Connection, run_id: UUID) -> dict[str, dict[str, float]]:
+    """The weights of the factors in the score of a run, by horizon."""
+    query = """
+        SELECT report -> 'factors' AS factors FROM live.plans
+         WHERE run_id = %s AND problem IS NULL LIMIT 1
+    """
+    return next((row["factors"] for row in rows(conn, query, [run_id])), {})

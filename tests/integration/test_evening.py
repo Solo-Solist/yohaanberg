@@ -189,6 +189,7 @@ def test_an_evening_brings_the_files_of_the_session_into_a_release(desk: Desk) -
     assert eq["SHAREA", "EQ"]["deliv_qty"] == delivered_qty(truth)
     assert eq["SHAREA", "EQ"]["ingested_at"] == dt.datetime(2026, 6, 1, 20, 45, tzinfo=IST)
     assert eq["SHAREA", "EQ"]["published_at"] is None  # the exchange did not say
+    assert sorted(r["exch_token"] for r in eq.values()) == list(range(1, 13))
     assert desk.query(
         "SELECT source FROM raw.source_document WHERE doc_id = %s",
         eq["SHAREA", "EQ"]["source_doc_id"],
@@ -824,6 +825,43 @@ def test_an_action_that_was_ignored_explains_no_jump(started: Desk) -> None:
     started.publish(WED, THU, market(WED, {"SHAREA": trade("SHAREA", "60", "101")}))
     assert started.run(WED) == 0
     assert "Q06 jumps without a corporate action, 1 of 10 (eq_eod): SHAREA" in started.last.body
+
+
+def test_an_action_that_no_feed_has(started: Desk, capsys: pytest.CaptureFixture[str]) -> None:
+    split = trade("SHAREA", "20.2", "20")  # NSE divided the previous close by five
+    started.publish(TUE, WED, market(TUE, {"SHAREA": split}))
+    assert started.run(TUE) == 0
+    assert "Q05 previous closes that are not the last closes, 1 of" in started.last.body
+    assert decide(started, "add", "SHAREA", str(TUE), "SPLIT", "0.2", "their notice") == 0
+    assert "recorded, in release 3" in capsys.readouterr().out
+    query = (
+        "SELECT s.value, c.ca_type, c.ex_date, c.price_factor, c.share_factor, c.factor_status "
+        "FROM ref.corporate_action AS c JOIN ref.security_attr AS s USING (security_id) "
+        "WHERE s.attr = 'NSE_SYMBOL' AND upper_inf(c.sys_period)"
+    )
+    assert started.query(query) == [
+        ("SHAREA", "SPLIT", TUE, D("0.2"), D(5), "manual_override"),
+    ]
+    capsys.readouterr()
+    for symbol, kind, problem in (
+        ("SHAREA", "SPLIT", "it is there already: no. 1"),
+        ("NOBODY", "SPLIT", "no share was called NOBODY on 2026-06-02"),
+    ):
+        assert decide(started, "add", symbol, str(TUE), kind, "0.2", "again") == 1
+        assert f"not recorded: {problem}" in capsys.readouterr().err
+    # Two things can happen on one day.
+    assert decide(started, "add", "SHAREA", str(TUE), "DEMERGER", "0.9", "also") == 0
+    with pytest.raises(SystemExit):
+        decide(started, "add", "SHAREA", str(TUE), "DIVIDEND", "0.9", "feeds have those")
+    assert len(started.query(query)) == 2
+    # A share goes by the name that it had on that day.
+    with psycopg.connect(str(started.settings.postgres_dsn)) as conn:
+        query = "SELECT security_id FROM ref.security_attr WHERE value = 'SHAREB'"
+        [(number,)] = conn.execute(query).fetchall()
+        new = {"valid_from": WED, "published_at": AFTERWARDS}
+        SecurityMaster(conn).set_attr(number, Attr.NSE_SYMBOL, "LATER", **new)
+    for symbol, day, code in (("LATER", TUE, 1), ("SHAREB", TUE, 0), ("LATER", WED, 0)):
+        assert decide(started, "add", symbol, str(day), "BONUS", "0.5", "their notice") == code
 
 
 def test_a_decision_that_cannot_be(started: Desk, capsys: pytest.CaptureFixture[str]) -> None:
