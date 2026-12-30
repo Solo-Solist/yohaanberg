@@ -6,12 +6,16 @@ Postgres and Caddy on loopback.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import os
+import time
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode
 
 import psycopg
 import pytest
@@ -19,17 +23,19 @@ import pytest
 from bt.common.calendars import TradingCalendar
 from bt.common.settings import Settings
 from bt.jobs.seed_calendar import seed_calendar, seed_rows
+from bt.terminal.login import STEP, code
 from tests.conftest import CALENDARS_DIR, CONFIG_DIR, REPO
 
 pytestmark = pytest.mark.integration
 
 HTTP = f"http://127.0.0.1:{os.environ.get('BT_HTTP_PORT', '8080')}"
+SECRETS = Path(os.environ.get("BT_SECRETS_DIR", REPO / ".secrets"))
 
 
 def _dsn() -> str:
-    secret = Path(os.environ.get("BT_SECRETS_DIR", REPO / ".secrets")) / "bt_postgres_dsn"
     port = os.environ.get("BT_POSTGRES_PORT", "5432")
-    return secret.read_text().strip().replace("@postgres:5432/", f"@127.0.0.1:{port}/")
+    dsn = (SECRETS / "bt_postgres_dsn").read_text().strip()
+    return dsn.replace("@postgres:5432/", f"@127.0.0.1:{port}/")
 
 
 @pytest.fixture(scope="module")
@@ -64,6 +70,23 @@ def test_health_through_caddy() -> None:
             "redis": {**deps["deps"]["redis"], "status": "ok"},  # type: ignore[index]
         },
     }
+
+
+def test_the_terminal_asks_for_a_code_through_caddy() -> None:
+    """Whoever comes through a proxy is not on this machine, wherever the proxy runs."""
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor()
+    )
+    with pytest.raises(HTTPError, match="401"):
+        opener.open(f"{HTTP}/new", timeout=5)
+    key = base64.b32decode((SECRETS / "bt_login_key").read_text())
+    typed = urlencode({"code": code(key, int(time.time()) // STEP), "then": "/new"}).encode()
+    login = urllib.request.Request(f"{HTTP}/login", typed, {"Origin": HTTP})
+    with opener.open(login, timeout=5) as page:
+        assert page.url == f"{HTTP}/new"
+        assert "A new book" in page.read().decode()
+    with opener.open(f"{HTTP}/api/v1/books", timeout=5) as books:
+        assert isinstance(json.loads(books.read()), list)
 
 
 def test_postgres_17_with_required_extensions(conn: psycopg.Connection[tuple[object, ...]]) -> None:

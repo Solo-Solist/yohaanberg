@@ -14,6 +14,8 @@
   {% if not ends %}
   <form method="post" action="{{ here }}/resume" class="fields">
     <label>The book goes on because <input name="note" size="40" required autocomplete="off" value="{{ typed.get('note', '') if form == 'resume' else '' }}"></label>
+    {% if login %}{{ parts.code() }}{% endif %}
+
     <button>End the stop</button>
   </form>
   {% else %}

@@ -26,6 +26,7 @@ write bt_postgres_dsn "postgresql://bt:${pg_password}@postgres:5432/bt"
 write prefect_db_url "postgresql+asyncpg://bt:${pg_password}@postgres:5432/prefect"
 write mlflow_db_url "postgresql+psycopg2://bt:${pg_password}@postgres:5432/mlflow"
 write grafana_admin_password "$(rand)"
+write bt_login_key "$(rand | tr 0-9a-f A-P)"  # base32
 # Placeholder so the compose secret mount exists; the notifier stays in dry run.
 if [[ ! -e "$dir/bt_telegram_bot_token" ]]; then : > "$dir/bt_telegram_bot_token"; fi
 chmod 444 "$dir/bt_telegram_bot_token"

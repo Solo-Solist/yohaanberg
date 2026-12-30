@@ -39,6 +39,11 @@
 <figure class="chart" data-chart="{{ content|json }}" aria-label="{{ label }}"></figure>
 {% endmacro %}
 
+{# Six digits from the authenticator app. #}
+{% macro code(focus=False) %}
+<label>Code from your phone <input name="code" size="8" required inputmode="numeric" autocomplete="one-time-code"{% if focus %} autofocus{% endif %}></label>
+{% endmacro %}
+
 {# What went wrong in the form that was sent. #}
 {% macro problem_of(problem) %}
 <p class="problem" role="alert">{{ (problem|string)[:1]|upper }}{{ (problem|string)[1:] }}.</p>

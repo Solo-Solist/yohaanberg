@@ -100,8 +100,12 @@ class Settings(BaseSettings):
     # Dry run logs the alert instead of calling Telegram. Default on: sending needs opt-in.
     telegram_dry_run: bool = True
 
-    api_host: str = "0.0.0.0"  # noqa: S104 - container-internal; Caddy and the VPN front it
+    # Loopback by default; the compose service sets the host.
+    api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
+    # Key of the codes that open the terminal (P4-11), from `python -m bt.jobs.login new`.
+    # Without it only the machine of the terminal gets an answer.
+    login_key: SecretStr | None = None
     # Name of the machine in the VPN, when the terminal is opened by a name and not by a
     # number or as localhost (P4-12).
     terminal_host: str | None = None

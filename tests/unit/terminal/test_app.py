@@ -21,7 +21,12 @@ FILES = resources.files("bt.terminal")
 
 def client(address: str = HOME, **settings: Any) -> TestClient:
     here = Settings(_env_file=None, _secrets_dir=None, env="test", **settings)
-    return TestClient(create_terminal(here), base_url=address, raise_server_exceptions=False)
+    return TestClient(
+        create_terminal(here),
+        base_url=address,
+        client=("127.0.0.1", 50000),
+        raise_server_exceptions=False,
+    )
 
 
 @pytest.mark.parametrize(
@@ -120,8 +125,23 @@ def test_a_fault_says_no_more_than_its_kind(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_it_is_part_of_the_api() -> None:
     settings = Settings(_env_file=None, _secrets_dir=None, env="test")
-    api = TestClient(create_app(settings, dep_checks={}), base_url=HOME)
+    api = TestClient(
+        create_app(settings, dep_checks={}), base_url=HOME, client=("127.0.0.1", 50000)
+    )
     assert "A new book" in api.get("/new").text
     assert api.get("/api/v1/health").json()["status"] == "ok"
     assert "bt_build_info" in api.get("/metrics/").text
     assert api.get("/nothing").status_code == 404
+    assert api.get("/api/v1/books").json()["detail"] == "BT_POSTGRES_DSN is not set"
+
+
+def test_what_docker_and_prometheus_ask_for_needs_no_login() -> None:
+    settings = Settings(_env_file=None, _secrets_dir=None, env="test", login_key="A" * 32)
+    api = TestClient(create_app(settings, dep_checks={}), base_url=HOME)
+    for path in ("/api/v1/health", "/api/v1/health/deps", "/metrics/"):
+        assert api.get(path).status_code == 200
+    for path in ("/new", "/api/v1/books", "/E1/TKT"):
+        assert api.get(path).status_code == 401
+    for path in ("/docs", "/redoc", "/api/docs"):  # they would run a script of another site
+        assert "<script" not in api.get(path).text.partition("</head>")[2]
+        assert api.get(path).status_code in (401, 404)

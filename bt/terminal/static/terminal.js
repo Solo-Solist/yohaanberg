@@ -96,6 +96,7 @@ async function look() {
   let page;
   try {
     const answer = await fetch(document.body.dataset.address, { headers: { Accept: "text/html" } });
+    if (answer.status === 401) location.reload(); // which asks for a code
     if (!answer.ok) return;
     page = new DOMParser().parseFromString(await answer.text(), "text/html");
   } catch {

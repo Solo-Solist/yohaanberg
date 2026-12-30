@@ -13,13 +13,13 @@
 6. **A fill that is rarely right is asked again:** outside the limits, more than is left, or not in whole lots. The button names the numbers it confirms, so changed numbers are asked again. What cannot be right (in the future, before the ticket was given out) is refused.
 7. **The broker's word stands.** A trade that came from the broker cannot be taken back on a screen; the job can, for the file of a wrong account. Typed fills that the broker's trades replaced are counted, not listed.
 8. **Numbers as Kite writes them** (12,34,567), also in messages and on the printed sheet. Gains and losses always have a sign; blue and orange mean only buy and sell, as in Kite. A ticket shows the start price of the minute, and the basket for Kite holds what is left of the open tickets at those prices.
-9. **There is no login yet (P4-11).** Until then the port must be open on this machine or in the VPN only. The terminal answers to a number, to localhost and to `BT_TERMINAL_HOST`, so that no web site can point its own name at it, and takes a form only from its own pages. Pages load nothing from elsewhere.
+9. **Who gets an answer:** see ADR 0067 for the login (P4-11). The terminal answers to a number, to localhost and to `BT_TERMINAL_HOST`, so that no web site can point its own name at it, and takes a form only from its own pages. Pages load nothing from elsewhere.
 
 10. **Since the daily run (P4-03)** TGT shows what each evening decided: weight now and wanted, that of the index, expected return, limits after the trades, and why a share waits. SIG shows what a score is made of. HLTH says whether the data, the checks and the targets of the evening are there. A paper book has the pages that make sense without a trader: POS, PNL, SIG, TGT and HLTH.
 
 ## Not met
 
-- No login, so no roles and no record of who typed something.
+- No record of who typed something: there is one trader (ADR 0067).
 - Used so far with made-up books only. The trader has not tried it.
 - In Docker the API has neither the Kite CLI nor the directory with the heads of the logs. Buttons that ask Kite say so there, and HLTH shows both as missing, until the jobs that need the same things have a place to run (P4-13). Started on the machine that has the Kite CLI (`python -m bt.api`), everything works.
 - New prices once a minute, a look for them every 30 seconds. No charts of prices (P8-03).

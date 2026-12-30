@@ -19,4 +19,9 @@
 <p>Pages look for new prices every half minute while the market is open, but not while you are typing.</p>
 <h2>Another account</h2>
 <p>A book is one account at the broker. <a href="/new">Begin a new book</a></p>
+{% if login %}
+<h2>Log out</h2>
+<p>The terminal closes by itself at 06:00.</p>
+<form method="post" action="/logout"><button class="second">Log out</button></form>
+{% endif %}
 {% endblock %}

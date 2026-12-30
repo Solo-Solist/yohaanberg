@@ -1,0 +1,22 @@
+{% import "_parts.html" as parts %}
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
+  <title>Log in</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/terminal.css?{{ version }}">
+  <script src="/static/terminal.js?{{ version }}" defer></script>
+</head>
+<body>
+<main id="main" class="alone">
+<h1>Log in</h1>
+{% if problem %}{{ parts.problem_of(problem) }}{% endif %}
+<form method="post" action="/login" class="fields">
+  {{ parts.code(focus=True) }}
+  <input type="hidden" name="then" value="{{ then }}">
+  <button>Log in</button>
+</form>
+<p>The authenticator app shows six digits, new ones every half minute. They open the terminal until {{ until|time }} on {{ until|ist_date|day }}.</p>
+</main>
+</body>
+</html>

@@ -1,8 +1,8 @@
-"""Terminal API: liveness, dependency health and metrics (spec 11 s6), and at ``/`` the pages
-of the terminal (P4-12).
+"""Liveness, dependency health and metrics (spec 11 s6), and at ``/`` the terminal with its own
+API (P4-11, P4-12).
 
-Business endpoints and authentication arrive with ticket P4-11. Until then the API is
-reachable only inside the compose network / VPN.
+What is here needs no login and tells nothing about a book: Docker, Caddy and Prometheus ask for
+it.
 """
 
 from __future__ import annotations
@@ -118,7 +118,8 @@ def create_app(
     clock = SystemClock()
     version = metadata.version("bharatterminal")
 
-    app = FastAPI(title="BharatTerminal API", version=version, docs_url="/api/docs")
+    # No page of documentation: it would run a script of another site next to the terminal.
+    app = FastAPI(title="BharatTerminal API", version=version, docs_url=None, redoc_url=None)
     router = APIRouter(prefix="/api/v1")
 
     @router.get("/health")

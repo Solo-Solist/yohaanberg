@@ -32,6 +32,12 @@ def test_env_example_copied_to_dotenv_loads(tmp_path: Path) -> None:
     assert settings.api_port == 8000
 
 
+def test_the_api_answers_to_this_machine_unless_told_otherwise() -> None:
+    settings = Settings(_env_file=None, _secrets_dir=None)  # type: ignore[call-arg]
+    assert settings.api_host == "127.0.0.1"
+    assert settings.login_key is None
+
+
 def test_every_env_example_key_is_a_setting_or_a_compose_variable() -> None:
     unknown = _example_keys(include_commented=True) - _field_vars() - COMPOSE_ONLY_VARS
     assert unknown == set()

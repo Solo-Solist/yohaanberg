@@ -32,11 +32,12 @@ BT_SECRETS_DIR=/run/bt-secrets docker compose --profile core --profile batch --p
 | `mlflow_db_url` | mlflow (trial registry) | P2-08 |
 | `grafana_admin_password` | grafana | P0 |
 | `bt_telegram_bot_token` | notifier, api | when Telegram alerts go live |
+| `bt_login_key` | api: the codes that open the terminal | P4-11 |
 | `bt_kite_api_key`, `bt_kite_api_secret` | read-only broker link | P4-05 |
 | `bt_anthropic_api_key` | LLM extraction | P5-05 |
 | `bt_s3_*` | backups | P4-15 |
 
-Rotation: Telegram, Anthropic and S3 every 90 days; Postgres every 180 days. No TOTP seeds are ever stored.
+Rotation: Telegram, Anthropic and S3 every 90 days; Postgres every 180 days; `bt_login_key` when a phone is lost (it ends every login and every token). The TOTP seed of the broker is never stored.
 
 ## Turning on Telegram alerts
 

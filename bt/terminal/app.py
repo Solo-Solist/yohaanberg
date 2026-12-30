@@ -1,27 +1,31 @@
-"""The pages and forms of the terminal (spec 11 s7; ticket P4-12).
+"""The pages and forms of the terminal (spec 11 s7; ticket P4-12), and the same for scripts
+(spec 11 s6; ticket P4-11).
 
 A page is read in a transaction that cannot write. A form calls the same functions as the
 jobs of the command line and then sends the browser back to its page; when something is
 wrong, the page comes back with what was typed and says why. Nothing here trades.
 
-There is no login yet (P4-11): the API must be reachable on this machine or the VPN only. A
-form is taken only from these pages, so no other web site can send one.
+``login`` says who gets an answer. A form is taken only from these pages, so no other web site
+can send one.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import ipaddress
 import json
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from http import HTTPStatus
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote, urlencode, urlsplit
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from jinja2 import Environment, PackageLoader, StrictUndefined
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -31,7 +35,7 @@ from bt.common.errors import BTError
 from bt.common.logging import get_logger
 from bt.common.numbers import crore, grouped, percent
 from bt.common.settings import Settings
-from bt.common.timeutil import Clock, SystemClock, ist_date, to_ist
+from bt.common.timeutil import Clock, SystemClock, format_ist, ist_date, to_ist
 from bt.jobs.alarms import Desk, to_trade
 from bt.live.broker import Ask, ask_kite
 from bt.live.chain import Connection
@@ -41,6 +45,7 @@ from bt.live.tickets import Sheet
 from bt.terminal import data, text
 from bt.terminal.commands import PAGES, parse
 from bt.terminal.forms import FORMS, Typed, Unsure
+from bt.terminal.login import COOKIE, Login, LoginError, sender
 from bt.terminal.views import VIEWS, Context, Query
 
 LARGEST_FILE = 5_000_000
@@ -55,6 +60,9 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
 }
+CLOSED = HEADERS | {"WWW-Authenticate": "Bearer"}  # of every answer that asks for a login
+FRESH = {("RISK", "resume")}  # forms that take a code of their own
+ENCODERS: dict[Any, Callable[[Any], Any]] = {dt.datetime: format_ist, bytes: bytes.hex}
 log = get_logger(__name__)
 
 
@@ -77,6 +85,22 @@ def _here_only(name: str | None) -> Callable[[Request], None]:
     return guard
 
 
+def _logged_in(login: Login) -> Callable[[Request], None]:
+    def guard(request: Request) -> None:
+        who = login.who(request)
+        if who is None and not login.needed:
+            raise HTTPException(
+                403, "without a login only the machine of the terminal gets an answer: make a key "
+                "with python -m bt.jobs.login new"
+            )  # fmt: skip
+        if who is None and request.url.path != "/login":
+            raise HTTPException(401, "log in first")
+        if who == "reader" and request.method != "GET":
+            raise HTTPException(403, "this token can read and nothing else")
+
+    return guard
+
+
 async def _typed(request: Request) -> dict[str, str]:
     typed = {}
     async with request.form(max_files=1, max_part_size=LARGEST_FILE) as form:
@@ -92,6 +116,10 @@ async def _typed(request: Request) -> dict[str, str]:
 
 
 Filled = Annotated[dict[str, str], Depends(_typed)]
+
+
+def _json(content: object) -> JSONResponse:
+    return JSONResponse(jsonable_encoder(content, custom_encoder=ENCODERS), headers=HEADERS)
 
 
 def _refused(error: psycopg.Error) -> BTError:
@@ -129,13 +157,18 @@ def create_terminal(
 ) -> FastAPI:
     clock = clock or SystemClock()
     desk = Desk.load(settings.config_dir)
+    login = Login(settings.login_key, clock, lambda alert: send(alert, settings))
     static = Path(__file__).parent / "static"
     pages = _templates(static)
+    pages.globals["login"] = login.needed
     app = FastAPI(
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        dependencies=[Depends(_here_only(settings.terminal_host or None))],
+        dependencies=[
+            Depends(_here_only(settings.terminal_host or None)),
+            Depends(_logged_in(login)),
+        ],
     )
     app.mount("/static", StaticFiles(directory=static))
 
@@ -156,7 +189,7 @@ def create_terminal(
 
     def plain(name: str, status: int = 200, **values: Any) -> HTMLResponse:
         html = pages.get_template(name).render(**values)
-        return HTMLResponse(html, status, HEADERS)
+        return HTMLResponse(html, status, CLOSED if status == 401 else HEADERS)
 
     def show(
         at: Context,
@@ -194,6 +227,38 @@ def create_terminal(
             typed=typed or {},
             **content,
         )
+
+    def ask_code(then: str, problem: BTError | None = None) -> HTMLResponse:
+        return plain("login.html", 401, then=then, problem=problem, until=login.morning())
+
+    @app.post("/login")
+    def enter(request: Request, typed: Filled) -> Response:
+        then = "/" + typed.get("then", "").lstrip("/")  # never the address of another site
+        try:
+            login.take(typed.get("code", ""), sender(request))
+        except LoginError as problem:
+            return ask_code(then, problem)
+        until = login.morning()
+        answer = RedirectResponse(then, 303)
+        answer.set_cookie(
+            COOKIE,
+            login.token("trader", until),
+            max_age=int((until - clock.now()).total_seconds()),
+            secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https",
+            httponly=True,
+            samesite="strict",
+        )
+        return answer
+
+    @app.get("/login")
+    def login_page() -> Response:
+        return RedirectResponse("/", 303)
+
+    @app.post("/logout")
+    def leave() -> Response:
+        answer = RedirectResponse("/", 303)
+        answer.delete_cookie(COOKIE)
+        return answer
 
     @app.get("/")
     def start() -> Response:
@@ -280,6 +345,28 @@ def create_terminal(
         name = f"{book}-{'close' if everything else 'cut'}-{to_ist(at.now):%H%M}"
         return basket(way, name, number)
 
+    @app.get("/api/v1/books")
+    def book_names() -> Response:
+        with connect(read_only=True) as conn:
+            paper = data.paper_books(conn)
+            return _json([{"book": name, "paper": name in paper} for name in data.books(conn)])
+
+    @app.get("/api/v1/books/{book}/{code}")
+    def page_as_json(book: str, code: str, request: Request) -> Response:
+        """What a page is made of, for a script."""
+        if code not in PAGES:
+            raise HTTPException(404, f"there is no page {code}")
+        with connect(read_only=True) as conn:
+            at = context(conn, book)
+            if at.paper and not PAGES[code].paper:
+                raise HTTPException(404, f"{book} is a paper book, it has no {code}")
+            try:
+                content = VIEWS[code](at, request.query_params)
+            except text.InputError as problem:
+                raise HTTPException(422, str(problem)) from problem
+            head = {"book": book, "page": code, "now": at.now, "seen": at.seen, "stops": at.stops}
+            return _json(head | content)
+
     @app.get("/{book}/{code}")
     def page(book: str, code: str, request: Request) -> Response:
         if code not in PAGES:
@@ -294,13 +381,15 @@ def create_terminal(
                 return show(at, "HELP", {}, status=404, problem=problem)
 
     @app.post("/{book}/{code}/{form}")
-    def post(book: str, code: str, form: str, typed: Filled) -> Response:
+    def post(book: str, code: str, form: str, request: Request, typed: Filled) -> Response:
         if (code, form) not in FORMS:
             raise HTTPException(404, f"there is no form {form} on {code}")
         problem: BTError
         try:
             with connect(read_only=False) as conn:
                 answer = FORMS[code, form](context(conn, book), typed)
+                if login.needed and (code, form) in FRESH:
+                    login.take(typed.get("code", ""), sender(request))
         except BTError as error:
             problem = error
         except (psycopg.IntegrityError, psycopg.DataError) as error:
@@ -316,23 +405,38 @@ def create_terminal(
                 typed=typed,
             )  # fmt: skip
 
+    def says(request: Request, status: int, said: str) -> Response:
+        """For a script as RFC 9457 has it."""
+        if request.url.path.startswith("/api/"):
+            problem = {"title": HTTPStatus(status).phrase, "status": status, "detail": said}
+            headers = CLOSED if status == 401 else HEADERS
+            return JSONResponse(problem, status, headers, media_type="application/problem+json")
+        if status != 401:
+            return plain("error.html", status, said=said)
+        if request.method == "GET":
+            return ask_code(
+                request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            )
+        lost = LoginError("nothing was written down: log in, then send it again")
+        return ask_code(request.url.path.rpartition("/")[0], lost)
+
     @app.exception_handler(StarletteHTTPException)
-    async def refused(_: Request, error: StarletteHTTPException) -> Response:
-        return plain("error.html", error.status_code, said=error.detail)
+    async def refused(request: Request, error: StarletteHTTPException) -> Response:
+        return says(request, error.status_code, error.detail)
 
     @app.exception_handler(BTError)
-    async def failed(_: Request, error: BTError) -> Response:
-        return plain("error.html", 502, said=str(error))
+    async def failed(request: Request, error: BTError) -> Response:
+        return says(request, 502, str(error))
 
     @app.exception_handler(Exception)
-    async def broken(_: Request, error: Exception) -> Response:
+    async def broken(request: Request, error: Exception) -> Response:
         # Starlette raises it again after the answer, so it is in the log.
-        return plain("error.html", 500, said=f"the terminal has a fault, {type(error).__name__}")
+        return says(request, 500, f"the terminal has a fault, {type(error).__name__}")
 
     @app.exception_handler(psycopg.OperationalError)
-    async def no_database(_: Request, error: psycopg.OperationalError) -> Response:
+    async def no_database(request: Request, error: psycopg.OperationalError) -> Response:
         # The text of the driver can contain the address and the user of the database.
         log.warning("terminal_database", error_type=type(error).__name__)
-        return plain("error.html", 503, said="the database does not answer")
+        return says(request, 503, "the database does not answer")
 
     return app

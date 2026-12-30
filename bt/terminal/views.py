@@ -543,6 +543,14 @@ def _set_up(at: Context) -> Sequence[Check]:
             messages,
             "set BT_TELEGRAM_BOT_TOKEN and BT_TELEGRAM_CHAT_ID",
         ),
+        Check(
+            "Login",
+            None,
+            "a code from the phone every morning"
+            if at.settings.login_key
+            else "none, so only this machine gets an answer",
+            "python -m bt.jobs.login new makes the key",
+        ),
         Check("Database", None, f"schema {revision}"),
         Check(
             "Program",

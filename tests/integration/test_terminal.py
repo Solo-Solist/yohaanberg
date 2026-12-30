@@ -53,7 +53,7 @@ from tests.unit.terminal.page import Form, Page
 
 pytestmark = pytest.mark.integration
 __all__ = ["own"]
-HOME = "http://127.0.0.1"
+HOME, HERE = "http://127.0.0.1", ("127.0.0.1", 50000)
 # what the account of ``begin`` can trade
 TWO = replace(
     SHEET,
@@ -86,7 +86,7 @@ class Terminal:
 
         here = Settings(_env_file=None, env="test", postgres_dsn=at(dsn, now), **settings)
         app = create_terminal(here, FixedClock(now), kite, send)
-        self.client = TestClient(app, base_url=HOME, headers={"origin": HOME})
+        self.client = TestClient(app, base_url=HOME, headers={"origin": HOME}, client=HERE)
 
     def open(self, path: str, status: int = 200) -> Page:
         answer = self.client.get(path)
@@ -894,6 +894,7 @@ def test_the_stop_of_the_trader(shared: str) -> None:
     assert alert.title == "HAND: K5, everything stops"
     assert [form.action for form in page.forms if form.action.endswith("stop")] == []
     assert desk.open("/HAND/TKT").chosen is None
+    assert page.form("/resume").fields == {"note": ""}  # no code where there is no login
     desk.send(page.form("/resume"), note="power is back")
     # the stop is on record also when no message can go out
     silent = Terminal(shared, kite, OPEN, Outcome.FAILED)
@@ -910,7 +911,7 @@ def test_the_stop_of_the_trader(shared: str) -> None:
         kite,
         broken,
     )
-    silent.client = TestClient(app, base_url=HOME, headers={"origin": HOME})
+    silent.client = TestClient(app, base_url=HOME, headers={"origin": HOME}, client=HERE)
     page = silent.send(silent.open("/HAND/RISK").form("/stop"), 422, note="no phone")
     assert page.said[0].startswith("K5 stop since 10:00 no phone.")
     assert page.said[1] == "No chat is set."

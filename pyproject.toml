@@ -26,6 +26,7 @@ dependencies = [
     "arch>=7.2",
     "mlflow-skinny>=3.1",
     "cvxpy>=1.6",
+    "segno>=1.6",
 ]
 
 [project.optional-dependencies]

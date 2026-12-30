@@ -82,10 +82,11 @@ services:
     profiles: [core]
     environment:
       <<: *app-env
+      BT_API_HOST: 0.0.0.0
       BT_TERMINAL_HOST: ${BT_TERMINAL_HOST:-}
       BT_TELEGRAM_DRY_RUN: ${BT_TELEGRAM_DRY_RUN:-true}
       BT_TELEGRAM_CHAT_ID: ${BT_TELEGRAM_CHAT_ID:-}
-    secrets: [bt_postgres_dsn, bt_telegram_bot_token]
+    secrets: [bt_postgres_dsn, bt_telegram_bot_token, bt_login_key]
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -321,6 +322,8 @@ secrets:
     file: ${BT_SECRETS_DIR:-./.secrets}/grafana_admin_password
   bt_telegram_bot_token:
     file: ${BT_SECRETS_DIR:-./.secrets}/bt_telegram_bot_token
+  bt_login_key:
+    file: ${BT_SECRETS_DIR:-./.secrets}/bt_login_key
 
 volumes:
   pgdata:
