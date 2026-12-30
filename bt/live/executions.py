@@ -11,7 +11,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from io import StringIO
@@ -36,7 +36,11 @@ class Trade:
     quantity: int
     price: Decimal
     traded_at: dt.datetime
-    ref: str | None = None  # number of the trade at the exchange
+    ref: str | None = None  # exchange, date and number of the trade there
+
+    @property
+    def signed(self) -> int:
+        return self.quantity if self.side is Side.BUY else -self.quantity
 
 
 @dataclass(frozen=True)
@@ -44,6 +48,8 @@ class Imported:
     recorded: int
     known: int  # on record before
     no_ticket: tuple[Trade, ...]  # not recorded: see ``adopt``
+    taken_back: tuple[Trade, ...]  # not recorded again
+    fewer: Mapping[str, tuple[int, int]]  # not recorded: shares typed and traded, by ticket
 
 
 # ----------------------------------------------------------------------- typed by the trader
@@ -129,6 +135,10 @@ _COLUMNS = (
 )
 
 
+# The file has the exchange and its segment, the broker's program one name for both.
+_FUTURES = {"NSE": "NFO", "BSE": "BFO"}
+
+
 def _trade(row: dict[str, str]) -> Trade:
     traded_at = dt.datetime.fromisoformat(row["order_execution_time"])
     quantity = Decimal(row["quantity"])
@@ -136,13 +146,16 @@ def _trade(row: dict[str, str]) -> Trade:
         raise ValueError("order_execution_time is not on trade_date")
     if quantity != int(quantity) or quantity <= 0:
         raise ValueError(f"quantity {quantity}")
+    exchange = row["exchange"]
+    if row["segment"] == "FO":
+        exchange = _FUTURES.get(exchange, exchange)
     return Trade(
         row["symbol"],
         Side(row["trade_type"].upper()),
         int(quantity),
         Decimal(row["price"]),
         traded_at.replace(tzinfo=IST),
-        "-".join(row[name] for name in ("exchange", "segment", "trade_date", "trade_id")),
+        f"{exchange}-{row['trade_date']}-{row['trade_id']}",
     )
 
 
@@ -166,21 +179,27 @@ def read_tradebook(text: str) -> list[Trade]:
 
 
 def import_trades(conn: Connection, book: str, trades: Sequence[Trade]) -> Imported:
-    """Record what the broker's file says about the tickets of ``book``. A trade belongs to
-    the last ticket for its name and side that was given out before it, that day. What was
-    typed for a ticket is replaced by its trades, unless they are fewer: then the file may
-    not be complete, and nothing is recorded."""
-    query = "SELECT trade_ref FROM live.fills WHERE book = %s AND trade_ref IS NOT NULL"
-    known = {ref for (ref,) in conn.execute(query, [book])}
+    """Record what the broker says about the tickets of ``book``. A trade belongs to the last
+    ticket for its name and side that was given out before it, that day. What was typed for a
+    ticket is replaced by its trades, unless they are fewer: then nothing is recorded for it,
+    because more may be coming."""
+    query = """
+        SELECT trade_ref, EXISTS (SELECT FROM live.trades AS t WHERE t.seq = f.seq)
+          FROM live.fills AS f WHERE book = %s AND trade_ref IS NOT NULL
+    """
+    in_book: dict[str | None, bool] = dict(conn.execute(query, [book]).fetchall())
     given = conn.execute(
         "SELECT ticket_id, symbol, side, session, given_at FROM live.tickets "
         "WHERE book = %s AND session = ANY(%s) ORDER BY given_at",
         [book, list({ist_date(trade.traded_at) for trade in trades})],
     ).fetchall()
     of_ticket = defaultdict[str, list[Trade]](list)
-    no_ticket = []
+    known, no_ticket, taken_back = 0, [], []
     for trade in trades:
-        if trade.ref in known:
+        if trade.ref in in_book:
+            known += in_book[trade.ref]
+            if not in_book[trade.ref]:
+                taken_back.append(trade)
             continue
         what = (trade.symbol, trade.side, ist_date(trade.traded_at))
         mine = [
@@ -195,13 +214,15 @@ def import_trades(conn: Connection, book: str, trades: Sequence[Trade]) -> Impor
         "WHERE ticket_id = ANY(%s) AND source = 'typed'",
         [list(of_ticket)],
     ).fetchall()
+    recorded, fewer = 0, {}
     for ticket_id, found in of_ticket.items():
-        told = sum(quantity for of, _, quantity in typed if of == ticket_id)
+        rows = [(seq, quantity) for of, seq, quantity in typed if of == ticket_id]
+        told = sum(quantity for _, quantity in rows)
         if told > (traded := sum(trade.quantity for trade in found)):
-            raise ExecutionError(f"{ticket_id}: {told:,} typed, {traded:,} in the tradebook")
-    for _, seq, _ in typed:
-        take_back(conn, seq, "replaced by the tradebook")
-    for ticket_id, found in of_ticket.items():
+            fewer[ticket_id] = (told, traded)
+            continue
+        for seq, _ in rows:
+            take_back(conn, seq, "replaced by the broker's trades")
         _write(conn, book, ticket_id, found, "tradebook")
-    recorded = sum(map(len, of_ticket.values()))
-    return Imported(recorded, len(trades) - recorded - len(no_ticket), tuple(no_ticket))
+        recorded += len(found)
+    return Imported(recorded, known, tuple(no_ticket), tuple(taken_back), fewer)

@@ -4,12 +4,14 @@ clock the tests set."""
 from __future__ import annotations
 
 import datetime as dt
+import json
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import replace
 from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID
 
 import numpy as np
@@ -20,6 +22,7 @@ from bt.common.rules.models import Side
 from bt.common.settings import Settings
 from bt.common.timeutil import IST, FixedClock
 from bt.jobs import trades as job
+from bt.live.broker import Ask, Question
 from bt.live.chain import Connection, verify_chain
 from bt.live.executions import (
     ExecutionError,
@@ -33,6 +36,7 @@ from bt.live.executions import (
 from bt.live.notifier import Alert, Severity
 from bt.live.tickets import Sheet, TicketError, issue
 from tests.integration.test_signal_log import alembic, new_database
+from tests.unit.live.test_broker import TRADE
 from tests.unit.live.test_executions import HEAD
 from tests.unit.live.test_ticket_export import SALE, SHEET, SHORT
 from tests.unit.live.test_tickets import made
@@ -109,19 +113,24 @@ def positions(conn: Connection, book: str = "E1") -> dict[str, int]:
 # ---------------------------------------------------------------------------- acceptance
 
 
+def at(dsn: str, now: dt.datetime) -> str:
+    """The same database at another time."""
+    return f"{dsn.partition('?')[0]}?options=-c%20bt.now%3D{quote(now.isoformat())}"
+
+
 @pytest.fixture
 def own() -> Iterator[str]:
     """A database for one test, in which it is 16:00."""
     with new_database() as dsn:
         with_clock(dsn)
-        yield f"{dsn}?options=-c%20bt.now%3D2026-06-02T16:00:00%2B05:30"
+        yield at(dsn, clock(16))
 
 
-def run(dsn: str, *words: str) -> tuple[int, list[Alert]]:
+def run(dsn: str, *words: str, kite: Ask = lambda _: "[]") -> tuple[int, list[Alert]]:
     sent: list[Alert] = []
     settings = Settings(_env_file=None, env="test", postgres_dsn=dsn)
     now = FixedClock(clock(16, 20))
-    return job.main(words, settings, lambda alert, _: sent.append(alert), now), sent
+    return job.main(words, settings, lambda alert, _: sent.append(alert), now, kite), sent
 
 
 def test_every_ticket_has_a_result_at_the_end_of_the_day(own: str, tmp_path: Path) -> None:
@@ -159,8 +168,8 @@ def test_every_ticket_has_a_result_at_the_end_of_the_day(own: str, tmp_path: Pat
         give_out(conn, sheet)
     code, (alert,) = run(own, "day")
     assert (code, alert.severity) == (1, Severity.P2)
-    assert alert.title == f"E1: {len(wanted)} tickets of Tue 02 Jun have no result"
-    assert run(own, "import", "E1", str(book)) == (0, [])
+    assert alert.title == f"E1: tickets of Tue 02 Jun without a result: {len(wanted)}"
+    assert run(own, "import", "E1", "--file", str(book)) == (0, [])
     code, (alert,) = run(own, "day")
     waiting = [name for name, (kind, *_) in wanted.items() if kind != "done"]
     assert (code, [line.split(" ")[0] for line in alert.body.splitlines()]) == (1, waiting)
@@ -185,7 +194,7 @@ def test_every_ticket_has_a_result_at_the_end_of_the_day(own: str, tmp_path: Pat
             with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
                 conn.execute(f"DELETE FROM {log}")
     # the same file again changes nothing
-    assert run(own, "import", "E1", str(book)) == (0, [])
+    assert run(own, "import", "E1", "--file", str(book)) == (0, [])
     with psycopg.connect(own) as conn:
         assert verify_chain(conn, "live.fills").rows == len(lines) - 1
 
@@ -360,7 +369,8 @@ def test_a_trade_goes_to_the_ticket_that_was_valid_when_it_was_made(conn: Connec
     for seq in (1, 4):
         take_back(conn, seq, "belongs to another account")
     assert positions(conn) == {"M&M": -30, "INFY26JUNFUT": -400, "INFY": -13}
-    assert import_trades(conn, "E1", [*ours, others[0]]).known == 4  # and it stays that way
+    again = import_trades(conn, "E1", [*ours, others[0]])  # and it stays that way
+    assert (again.recorded, again.known, again.taken_back) == (0, 2, (ours[0], others[0]))
     assert import_trades(conn, "E2", ours[:1]).recorded == 1
 
 
@@ -374,12 +384,18 @@ def test_trades_take_the_place_of_what_was_typed(conn: Connection) -> None:
         trade("INFY26JUNFUT", SELL, 40400, clock(14, 40), "c"),
         trade("M&M", SELL, 30000, clock(9, 21), "a", "2984.55"),
     ]
-    with pytest.raises(ExecutionError, match=r"E1-20260602-1-01: 30,001 typed, 30,000 in the"):
-        import_trades(conn, "E1", part)
-    assert verify_chain(conn, "live.fills").rows == 3  # nothing of the file is recorded
+    done = import_trades(conn, "E1", part)
+    assert (done.recorded, done.known, done.no_ticket) == (1, 0, ())
+    assert done.fewer == {FIRST: (30001, 30000)}  # there it stays as it was typed
+    rows = conn.execute("SELECT ticket_id, source, quantity FROM live.trades ORDER BY seq")
+    assert rows.fetchall() == [
+        (FIRST, "typed", 20000),
+        (FIRST, "typed", 10001),
+        (SECOND, "tradebook", 40400),
+    ]
     whole = [*part, trade("M&M", SELL, 1, clock(9, 22), "b", "2984.00")]
     done = import_trades(conn, "E1", whole)
-    assert (done.recorded, done.known, done.no_ticket) == (3, 0, ())
+    assert (done.recorded, done.known, done.no_ticket, done.fewer) == (2, 1, (), {})
     status, filled, price, *_ = outcome(conn, FIRST)
     assert (status, filled) == ("done", 30001)
     assert abs(price - (30000 * D("2984.55") + D("2984")) / 30001) < D("1e-9")
@@ -437,7 +453,7 @@ def test_the_command_line(own: str, tmp_path: Path, capsys: pytest.CaptureFixtur
     code, sent = run(own, "day")
     both = f"{first}, open\n{SECOND} SELL INFY26JUNFUT: 0 of 40,400, open"
     assert (code, capsys.readouterr().out) == (1, both + "\n")
-    title = "E1: 2 tickets of Tue 02 Jun have no result"
+    title = "E1: tickets of Tue 02 Jun without a result: 2"
     assert sent == [Alert("tickets:E1", Severity.P2, title, both, "trades")]
     assert shown(0, "override", FIRST, "no buyers") == f"{first}, partial (no buyers)"
     refused = shown(1, "fill", SECOND, "40400", "1500", "16:30")
@@ -456,11 +472,11 @@ def test_the_command_line(own: str, tmp_path: Path, capsys: pytest.CaptureFixtur
         "INFY,,2026-06-02,NSE,EQ,EQ,buy,false,300,1501,73,3,2026-06-02T14:32:00",
     )
     file.write_text("\n".join((HEAD, *rows)))
-    assert shown(0, "import", "E1", str(file)) == (
-        "2 trades recorded, 0 were on record\nno ticket: BUY 300 INFY NSE-EQ-2026-06-02-73"
+    assert shown(0, "import", "E1", "--file", str(file)) == (
+        "2 trades recorded, 0 were on record\nno ticket: BUY 300 INFY NSE-2026-06-02-73"
     )
-    done = "0 trades recorded, 2 were on record, 1 adopted"
-    assert shown(0, "adopt", "E1", str(file), "from the phone") == done
+    done = "0 trades recorded, 2 were on record\nadopted: BUY 300 INFY NSE-2026-06-02-73"
+    assert shown(0, "adopt", "E1", "from the phone", "--file", str(file)) == done
     code, (alert,) = run(own, "day")
     assert (code, alert.severity) == (0, Severity.P3)
     assert alert.title == "E1: every ticket of Tue 02 Jun has a result"
@@ -470,7 +486,29 @@ def test_the_command_line(own: str, tmp_path: Path, capsys: pytest.CaptureFixtur
         f"{SECOND} SELL INFY26JUNFUT: 40,400 of 40,400 at 1,469.95, done, outside its price limits",
     ]
     capsys.readouterr()
+
+    # without a file Zerodha's program is asked; its first trade is the one of the file
+    shown(0, "fill", FIRST, "8", "2984.55", "15:29")
+    late = TRADE | {"trade_id": "74", "quantity": 7, "fill_timestamp": "2026-06-02 15:29:59"}
+    asked = []
+
+    def kite(what: Question) -> str:
+        asked.append(what)
+        return json.dumps([TRADE, late])
+
+    assert run(own, "import", "E1", kite=kite) == (0, [])
+    assert capsys.readouterr().out == (
+        f"0 trades recorded, 1 were on record\nnot recorded: {FIRST}, 8 typed but 7 traded\n"
+    )
+    late["quantity"] = 8
+    assert run(own, "import", "E1", kite=kite) == (0, [])
+    assert capsys.readouterr().out == "1 trades recorded, 1 were on record\n"
+    assert asked == ["trades"] * 2
     assert run(own, "day", "--session", "2026-06-03") == (0, [])
     assert capsys.readouterr().out == ""
     with psycopg.connect(own) as conn:
-        assert positions(conn) == {"INFY": 1300, "M&M": -30101, "INFY26JUNFUT": -40400}
+        assert positions(conn) == {"INFY": 1300, "M&M": -30109, "INFY26JUNFUT": -40400}
+    shown(0, "take-back", "5", "belongs to another account")
+    assert shown(0, "import", "E1", "--file", str(file)) == (
+        "0 trades recorded, 2 were on record\ntaken back: SELL 30,101 M&M NSE-2026-06-02-71"
+    )
