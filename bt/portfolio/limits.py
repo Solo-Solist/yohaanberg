@@ -232,7 +232,7 @@ def _table(
 
 def blocked(before: RiskReport, after: RiskReport) -> tuple[Limit, ...]:
     """Limits over their hard level after the change and not better than before it. Unless
-    this is empty, the tickets of the change must not go out."""
+    this is empty, the change must not be traded."""
     held = {(limit.name, limit.where): limit.value for limit in before.limits}
     return tuple(
         limit

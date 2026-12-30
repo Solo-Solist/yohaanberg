@@ -25,6 +25,14 @@ from bt.data.store.raw import BlobBackend
 
 Connection = psycopg.Connection[tuple[Any, ...]]
 
+# Every append-only log of the database.
+LOGS = (
+    "live.signal_log",
+    "live.paper_nav_daily",
+    "live.paper_decisions",
+    "live.ticket_sheets",
+)
+
 _ROWS = """
 SELECT seq, prev_hash, row_hash, (to_jsonb(log) - '{{seq,prev_hash,row_hash}}'::text[])::text
   FROM {} AS log WHERE seq >= %s ORDER BY seq

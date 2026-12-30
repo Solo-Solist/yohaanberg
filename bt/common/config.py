@@ -205,11 +205,21 @@ class KillLadder(ConfigModel):
         return self
 
 
+class TicketConfig(ConfigModel):
+    max_per_day: PositiveInt
+    max_price_deviation_futures: Fraction
+    crossing: Fraction
+    max_order_inr: PositiveInt
+    max_order_nav: Fraction
+    max_order_shares: PositiveInt
+
+
 class RiskConfig(ConfigModel):
     book_mode: Literal["neutral", "long_only"]
     limits: Limits
     long_only: LongOnlyLimits
     sizing: SizingConfig
+    tickets: TicketConfig
     kill_ladder: KillLadder
 
     @model_validator(mode="after")

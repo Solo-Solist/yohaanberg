@@ -21,6 +21,7 @@ from bt.common.timeutil import Clock, SystemClock, ist_date
 from bt.data.store.raw import BlobBackend, LocalBackend
 from bt.data.store.s3 import S3Backend
 from bt.live.chain import (
+    LOGS,
     Anchor,
     Connection,
     check_anchors,
@@ -30,7 +31,6 @@ from bt.live.chain import (
 )
 from bt.live.notifier import Alert, Severity, send_alert
 
-LOGS = ("live.signal_log", "live.paper_nav_daily", "live.paper_decisions")
 RETENTION = dt.timedelta(days=6 * 366)
 
 log = get_logger(__name__)
