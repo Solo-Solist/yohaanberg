@@ -281,3 +281,17 @@ def test_bad_config_fails_with_the_field(tmp_path: Path) -> None:
     (tmp_path / "indices.yaml").write_text(text.replace("NIFTY50: 50", "NIFTY50: 0"))
     with pytest.raises(ConfigError, match=r"indices.yaml: target_count.NIFTY50"):
         load_indices(tmp_path)
+
+
+def test_an_index_is_found_by_the_name_of_any_year() -> None:
+    names = {"Nifty 50", "CNX Nifty", "S&P CNX Nifty", "NIFTY 50"}
+    assert {CONFIG.code_of(name) for name in names} == {"NIFTY50"}
+    assert CONFIG.code_of("CNX 500") == "NIFTY500"
+    assert CONFIG.code_of("Nifty Bank") is None
+
+
+def test_a_name_belongs_to_one_index(tmp_path: Path) -> None:
+    text = (CONFIG_DIR / "indices.yaml").read_text()
+    (tmp_path / "indices.yaml").write_text(text.replace("[India VIX]", "[cnx nifty]"))
+    with pytest.raises(ConfigError, match=r"names of two indices: .*CNX NIFTY"):
+        load_indices(tmp_path)

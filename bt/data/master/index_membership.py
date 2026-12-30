@@ -26,9 +26,9 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from bt.common.config import ConfigModel, PositiveInt, load_yaml_model
 from bt.common.errors import BTError
@@ -44,6 +44,23 @@ class IndicesConfig(ConfigModel):
     target_count: dict[str, PositiveInt]
     default_announcement_time_ist: dt.time
     replication_tolerance_bps: Annotated[float, Field(gt=0)]
+    names: dict[str, tuple[str, ...]]
+
+    @model_validator(mode="after")
+    def _one_code_per_name(self) -> Self:
+        names = [name.upper() for names in self.names.values() for name in names]
+        twice = {name for name in names if names.count(name) > 1}
+        if twice:
+            raise ValueError(f"names of two indices: {sorted(twice)}")
+        return self
+
+    def code_of(self, name: str) -> str | None:
+        """The index behind a name of the daily file, old names included."""
+        wanted = name.upper()
+        for code, names in self.names.items():
+            if wanted in (known.upper() for known in names):
+                return code
+        return None
 
 
 def load_indices(config_dir: Path) -> IndicesConfig:
