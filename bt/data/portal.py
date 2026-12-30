@@ -2,6 +2,8 @@
 
 A strategy never reads the lake. It gets a ``PortalView`` bound to one decision time,
 and every row the view returns was known at that time: ``knowledge_ts <= decision_ts``.
+The same holds for dated facts about securities (sector, surveillance, price band) and
+for the members of an index: an end that was announced later is still open.
 Rows known later are left out, exactly as if they did not exist yet; asking for a date
 after the decision date raises ``LookaheadError``; a decision date inside the holdout
 vault of the hypothesis raises ``VaultAccessError`` until the vault is opened.
@@ -10,14 +12,15 @@ vault of the hypothesis raises ``VaultAccessError`` until the vault is opened.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
+from numpy.typing import NDArray
 from pydantic import BeforeValidator, model_validator
 
 from bt.common.calendars import TradingCalendar
@@ -27,7 +30,9 @@ from bt.common.rules.models import Status
 from bt.common.timeutil import ist_date, to_utc
 from bt.data.adjust.config import AdjustmentConfig
 from bt.data.adjust.engine import EQ_ADJUSTED_SCHEMA, Event, Mode, adjust_table
+from bt.data.master.identifiers import Attr
 from bt.data.master.index_membership import Interval
+from bt.data.master.timeline import AttrRow, Period
 from bt.data.store.release import LakeReader
 
 Adjusted = Literal["none", "split", "total_return"]
@@ -117,6 +122,12 @@ def knowledge_times(table: pa.Table, config: PortalConfig) -> pa.Array:
     return pc.coalesce(published, default)
 
 
+def _codes(table: pa.Table, column: str) -> tuple[list[str], NDArray[np.int64]]:
+    """The different values of a text column, and for each row the number of its own."""
+    encoded = table.column(column).combine_chunks().dictionary_encode()
+    return encoded.dictionary.to_pylist(), np.asarray(encoded.indices, dtype=np.int64)
+
+
 def _with_knowledge(table: pa.Table, config: PortalConfig) -> pa.Table:
     return table.append_column(KNOWLEDGE, knowledge_times(table, config))
 
@@ -134,12 +145,14 @@ class DataPortal:
         snapshot: str,
         events: Sequence[Event] = (),
         memberships: Mapping[str, Sequence[Interval]] | None = None,
-        fo_eod: pa.Table | None = None,
+        daily: Mapping[str, pa.Table] | None = None,
+        facts: Iterable[AttrRow] = (),
         vault: VaultWindow | None = None,
         vault_open: bool = False,
     ) -> None:
         self._eq = _with_knowledge(eq_eod, config)
-        self._fo = None if fo_eod is None else _with_knowledge(fo_eod, config)
+        self._daily = {name: _with_knowledge(t, config) for name, t in (daily or {}).items()}
+        self._facts = tuple(facts)
         self._calendar = calendar
         self._adjustment = adjustment
         self._snapshot = snapshot
@@ -161,20 +174,26 @@ class DataPortal:
         end: dt.date | None = None,
         events: Sequence[Event] = (),
         memberships: Mapping[str, Sequence[Interval]] | None = None,
-        with_fo: bool = False,
+        daily: Iterable[str] = (),
+        facts: Iterable[AttrRow] = (),
+        security_ids: Collection[int] | None = None,
         vault: VaultWindow | None = None,
         vault_open: bool = False,
     ) -> DataPortal:
+        """``daily`` names further daily tables to hold. ``security_ids``: hold the prices of
+        these only."""
         release = reader.release(release_id)
+        wanted = None if security_ids is None else pc.field("security_id").isin([*security_ids])
         return cls(
-            eq_eod=reader.load("eq_eod", release_id, start=start, end=end),
-            fo_eod=reader.load("fo_eod", release_id, start=start, end=end) if with_fo else None,
+            eq_eod=reader.load("eq_eod", release_id, start=start, end=end, where=wanted),
+            daily={name: reader.load(name, release_id, start=start, end=end) for name in daily},
             calendar=calendar,
             config=config,
             adjustment=adjustment,
             snapshot=f"release-{release_id:08d}:{release.manifest_sha256[:16]}",
             events=events,
             memberships=memberships,
+            facts=facts,
             vault=vault,
             vault_open=vault_open,
         )
@@ -220,29 +239,24 @@ class DataPortal:
     def _primary(self, rows: pa.Table) -> pa.Table:
         """One row per security and date: the configured price series, first exchange
         in the configured priority."""
-        exchange_rank = {name: i for i, name in enumerate(self._adjustment.exchange_priority)}
-        allowed = self._adjustment.price_series
-        best: dict[tuple[dt.date, int], tuple[tuple[int, int], int]] = {}
-        columns = zip(
-            rows.column("trade_date").to_pylist(),
-            rows.column("security_id").to_pylist(),
-            rows.column("exchange").to_pylist(),
-            rows.column("series").to_pylist(),
-            strict=True,
-        )
-        for i, (day, security_id, exchange, series) in enumerate(columns):
-            listed = allowed.get(exchange)
-            if listed is not None and series not in listed:
-                continue
-            rank = (
-                exchange_rank.get(exchange, len(exchange_rank)),
-                listed.index(series) if listed is not None else 0,
-            )
-            key = (day, security_id)
-            if key not in best or rank < best[key][0]:
-                best[key] = (rank, i)
-        keep = sorted(i for _, i in best.values())
-        return rows.take(pa.array(keep, type=pa.int64()))
+        exchanges, exchange = _codes(rows, "exchange")
+        listed, series = _codes(rows, "series")
+        priority = self._adjustment.exchange_priority
+        rank = np.zeros((len(exchanges), len(listed)), dtype=np.int64)
+        for i, name in enumerate(exchanges):
+            first = priority.index(name) if name in priority else len(priority)
+            order = self._adjustment.price_series.get(name)
+            for j, one in enumerate(listed):
+                place = 0 if order is None else order.index(one) if one in order else None
+                rank[i, j] = -1 if place is None else first * 1000 + place
+        ranks = rank[exchange, series]
+        days = rows.column("trade_date").to_numpy()
+        ids = rows.column("security_id").to_numpy()
+        best = np.lexsort((ranks, ids, days))
+        best = best[ranks[best] >= 0]
+        new = np.ones(len(best), dtype=bool)
+        new[1:] = (days[best[1:]] != days[best[:-1]]) | (ids[best[1:]] != ids[best[:-1]])
+        return rows.take(pa.array(np.sort(best[new])))
 
 
 class PortalView:
@@ -255,6 +269,18 @@ class PortalView:
 
     def snapshot_id(self) -> str:
         return self._portal._snapshot
+
+    def sessions(self) -> tuple[dt.date, ...]:
+        """From the first day with a price to the decision date."""
+        first = pc.min(self._portal._eq.column("trade_date")).as_py()
+        if first is None or first > self.session:
+            return ()
+        return self._portal._calendar.sessions_in_range(first, self.session)
+
+    @property
+    def following(self) -> dt.date:
+        """The session after the decision date: the first one a decision can trade in."""
+        return self._portal._calendar.next_session(self.session)
 
     def bars(
         self,
@@ -305,33 +331,63 @@ class PortalView:
             raise ValueError(f"unknown fields {unknown}; available: {available}")
         return table.select([*_KEY, *fields]).replace_schema_metadata(None)
 
-    def universe(self, name: str) -> list[int]:
-        """Members of index ``name`` on the decision date, as announced by then.
+    def daily(self, dataset: str, lookback: int) -> pa.Table:
+        """The rows of another daily table over the last ``lookback`` sessions."""
+        portal = self._portal
+        table = portal._daily.get(dataset)
+        if table is None:
+            raise DataNotAvailable(f"no {dataset} table was loaded into the portal")
+        first = portal._calendar.shift(self.session, 1 - lookback)
+        portal.check_vault(first, self.session)
+        rows = portal._select(table, self.decision_ts, first, self.session)
+        return rows.select([n for n in rows.schema.names if n not in (*_PROVENANCE, KNOWLEDGE)])
 
-        An entry announced after the decision time is not seen yet, and an exit announced
-        after it has not happened yet: the security still counts as a member.
+    def facts(self, attr: Attr) -> list[AttrRow]:
+        """What was known of ``attr`` for each security, up to the next session. An end has
+        no time of its own on record: one at the next session counts as known, a later one
+        as not known."""
+        known = []
+        for row in self._portal._facts:
+            if row.attr != attr or to_utc(row.published_at) > self.decision_ts:
+                continue
+            start, end = row.period.start, row.period.end
+            if start > self.following:
+                continue
+            if end is not None and end > self.following:
+                row = replace(row, period=Period(start))
+            known.append(row)
+        return known
+
+    def members(self, name: str) -> list[Interval]:
+        """The history of index ``name``, dummies included, as announced by then.
+
+        An entry announced after the decision time is not there yet, and an exit announced
+        after it has not happened yet.
         """
         intervals = self._portal._memberships.get(name)
         if intervals is None:
             raise DataNotAvailable(f"no membership history loaded for {name!r}")
-        return sorted({i.security_id for i in intervals if not i.is_dummy and self._member(i)})
+        known = []
+        for one in intervals:
+            if one.announced_at is not None and to_utc(one.announced_at) > self.decision_ts:
+                continue
+            leaves = one.exit_announced_at
+            if leaves is not None and to_utc(leaves) > self.decision_ts:
+                one = replace(one, end=None, exit_announced_at=None)
+            known.append(one)
+        return known
 
-    def _member(self, interval: Interval) -> bool:
-        if interval.start > self.session:
-            return False
-        if interval.announced_at is not None and to_utc(interval.announced_at) > self.decision_ts:
-            return False
-        if interval.end is None or self.session < interval.end:
-            return True
-        exit_at = interval.exit_announced_at
-        return exit_at is not None and to_utc(exit_at) > self.decision_ts
+    def universe(self, name: str) -> list[int]:
+        """Members of index ``name`` on the decision date, as announced by then."""
+        members = (i for i in self.members(name) if not i.is_dummy and i.covers(self.session))
+        return sorted({i.security_id for i in members})
 
     def option_chain(self, underlying: str, expiry: dt.date | None = None) -> pa.Table:
         """Option rows of ``underlying`` on the latest session known at the decision time."""
         portal = self._portal
-        if portal._fo is None:
+        fo = portal._daily.get("fo_eod")
+        if fo is None:
             raise DataNotAvailable("no fo_eod table was loaded into the portal")
-        fo = portal._fo
         mask = pc.and_(
             pc.equal(fo.column("underlying_symbol"), underlying),
             pc.starts_with(fo.column("instrument_type"), "OPT"),

@@ -485,8 +485,10 @@ class LakeReader:
         columns: Sequence[str] | None = None,
         date_column: str | None = "trade_date",
         sort_by: Iterable[str] = (),
+        where: pc.Expression | None = None,
     ) -> pa.Table:
-        """Rows of ``dataset`` in the release, with ``start <= date <= end``.
+        """Rows of ``dataset`` in the release, with ``start <= date <= end``, and only those
+        that fit ``where``.
 
         Files are read in manifest order; ``sort_by`` gives a stable order across them.
         """
@@ -494,7 +496,13 @@ class LakeReader:
         if not files:
             raise ReleaseError(f"release {release_id} has no dataset {dataset!r}")
         return self.read_files(
-            files, start=start, end=end, columns=columns, date_column=date_column, sort_by=sort_by
+            files,
+            start=start,
+            end=end,
+            columns=columns,
+            date_column=date_column,
+            sort_by=sort_by,
+            where=where,
         )
 
     def read_files(
@@ -506,6 +514,7 @@ class LakeReader:
         columns: Sequence[str] | None = None,
         date_column: str | None = "trade_date",
         sort_by: Iterable[str] = (),
+        where: pc.Expression | None = None,
     ) -> pa.Table:
         """The rows of ``files`` (of one dataset), each file checked against its hash."""
         if not files:
@@ -518,7 +527,7 @@ class LakeReader:
         for file in files:
             if ranged and not file.overlaps(start, end):
                 continue
-            table = pq.read_table(self._check(file), columns=wanted)
+            table = pq.read_table(self._check(file), columns=wanted, filters=where)
             if ranged:
                 dates = table.column(str(date_column))
                 mask = pc.true_unless_null(dates)

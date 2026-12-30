@@ -16,10 +16,13 @@ from bt.common.timeutil import IST, to_utc
 from bt.data.adjust.config import AdjustmentConfig, load_adjustment
 from bt.data.adjust.engine import Event
 from bt.data.corpactions.subject import CaType
+from bt.data.master.identifiers import Attr
 from bt.data.master.index_membership import Interval
+from bt.data.master.timeline import AttrRow, Period
 from bt.data.portal import DataPortal, PortalConfig, VaultWindow, load_portal
+from bt.data.store.canonical import EQ_SIZE_SCHEMA
 from tests.conftest import CONFIG_DIR
-from tests.unit.adjust.adjust_fixtures import event
+from tests.unit.adjust.adjust_fixtures import INGESTED, event
 from tests.unit.quality.dq_fixtures import eq_row, eq_table, fo_row, fo_table
 
 D = Decimal
@@ -140,6 +143,95 @@ def fo_rows(calendar: TradingCalendar) -> list[dict[str, Any]]:
     return rows
 
 
+def size_rows(calendar: TradingCalendar, seed: int = 5) -> list[dict[str, Any]]:
+    """Number of shares of each security, every eleventh row two sessions late."""
+    rng = random.Random(seed)
+    rows = []
+    for security_id in SECURITIES:
+        for n, day in enumerate(calendar.sessions_in_range(START, END)):
+            late = (n + security_id) % 11 == 0
+            rows.append(
+                {
+                    "trade_date": day,
+                    "exchange": "NSE",
+                    "security_id": security_id,
+                    "face_value": D(10),
+                    "shares": rng.randrange(1_000_000, 9_000_000),
+                    "mcap_inr": D(1),
+                    "upper_band_hit": None,
+                    "lower_band_hit": None,
+                    "source_doc_id": None,
+                    "published_at": at(calendar.shift(day, 2), dt.time(10)) if late else None,
+                    "ingested_at": INGESTED,
+                }
+            )
+    return rows
+
+
+def size_table(rows: list[dict[str, Any]]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=EQ_SIZE_SCHEMA)
+
+
+def fact(
+    security_id: int,
+    value: str,
+    start: dt.date,
+    end: dt.date | None = None,
+    *,
+    told: dt.datetime,
+    attr: Attr = Attr.SECTOR,
+) -> AttrRow:
+    return AttrRow(security_id, attr, value, Period(start, end), to_utc(told))
+
+
+def facts(calendar: TradingCalendar) -> list[AttrRow]:
+    """Each security changes its sector every 60 sessions, told on the evening before; for
+    the even ones it is told a week too late."""
+    sessions = calendar.sessions_in_range(START, END)
+    out = []
+    for security_id in SECURITIES:
+        starts = [START, *sessions[security_id * 7 :: 60]]
+        for n, start in enumerate(starts):
+            shift = 5 if n and security_id % 2 == 0 else -1
+            out.append(
+                fact(
+                    security_id,
+                    f"sector {n}",
+                    start,
+                    starts[n + 1] if n + 1 < len(starts) else None,
+                    told=at(calendar.shift(start, shift)),
+                )
+            )
+    return out
+
+
+def poison_sizes(rows: list[dict[str, Any]], decision: dt.datetime, rng: random.Random) -> pa.Table:
+    return size_table(
+        [
+            dict(row, shares=rng.randrange(1, 100)) if known_at(row) > to_utc(decision) else row
+            for row in rows
+        ]
+    )
+
+
+def poison_facts(
+    items: list[AttrRow], decision: dt.datetime, following: dt.date, rng: random.Random
+) -> list[AttrRow]:
+    """A fact told later gets another value and start, and an end after the next session
+    another day after it."""
+    out = []
+    for item in items:
+        start, end = item.period.start, item.period.end
+        if to_utc(item.published_at) > to_utc(decision):
+            start -= dt.timedelta(days=rng.randrange(0, 90))
+            item = replace(item, value=f"poison {rng.random()}", period=Period(start))
+        elif end is not None and end > following:
+            later = following + dt.timedelta(days=rng.randrange(1, 90))
+            item = replace(item, period=Period(start, later))
+        out.append(item)
+    return out
+
+
 def make_portal(
     calendar: TradingCalendar,
     rows: list[dict[str, Any]],
@@ -147,6 +239,8 @@ def make_portal(
     corporate_actions: list[Event] | None = None,
     members: dict[str, list[Interval]] | None = None,
     fo: list[dict[str, Any]] | None = None,
+    sizes: pa.Table | None = None,
+    dated: list[AttrRow] | None = None,
     vault: VaultWindow | None = None,
     vault_open: bool = False,
     config: PortalConfig = PORTAL,
@@ -159,7 +253,12 @@ def make_portal(
         snapshot="test-snapshot",
         events=events() if corporate_actions is None else corporate_actions,
         memberships=memberships() if members is None else members,
-        fo_eod=None if fo is None else fo_table(fo),
+        daily={
+            name: table
+            for name, table in (("fo_eod", fo and fo_table(fo)), ("eq_size", sizes))
+            if table is not None
+        },
+        facts=dated or (),
         vault=vault,
         vault_open=vault_open,
     )

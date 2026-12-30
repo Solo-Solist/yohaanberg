@@ -337,6 +337,15 @@ def rolling_top_mean(values: FloatArray, window: int, top: int, min_obs: int) ->
     return _in_blocks(values, window, reduce)[0]
 
 
+def rolling_median(values: FloatArray, window: int, min_obs: int) -> FloatArray:
+    def reduce(block: FloatArray) -> tuple[FloatArray, ...]:
+        median, count = _median(block)
+        median[count < max(min_obs, 1)] = np.nan
+        return (median,)
+
+    return _in_blocks(values, window, reduce)[0]
+
+
 def rolling_median_mad(
     values: FloatArray, window: int, min_obs: int
 ) -> tuple[FloatArray, FloatArray]:

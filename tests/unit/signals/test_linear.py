@@ -689,12 +689,18 @@ def test_short_histories(world: World) -> None:
     assert "OTH_ZERO" not in got.factors
     assert "OTH_ZERO" not in got.weights
     assert len(got.ridge.coefficients) == len(MARKET) - 1
-    # too few months in common for the covariance
+    # Two factors with too few months in common for the covariance: the one with the shorter
+    # history waits. A new factor with a gap must not stop the refit of all the others.
     ic = world.history.ic.copy()
-    ic[::2, 0] = NAN
-    ic[1::2, 1] = NAN
-    with pytest.raises(ValueError, match="needed for the covariance"):
-        linear.fit_linear(replace(world.history, ic=ic), samples, CATALOGUE, CONFIG, as_of=as_of)
+    ic[: len(ic) - CONFIG.min_months, 0] = NAN
+    ic[-3, 1] = NAN
+    got = linear.fit_linear(replace(world.history, ic=ic), samples, CATALOGUE, CONFIG, as_of=as_of)
+    assert got.excluded == (world.history.factors[0],)
+    assert got.covariance_months == len(ic) - 1
+    assert (np.isfinite(ic).sum(axis=0) >= CONFIG.min_months).all()
+    ic[-3, 1] = 0.01
+    got = linear.fit_linear(replace(world.history, ic=ic), samples, CATALOGUE, CONFIG, as_of=as_of)
+    assert (got.excluded, got.covariance_months) == ((), CONFIG.min_months)
     with pytest.raises(ValueError, match="no factor has"):
         linear.fit_linear(
             world.history, world.samples(300), CATALOGUE, CONFIG, as_of=world.sessions[300]
