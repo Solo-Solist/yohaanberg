@@ -343,6 +343,8 @@ class RawStore:
 
         existing = self._catalog.find(source, digest)
         if existing is not None:
+            if not self._backend.exists(existing.storage_key):  # lost with a disk
+                self._write(existing, content)
             self._catalog.log_fetch(
                 FetchLogEntry(
                     source=source,
@@ -374,14 +376,7 @@ class RawStore:
             published_at=published_at,
             storage_key=key,
         )
-        if not self._backend.write_new(key, content) and (
-            sha256_hex(self._backend.read(key)) != digest
-        ):
-            # A blob without a catalog record: an earlier run died between the two writes.
-            # Same bytes means the write already happened; anything else is corruption.
-            raise RawIntegrityError(f"{key} exists with different content")
-        meta_key = key.removesuffix(f".{ext}") + ".meta.json"
-        self._backend.write_new(meta_key, canonical_json(document.to_meta()))
+        self._write(document, content)
         registered = self._catalog.register(document)
         self._catalog.log_fetch(
             FetchLogEntry(
@@ -396,6 +391,17 @@ class RawStore:
             )
         )
         return PutResult(registered, deduplicated=False)
+
+    def _write(self, document: RawDocument, content: bytes) -> None:
+        key = document.storage_key
+        if not self._backend.write_new(key, content) and (
+            sha256_hex(self._backend.read(key)) != document.sha256
+        ):
+            # A blob without a catalog record: an earlier run died between the two writes.
+            # Same bytes means the write already happened; anything else is corruption.
+            raise RawIntegrityError(f"{key} exists with different content")
+        meta_key = key.removesuffix(f".{document.ext}") + ".meta.json"
+        self._backend.write_new(meta_key, canonical_json(document.to_meta()))
 
     def record_miss(
         self,
@@ -427,7 +433,9 @@ class RawStore:
         return self._catalog.find(source, sha256)
 
     def find_by_date(self, source: str, business_date: dt.date) -> list[RawDocument]:
-        return self._catalog.find_by_date(source, business_date)
+        """Without those whose bytes were lost with a disk: they have to be fetched again."""
+        found = self._catalog.find_by_date(source, business_date)
+        return [document for document in found if self._backend.exists(document.storage_key)]
 
     def read(self, document: RawDocument) -> bytes:
         """The document's bytes, verified against its sha256 on every read."""

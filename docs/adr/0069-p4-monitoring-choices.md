@@ -21,7 +21,8 @@
 | Chain of the logs broken | P1 for each log | heads of the logs | `test_signal_log.py` |
 | IC of a factor, 60 days | P3, a line in the message of the evening; another rule, see 7 | signal run | `test_review.py`, `test_signals.py` |
 | LLM cost, cache, escalation; lag of documents | with the text layer (P5) | | |
-| Last WAL push | with the backup (P4-15) | | |
+| Last WAL push older than ten minutes | P1 (ADR 0070) | Prometheus | `rules_test.yml` |
+| not in the spec | P1: the copy of the night does not come back as it was | check of the copy | `test_backup.py` |
 | Disk below 25%, below 10% | P2, P1 | Prometheus | `rules_test.yml` |
 | Flow late by 15 minutes | each job has its own `late` (P1), the rest is a P2 | schedule | `test_schedule.py` |
 | not in the spec | P1: the API, the database or the schedule does not answer. P2: Redis, Telegram | Prometheus | `rules_test.yml` |

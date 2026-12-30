@@ -970,6 +970,27 @@ def test_a_break_in_the_last_step_leaves_nothing_behind(
     assert started.query(f"{twice} HAVING count(*) > 1") == []
 
 
+def test_after_a_machine_was_lost(started: Desk) -> None:
+    """The database comes back as it was in the last second, the files as they were a minute
+    earlier (ADR 0070): here the run came in between."""
+    folders = (started.settings.lake_root, started.settings.raw_root)
+    for folder in folders:
+        shutil.copytree(folder, folder.with_suffix(".old"))
+    started.publish(TUE, WED)
+    assert started.run(TUE) == 0
+    for folder in folders:
+        shutil.rmtree(folder)
+        folder.with_suffix(".old").rename(folder)
+    assert started.run(TUE) == 0
+    started.publish(WED, THU)
+    assert started.run(WED) == 0
+    assert started.closes("SHAREA") == {MON: 100, TUE: 101, WED: 102}
+    release = latest_release(started.settings.lake_root)
+    assert release is not None
+    assert (release.release_id, release.parent_id) == (4, 3)
+    assert LakeReader(started.settings.lake_root).verify(4) == len(release.files)
+
+
 def test_an_unexpected_error_keeps_nothing_but_the_files(
     started: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:

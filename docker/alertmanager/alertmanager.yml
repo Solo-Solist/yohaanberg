@@ -10,9 +10,9 @@ route:
       repeat_interval: 24h
 
 inhibit_rules:
-  # Without the database nobody knows when the schedule was last alive.
+  # Without the database nobody knows when the schedule was last alive and when it was copied.
   - source_matchers: [alertname="BtDependencyDown", dependency="postgres"]
-    target_matchers: [alertname="BtScheduleSilent"]
+    target_matchers: [alertname=~"BtScheduleSilent|BtBackupSilent"]
 
 receivers:
   - name: bt-notifier

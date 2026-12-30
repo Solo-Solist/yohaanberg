@@ -5,7 +5,7 @@
 
 ## Decisions
 
-1. **No Prefect (deviation from README R2).** A trading day here is thirteen lines, and each of them is a command that the trader can type as well. Prefect would put a server, a database and a worker between the clock and these commands, all of which have to run before a ticket appears, and a whole day could not be tried out in a minute. The jobs also have to run where the Kite CLI is, which at first is the trader's own computer. So one small program starts them (`python -m bt.jobs.schedule`) and writes down what became of them (`ops.job_run`). The way back is short: a flow that starts the same commands and reads the same exit codes. The services of the profile `batch` stay, unused.
+1. **No Prefect (deviation from README R2).** A trading day here is fourteen lines, and each of them is a command that the trader can type as well. Prefect would put a server, a database and a worker between the clock and these commands, all of which have to run before a ticket appears, and a whole day could not be tried out in a minute. The jobs also have to run where the Kite CLI is, which at first is the trader's own computer. So one small program starts them (`python -m bt.jobs.schedule`) and writes down what became of them (`ops.job_run`). The way back is short: a flow that starts the same commands and reads the same exit codes. The services of the profile `batch` stay, unused.
 2. **A job says how it went by its exit code.** 0: done. 1: something is wrong, and the job has sent the message itself. 3: something is not there yet, start me again. Anything else: it broke off, or a message of it did not go out (ADR 0069). No decision hangs on a text; what a job said last is only shown.
 3. **One job after another, in the order of the file,** each in a process of its own with a time limit. The comparison is always there before the value of the day, the files before the targets. Nothing long starts while the market is open, because it would hold up the watch.
 4. **What waits or broke off is tried again** every few minutes until it is of no more use: a decision has to be on record before 09:00, a comparison before the open is worth nothing after it.
@@ -24,7 +24,7 @@ The timetable of the spec (11 s4.1) and where each line is:
 
 | Spec | Here |
 |---|---|
-| 05:30 preflight | `preflight`, with the containers as the monitoring sees them (ADR 0069). The age of the last WAL push comes with the backup (P4-15). A clock that is slow is found by the watch |
+| 05:30 preflight | `preflight`, with the containers as the monitoring sees them (ADR 0069). Before it `backup` at 05:20 checks the copy of the night (ADR 0070). A clock that is slow is found by the watch |
 | 06:00 instruments | new names come with the bhavcopy of the evening (ADR 0066, part 2) |
 | 07:00 documents, 07:30 overnight text, 20:30 report, 21:00 LLM batch | the text layer (P5) |
 | 08:00 login, P1 every five minutes from 08:40 | the comparison from 08:20 on finds out; P1 at 08:40, 08:45 and so on until 09:10 |
@@ -38,8 +38,8 @@ The timetable of the spec (11 s4.1) and where each line is:
 | 19:45 signals | as soon as the prices are in, from 19:00 on; at 22:30 in any case, so that the message says what is missing |
 | 22:00 history | by hand: `evening --from DATE` |
 | 23:00 old sessions of the login | there are none (ADR 0067) |
-| 23:30 backup | `anchor_logs`; the backup itself comes with the server (P4-15) |
-| Saturday 10:00 | with P4-15 and P5 |
+| 23:30 backup | `anchor_logs`; the backup at 02:00 is made by a container of its own (ADR 0070) |
+| Saturday 10:00 | the copy is read back every night (ADR 0070); the rest with P5 |
 
 ## Not met
 

@@ -22,6 +22,7 @@ from bt.common.logging import configure_logging, get_logger
 from bt.common.metrics import DEP_LATENCY, DEP_UP, DISK_FREE, HEARTBEAT, git_sha, set_build_info
 from bt.common.settings import Settings, get_settings
 from bt.common.timeutil import SystemClock, format_ist
+from bt.jobs.backup import LAST_CHANGE
 from bt.live.schedule import LAST_SIGN
 from bt.terminal.app import create_terminal
 from bt.terminal.views import room
@@ -71,6 +72,9 @@ def postgres_check(settings: Settings) -> DepCheck:
             await cur.execute(LAST_SIGN)
             last = await cur.fetchone()
             HEARTBEAT.labels(name="schedule").set(last[0].timestamp() if last else 0)
+            await cur.execute(LAST_CHANGE)
+            last = await cur.fetchone()
+            HEARTBEAT.labels(name="backup").set(last[0].timestamp() if last else 0)
         missing = sorted(REQUIRED_EXTENSIONS - present)
         if missing:
             return DepStatus(status="down", detail=f"missing extensions: {', '.join(missing)}")

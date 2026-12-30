@@ -22,6 +22,7 @@ from bt.common.numbers import grouped, percent
 from bt.common.settings import Settings
 from bt.common.timeutil import ist_date, ist_datetime, to_ist
 from bt.jobs.alarms import Desk
+from bt.jobs.backup import last_copy, last_night
 from bt.jobs.signals import KINDS
 from bt.live import nav, plans, schedule
 from bt.live.alarms import STEPS, STOPS, Do
@@ -42,6 +43,7 @@ from bt.terminal.text import InputError
 Query = Mapping[str, str]
 PLANNED = dt.time(21)  # by then the evening run has the targets of the next session
 NIGHT = dt.time(23, 50)  # and by then the heads of the logs are stored
+COPYING = dt.timedelta(minutes=30)  # what the copy of the night may take
 ROOM = 0.25  # of a disk that should be free (spec 11 s4.1)
 AHEAD = dt.timedelta(days=30)
 STOP: Mapping[str, Do] = {  # what each level asks for
@@ -536,7 +538,31 @@ def _ran(at: Context) -> Sequence[Check]:
             text.day(dt.date.fromisoformat(oldest)) if oldest else never,
             "python -m bt.jobs.anchor_logs, every night",
         ),
+        _copied(at),
     )
+
+
+def _copied(at: Context) -> Check:
+    copy, name = last_copy(at.conn), "Copy of the night"
+    advice = "docker compose logs backup; docs/recovery.md"
+    if copy is None:
+        return Check(name, False, "never", advice)
+    when = _when(copy.started_at)
+    if copy.problem or copy.started_at < last_night(at.now - COPYING):
+        return Check(
+            name, False, f"{when}{': ' if copy.problem else ''}{copy.problem or ''}", advice
+        )
+    if copy.bytes is None:
+        return Check(name, None, f"{when}, not complete yet", advice)
+    size = f"{when}, {grouped(round(copy.bytes / 1e6))} MB"
+    if copy.same_disk:
+        return Check(
+            name,
+            None,
+            f"{size}, on the disk of the database",
+            "BT_BACKUP_DIR: a folder on another disk, or both are lost with this one",
+        )
+    return Check(name, True, size, advice)
 
 
 def _at_the_broker(at: Context) -> Sequence[Check]:

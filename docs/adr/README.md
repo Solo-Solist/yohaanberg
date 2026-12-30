@@ -74,3 +74,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0067](0067-p4-login-and-api-choices.md) | P4 live choices (login and API) | Accepted |
 | [0068](0068-p4-schedule-choices.md) | P4 live choices (the schedule) | Accepted |
 | [0069](0069-p4-monitoring-choices.md) | P4 live choices (monitoring) | Accepted |
+| [0070](0070-p4-backup-choices.md) | P4 live choices (backups) | Accepted |

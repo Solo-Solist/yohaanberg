@@ -41,6 +41,15 @@ groups:
           summary: The schedule does not run
           description: It gave no sign of life for more than five minutes. No job starts and nothing watches the book.
           action: Look at the book in Kite yourself. Then `docker compose restart schedule`, or start `python -m bt.jobs.schedule` again.
+      - alert: BtBackupSilent
+        expr: time() - bt_heartbeat_timestamp_seconds{name="backup"} > 600
+        for: 1m
+        labels:
+          severity: P1
+        annotations:
+          summary: The database is not copied
+          description: What was written in the last ten minutes is only on its own disk.
+          action: "`docker compose logs wal` says why. What to do: docs/recovery.md."
       - alert: BtDiskLow
         expr: min without (folder) (bt_disk_free_ratio) < 0.25 and min without (folder) (bt_disk_free_ratio) >= 0.10
         for: 10m

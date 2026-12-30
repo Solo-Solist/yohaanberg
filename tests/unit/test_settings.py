@@ -38,6 +38,14 @@ def test_the_api_answers_to_this_machine_unless_told_otherwise() -> None:
     assert settings.login_key is None
 
 
+def test_the_copy_of_the_night_is_looked_for_where_docker_publishes_it() -> None:
+    """At the port of the database itself the check would always be content."""
+    settings = Settings(_env_file=None, _secrets_dir=None)  # type: ignore[call-arg]
+    host, _, port = settings.backup_host.rpartition(":")
+    assert host == "127.0.0.1"
+    assert f"${{BT_RESTORED_PORT:-{port}}}:5432" in (REPO / "docker-compose.yml").read_text()
+
+
 def test_the_address_of_the_sign_of_life() -> None:
     def read(address: str) -> Settings:
         return Settings(_env_file=None, _secrets_dir=None, alive_url=address)  # type: ignore[call-arg]

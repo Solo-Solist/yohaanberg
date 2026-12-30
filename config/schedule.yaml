@@ -17,6 +17,14 @@
 #   help     what to do when it is not done
 
 jobs:
+  # docker/backup/backup.sh makes it at 02:00, or as soon as the computer is on. No `late`: the
+  # copies of the nights before and every change since then are there.
+  - name: Check of the copy
+    run: backup
+    at: "05:20"
+    until: "09:00"
+    help: "`docker compose logs backup wal` says why. What to do: docs/recovery.md."
+
   - name: Check before the day
     run: preflight
     at: "05:30"

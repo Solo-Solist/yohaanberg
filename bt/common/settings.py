@@ -34,6 +34,8 @@ COMPOSE_ONLY_VARS: frozenset[str] = frozenset(
         "BT_BIND_ADDR",
         "BT_HTTP_PORT",
         "BT_POSTGRES_PORT",
+        "BT_BACKUP_DIR",
+        "BT_RESTORED_PORT",
         "BT_PREFECT_PORT",
         "BT_MLFLOW_PORT",
         "BT_IMAGE_TAG",
@@ -94,6 +96,9 @@ class Settings(BaseSettings):
     anchor_s3_bucket: str | None = None
 
     postgres_dsn: PostgresDsn | None = None
+    # The server into which the copy of the night is read back (P4-15), as docker compose
+    # publishes it.
+    backup_host: str = Field(default="127.0.0.1:5433", pattern=r"^[\w.-]+:\d+$")
     redis_url: RedisDsn | None = None
 
     # Trial registry (P2-08): the MLflow tracking server and the id logged as the

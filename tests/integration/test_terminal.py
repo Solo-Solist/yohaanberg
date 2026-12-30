@@ -39,6 +39,7 @@ from bt.terminal.forms import FORMS
 from bt.terminal.views import VIEWS
 from tests.conftest import CONFIG_DIR
 from tests.integration.test_alarms import HIGHER, MONDAY, TOP, Market, alarms, begin, past
+from tests.integration.test_backup import began, copied
 from tests.integration.test_executions import (
     FIRST,
     SECOND,
@@ -1012,6 +1013,7 @@ def test_what_ran_and_what_did_not(shared: str, tmp_path: Path) -> None:
 def test_the_jobs_of_the_day(own: str) -> None:
     kite = begin(own)
     runs = {
+        "Check of the copy": Run(1, clock(5, 20), clock(5, 20), 0, "all rows are in it"),
         "Check before the day": Run(1, clock(5, 30), clock(5, 31), 0, "all is well"),
         "Lists of the morning": Run(3, clock(8, 22), clock(8, 23), WAIT, "not there yet"),
         "Comparison before the open, E1": Run(5, clock(8, 40), clock(8, 40), WAIT, "log in"),
@@ -1028,7 +1030,8 @@ def test_the_jobs_of_the_day(own: str) -> None:
             if step.name in runs:
                 schedule.save(conn, replace(step, run=runs[step.name]))
         shown = [step.name for step in schedule.steps(conn, CONFIG_DIR, SESSION)]
-    assert look(clock(8, 44))[:5] == [
+    assert look(clock(8, 44))[:6] == [
+        ["05:20", "Check of the copy", "done", "05:20 all rows are in it"],
         ["05:30", "Check before the day", "done", "05:31 all is well"],
         ["08:10", "Lists of the morning", "now", "08:23 not there yet"],
         ["08:20", "Comparison before the open, E1", "look at it", "08:40 log in"],
@@ -1036,9 +1039,9 @@ def test_the_jobs_of_the_day(own: str) -> None:
         ["09:16", "Watch, E1", "later", ""],
     ]
     assert [row[1] for row in look(clock(8, 44))] == shown
-    assert look(clock(16))[4] == ["09:16", "Watch, E1", "look at it", "it never started"]
+    assert look(clock(16))[5] == ["09:16", "Watch, E1", "look at it", "it never started"]
     here = Terminal(own, kite, clock(8, 44)).client.get("/api/v1/books/E1/HLTH").json()
-    assert here["jobs"][3] == {
+    assert here["jobs"][4] == {
         "time": "08:30:00", "name": "Targets of the morning", "state": "now",
         "result": "started at 08:43",
     }  # fmt: skip
@@ -1074,6 +1077,25 @@ def test_what_the_machine_needs(own: str, monkeypatch: pytest.MonkeyPatch, tmp_p
         schedule.alive(conn, clock(11))
     assert look("Schedule", clock(11, 4, 59)) == ["good", "Tue 2 Jun 11:00"]
     assert look("Schedule", clock(11, 5)) == ["look at it", "Tue 2 Jun 11:00"]
+
+
+def test_the_copy_of_the_night(own: str) -> None:
+    """It begins at 02:00 and may take half an hour."""
+    kite = begin(own)
+
+    def look(*time: int) -> list[str]:
+        return Terminal(own, kite, clock(*time)).open("/E1/HLTH").row("Copy of the night")[1:3]
+
+    assert look(9) == ["look at it", "never"]
+    copied(own, clock(2, day=MONDAY))
+    assert look(2, 29) == ["good", "Mon 1 Jun 02:00, 68 MB"]
+    assert look(2, 30) == ["look at it", "Mon 1 Jun 02:00"]
+    began(own, clock(2))
+    assert look(2, 30) == ["", "Tue 2 Jun 02:00, not complete yet"]
+    copied(own, clock(2, 1), "no space left")
+    assert look(2, 2) == ["look at it", "Tue 2 Jun 02:01: no space left"]
+    copied(own, clock(3), same_disk=True)
+    assert look(9) == ["", "Tue 2 Jun 03:00, 68 MB, on the disk of the database"]
 
 
 def test_a_book_without_shares_needs_no_new_value(own: str) -> None:

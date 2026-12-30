@@ -1,9 +1,10 @@
 # BharatTerminal stack (spec 11 s8.1, README R1, R2, R21).
 #
-#   core   postgres, redis, migrate, api, caddy, prometheus, alertmanager, grafana
+#   core   postgres, wal, backup, redis, migrate, api, caddy, prometheus, alertmanager, grafana
 #   batch  prefect-server, prefect-worker (nothing runs on them yet, ADR 0068)
 #   research  mlflow (trial registry)
 #   live   notifier, schedule (starts the jobs of the day)
+#   restore  restore (only by hand, docs/recovery.md)
 #
 # There is no broker order gateway: trading is manual (R21).
 # Secrets are files under BT_SECRETS_DIR, mounted at /run/secrets/<name>. On the ops host
@@ -30,26 +31,37 @@ x-app: &app
     BT_ENV: ${BT_ENV:-dev}
     BT_LOG_LEVEL: ${BT_LOG_LEVEL:-INFO}
     BT_REDIS_URL: redis://redis:6379/0
+    BT_BACKUP_HOST: backup:5432
     BT_LAKE_ROOT: /data/lake
     BT_RAW_ROOT: /data/raw
     BT_ANCHOR_ROOT: /data/anchors
 
+x-postgres: &postgres
+  <<: *hardening
+  image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+  secrets: [postgres_password]
+
 services:
   postgres:
-    <<: *hardening
-    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    <<: *postgres
     profiles: [core]
-    # Compiling a query of the views in schema live takes 0.3 s, running it 2 ms.
-    command: ["postgres", "-c", "jit=off"]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    # Compiling a query of the views in schema live takes 0.3 s, running it 2 ms. Changes that
+    # nobody has copied are kept up to 10 GB, so that they cannot fill the disk.
+    command:
+      - postgres
+      - -cjit=off
+      - -chba_file=/etc/postgresql/pg_hba.conf
+      - -cmax_slot_wal_keep_size=10GB
     environment:
+      POSTGRES_INITDB_ARGS: --data-checksums
       POSTGRES_USER: bt
       POSTGRES_DB: bt
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets: [postgres_password]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/postgres/01-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_POSTGRES_PORT:-5432}:5432"]
     shm_size: 256m
     healthcheck:
@@ -57,6 +69,66 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Every change of the database, copied within a second (docs/recovery.md).
+  wal:
+    <<: *postgres
+    profiles: [core]
+    init: true
+    stop_signal: SIGTERM  # the image says SIGINT, for the server
+    entrypoint: ["bash", "/backup.sh", "wal"]
+    volumes:
+      - ${BT_BACKUP_DIR:-backup}:/backup
+      - ./docker/backup/backup.sh:/backup.sh:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "bash", "/backup.sh", "slot", "active"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # A full copy each night. The server in this container has what was read back from it, for the
+  # check in the morning (bt.jobs.backup); healthy means that this server answers.
+  backup:
+    <<: *postgres
+    profiles: [core]
+    init: true
+    stop_signal: SIGTERM
+    entrypoint: ["bash", "/backup.sh", "nightly"]
+    volumes:
+      - ${BT_BACKUP_DIR:-backup}:/backup
+      - restored:/var/lib/postgresql/data
+      - lake:/data/lake:ro
+      - raw:/data/raw:ro
+      - anchors:/data/anchors:ro
+      - ./docker/backup/backup.sh:/backup.sh:ro
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_RESTORED_PORT:-5433}:5432"]
+    shm_size: 256m
+    depends_on:
+      wal: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "bt", "-d", "bt"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  # docker compose run --rm restore [TIME]: everything into the empty volumes of a new machine.
+  restore:
+    <<: *postgres
+    profiles: [restore]
+    restart: "no"
+    entrypoint: ["bash", "/backup.sh", "restore"]
+    volumes:
+      - ${BT_BACKUP_DIR:-backup}:/backup
+      - pgdata:/var/lib/postgresql/data
+      - lake:/data/lake
+      - raw:/data/raw
+      - anchors:/data/anchors
+      - ./docker/backup/backup.sh:/backup.sh:ro
+    shm_size: 256m
 
   redis:
     <<: *hardening
@@ -353,6 +425,8 @@ secrets:
 
 volumes:
   pgdata:
+  backup:
+  restored:
   redisdata:
   lake:
   raw:

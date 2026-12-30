@@ -93,6 +93,25 @@ def test_refetch_of_same_file_dedupes(tmp_path: Path) -> None:
     assert {e["sha256"] for e in log} == {first.document.sha256}
 
 
+def test_a_file_that_was_lost_with_a_disk_is_stored_again(tmp_path: Path) -> None:
+    """The catalog comes back as it was in the last second, the files in the last minute."""
+    store, _ = make_store(tmp_path)
+    first = put(store).document
+    blob = tmp_path / first.storage_key
+    meta = next(blob.parent.glob("*.meta.json"))
+    said = meta.read_bytes()
+    blob.unlink()
+    assert store.find_by_date("NSE_CM_UDIFF", D0) == []
+    meta.unlink()
+
+    again = put(store, fetched_at=T0 + dt.timedelta(hours=1))
+
+    assert (again.document, again.deduplicated) == (first, True)
+    assert store.read(first) == BODY
+    assert meta.read_bytes() == said
+    assert store.find_by_date("NSE_CM_UDIFF", D0) == [first]
+
+
 def test_stale_copy_for_another_date_is_flagged_not_stored(tmp_path: Path) -> None:
     store, catalog = make_store(tmp_path)
     first = put(store)

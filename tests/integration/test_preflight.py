@@ -44,13 +44,14 @@ def check(dsn: str, now: dt.datetime = EARLY) -> tuple[int, Alert]:
 def test_before_there_is_a_book(own: str, capsys: pytest.CaptureFixture[str]) -> None:
     code, alert = check(own)
     assert (code, alert.key, alert.severity) == (1, "preflight", Severity.P2)
-    assert alert.title == "Before the day: 2 to look at"
+    assert alert.title == "Before the day: 3 to look at"
     lines = [
         "Schedule: never (python -m bt.jobs.schedule, all the time; it starts everything else)",
         "Data of the day: never (python -m bt.jobs.evening, after 19:00)",
+        "Copy of the night: never (docker compose logs backup; docs/recovery.md)",
     ]
     assert alert.body.splitlines() == lines
-    assert capsys.readouterr().out.splitlines()[-2:] == lines
+    assert capsys.readouterr().out.splitlines()[-3:] == lines
 
 
 def test_what_is_wrong_with_each_book(own: str) -> None:
@@ -60,7 +61,7 @@ def test_what_is_wrong_with_each_book(own: str) -> None:
         plan_for(conn, monday, {})
         schedule.alive(conn, EARLY)
     code, alert = check(own)
-    assert (code, alert.title) == (1, "Before the day: 7 to look at")
+    assert (code, alert.title) == (1, "Before the day: 8 to look at")
     names = [line.partition(" (")[0] for line in alert.body.splitlines()]
     assert names == [
         "E1: Watch: never",
@@ -68,6 +69,7 @@ def test_what_is_wrong_with_each_book(own: str) -> None:
         "E1: Value of the day: never",
         "Data of the day: never",
         "Heads of the logs stored: never",
+        "Copy of the night: never",
         "E1: Kite on this machine: not found",
         f"{BOOK}: Targets: for Tue 2 Jun, Mon 1 Jun 20:00",
     ]

@@ -22,12 +22,13 @@ from bt.common.timeutil import FixedClock, ist_date, to_ist
 from bt.data.master.identifiers import Attr
 from bt.data.master.security_master import SecurityMaster
 from bt.data.portal import PortalView
-from bt.jobs import BROKE, WAIT
+from bt.jobs import BROKE, WAIT, backup
 from bt.jobs import schedule as job
 from bt.live.broker import BrokerError, Question
 from bt.live.notifier import Alert
 from bt.strategies import e2
 from tests.integration.test_alarms import MARKET as INDICES
+from tests.integration.test_backup import copied, server
 from tests.integration.test_executions import at
 from tests.integration.test_signals import (
     MON,
@@ -124,7 +125,7 @@ class World:
         return Settings(
             _env_file=None, env="test", postgres_dsn=dsn,
             lake_root=home / "lake", raw_root=home / "raw", anchor_root=home / "anchors",
-            config_dir=home / "config",
+            config_dir=home / "config", backup_host=server(dsn),
             telegram_bot_token="1:x", telegram_chat_id="7", telegram_dry_run=False,
         )  # fmt: skip
 
@@ -175,6 +176,9 @@ class World:
 
     # ------------------------------------------------------------------ who does what
 
+    def copy(self) -> None:
+        copied(self.desk.dsn, self.time)
+
     def publish(self, day: dt.date, following: dt.date) -> None:
         self.nse.publish(day, following, **files(self.desk.market, day))
 
@@ -193,7 +197,8 @@ class World:
 @pytest.fixture(autouse=True)
 def machine(monkeypatch: pytest.MonkeyPatch) -> None:
     """Both books are kept, the Kite CLI is there, and so is room on the disk. The long part of
-    a signal run is worked out once for a session."""
+    a signal run is worked out once for a session. The database is its own copy, so it has grown
+    since it was copied."""
 
     def once(view: PortalView, config: e2.Settings, held: Collection[int]) -> e2.Outlook:
         if view.session not in OUTLOOKS:
@@ -202,6 +207,7 @@ def machine(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(e2.Settings, "load", lambda _: TWO_BOOKS)
     monkeypatch.setattr(e2, "prepare", once)
+    monkeypatch.setattr(backup, "compare", lambda *_: [])
     monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/kite")
     monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(100, 60, 40))
 
@@ -238,9 +244,11 @@ def world(desk: Desk) -> World:
 def test_a_trading_day(world: World) -> None:
     """Acceptance (build plan P4-13). Nobody does anything but place the tickets."""
     world.events = [
+        (moment(TUE, "02:00"), world.copy),
         (moment(TUE, "12:00"), world.trade),
         (moment(TUE, "18:10"), lambda: world.publish(TUE, WED)),
         (moment(WED, "00:00"), world.desk.kite.night),
+        (moment(WED, "02:00"), world.copy),
     ]
     world.go()
     watched = [time for time, what, _ in world.ran if what == "alarms watch E2"]
@@ -253,6 +261,7 @@ def test_a_trading_day(world: World) -> None:
         ("Mon 19:00", "signals", 0),
         ("Mon 22:00", "evening", 0),
         ("Mon 23:30", "anchor_logs", 0),
+        ("Tue 05:20", "backup", 0),
         ("Tue 05:30", "preflight", 0),
         ("Tue 08:10", "evening --again", 0),
         ("Tue 08:20", "reconcile E2", 0),
@@ -268,6 +277,7 @@ def test_a_trading_day(world: World) -> None:
         ("Tue 19:00", "signals", 0),
         ("Tue 22:00", "evening", 0),
         ("Tue 23:30", "anchor_logs", 0),
+        ("Wed 05:20", "backup", 0),
         ("Wed 05:30", "preflight", 0),
         ("Wed 08:10", "evening --again", 0),
         ("Wed 08:20", "reconcile E2", 0),
@@ -286,8 +296,8 @@ def test_a_trading_day(world: World) -> None:
 
 
 def test_a_bad_day(world: World) -> None:
-    """No login in the morning, a job that breaks off, a machine that is asleep when the market
-    closes, and an exchange that is late with a file that looks wrong."""
+    """No copy of the night, no login in the morning, a job that breaks off, a machine that is
+    asleep when the market closes, and an exchange that is late with a file that looks wrong."""
     logged_out = BrokerError("kite --json orders trades: log in again")
 
     def becomes(name: str, value: object) -> Callable[[], None]:
@@ -306,6 +316,7 @@ def test_a_bad_day(world: World) -> None:
 
     world.events = [
         (moment(TUE, "05:00"), becomes("trouble", logged_out)),
+        (moment(TUE, "05:52"), world.copy),
         (moment(TUE, "08:48"), becomes("trouble", None)),
         (moment(TUE, "10:00"), becomes("trouble", RuntimeError("no idea"))),
         (moment(TUE, "10:03"), becomes("trouble", None)),
@@ -314,13 +325,17 @@ def test_a_bad_day(world: World) -> None:
         (moment(TUE, "19:50"), publish),
         (moment(TUE, "21:00"), accept),
         (moment(WED, "00:00"), world.desk.kite.night),
+        (moment(WED, "02:00"), world.copy),
     ]
     world.go()
     waits = [("evening", WAIT)] * 13
     assert [one[1:] for one in world.ran if one[0] < "Tue 20" and one[1:] == waits[0]] == waits
     assert [one for one in world.ran if one[1:] != waits[0] and one[0] > "Tue"
             and (one[1] != "alarms watch E2" or one[2])] == [
-        ("Tue 05:30", "preflight", 0),
+        *((f"Tue 05:{minute}", "backup", WAIT) for minute in (20, 25, 30)),
+        ("Tue 05:30", "preflight", 1),
+        *((f"Tue 05:{minute}", "backup", WAIT) for minute in (35, 40, 45, 50)),
+        ("Tue 05:55", "backup", 0),
         ("Tue 08:10", "evening --again", 0),
         *((f"Tue 08:{minute}", "reconcile E2", WAIT) for minute in (20, 25, 30)),
         ("Tue 08:30", "signals", 0),
@@ -335,6 +350,7 @@ def test_a_bad_day(world: World) -> None:
         ("Tue 21:00", "signals", 0),
         ("Tue 22:00", "evening", 0),
         ("Tue 23:30", "anchor_logs", 0),
+        ("Wed 05:20", "backup", 0),
         ("Wed 05:30", "preflight", 0),
         ("Wed 08:10", "evening --again", 0),
         ("Wed 08:20", "reconcile E2", 0),
@@ -343,6 +359,7 @@ def test_a_bad_day(world: World) -> None:
     assert [one[:3] for one in world.sent] == [
         ("Mon 19:00", "P3", "Tue 22 Dec: 20 trades on paper, 20 tickets for E2"),
         ("Mon 23:30", "P3", "Logs unchanged"),
+        ("Tue 05:30", "P2", "Before the day: 1 to look at"),
         ("Tue 08:30", "P3", "Tue 22 Dec: the tickets for E2 stay as they are"),
         ("Tue 08:40", "P1", "Comparison before the open, E2: not done"),
         ("Tue 08:45", "P1", "Comparison before the open, E2: not done"),
@@ -358,6 +375,9 @@ def test_a_bad_day(world: World) -> None:
         ("Wed 08:30", "P3", "Wed 23 Dec: the tickets for E2 stay as they are"),
     ]
     bodies = {title: body.splitlines() for *_, title, body in world.sent}
+    assert bodies["Before the day: 1 to look at"] == [
+        "Copy of the night: never (docker compose logs backup; docs/recovery.md)"
+    ]
     assert bodies["Comparison before the open, E2: not done"] == [
         "Comparison before the open, E2: not compared: kite --json orders trades: log in again",
         "Log in on the machine of the jobs: kite auth login. The next try is at most five minutes"

@@ -14,12 +14,14 @@ tests:
       - {series: 'bt_alerts_total{severity="P1",outcome="sent"}', values: 0+1x240}
       # a sign of life every minute
       - {series: 'bt_heartbeat_timestamp_seconds{name="schedule"}', values: 0+15x240}
+      - {series: 'bt_heartbeat_timestamp_seconds{name="backup"}', values: 0+15x240}
       - {series: 'bt_disk_free_ratio{folder="lake"}', values: 0.25x240}
     alert_rule_test:
       - {eval_time: 1h, alertname: BtApiDown}
       - {eval_time: 1h, alertname: BtDependencyDown}
       - {eval_time: 1h, alertname: BtAlertDeliveryFailing}
       - {eval_time: 1h, alertname: BtScheduleSilent}
+      - {eval_time: 1h, alertname: BtBackupSilent}
       - {eval_time: 1h, alertname: BtDiskLow}
       - {eval_time: 1h, alertname: BtDiskFull}
 
@@ -113,6 +115,23 @@ tests:
         exp_alerts:
           - exp_labels: {severity: P1, name: schedule}
             exp_annotations: *silent
+
+  - name: from the tenth minute on nobody copies the database
+    interval: 1m
+    input_series:
+      - {series: 'bt_heartbeat_timestamp_seconds{name="backup"}', values: 0+60x10 600x20}
+      - {series: 'bt_heartbeat_timestamp_seconds{name="schedule"}', values: 0+60x40}
+    alert_rule_test:
+      - {eval_time: 21m, alertname: BtBackupSilent}
+      - {eval_time: 21m15s, alertname: BtScheduleSilent}
+      - eval_time: 21m15s
+        alertname: BtBackupSilent
+        exp_alerts:
+          - exp_labels: {severity: P1, name: backup}
+            exp_annotations:
+              summary: The database is not copied
+              description: What was written in the last ten minutes is only on its own disk.
+              action: "`docker compose logs wal` says why. What to do: docs/recovery.md."
 
   - name: one of the disks fills up
     interval: 1m
