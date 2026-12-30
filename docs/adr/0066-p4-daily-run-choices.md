@@ -1,7 +1,7 @@
 # ADR 0066: P4 live choices (the daily run)
 
 - Status: Accepted (2026-12-30), grows with each part of the ticket
-- Scope: choices made while building P4-03. Part 1: the exchange files that were not read yet, `bt/data/parsers/nse_daily.py`, `read_member` in `bt/data/parsers/common.py`, seven sources in `config/sources.yaml`, `names` in `config/indices.yaml`.
+- Scope: choices made while building P4-03. Part 1: the exchange files that were not read yet, `bt/data/parsers/nse_daily.py`, `read_member` in `bt/data/parsers/common.py`, seven sources in `config/sources.yaml`, `names` in `config/indices.yaml`. Part 2: the list of securities, `bt/data/master/listings.py`, migration `0017`.
 
 ## Part 1: seven more files
 
@@ -26,6 +26,22 @@ Sources: [description of the bundle](https://nsearchives.nseindia.com//web/media
 5. **All shares, not the free float.** NSE publishes no free-float market cap in its daily files. Whatever uses size gets the total, which overstates companies with a large promoter holding.
 6. **The security file (`NSE_CM_security_*.csv.gz`) is not read.** Its full list of columns is published nowhere. Ticks follow from the rule (`MarketRules.tick_size`) and exchange tokens stand in the bhavcopy.
 
-## Evidence
+## Evidence of part 1
 
 - 42 tests on made-up files (`tests/unit/data/test_nse_daily.py`, `tests/unit/indices/test_membership.py`); 39 deliberate errors in copies of the parsers, a test catches each one.
+
+## Part 2: the list of securities fills itself
+
+Until now a test or a person had to put securities into the master. `register` reads the bhavcopy of a session before its rows are attached and records what changed.
+
+1. **The ISIN is the identity, as the spec says.** A symbol or series that differs from the one on record for this ISIN is a change from this session on. Names can pass on within one day (A takes the name of B, B a new one).
+2. **A new ISIN continues a share only when four things hold:** its first nine characters are those of the old one (same company, same kind, only the serial number is new), the old one is gone from the file, it was traded within the last 10 days, and it is a share. That is a split or a consolidation. Everything else is a new security, also shares that come back under a new ISIN after a longer break: they may have been issued under a scheme, and their old prices would then be those of something else. Nothing joins two securities by hand yet.
+3. **Kind of security.** Shares are ISINs that start with `INE` and have `01` at places 8 and 9, funds start with `INF`. The rest goes by [NSE's list of series](https://www.nseindia.in/static/market-data/legend-of-series). Rights entitlements trade in BE like shares, so the series alone is not enough. Warrants, rights, partly paid shares and shares with other voting rights are the new class `OTHER` and stay out of the universe (spec 02 s7, case 16).
+4. **A symbol belongs to the share.** The bonds of a company trade under its symbol in series of their own. They are known by ISIN alone, else a bond would take the name on a day without trades in the share.
+5. **Sessions are taken in order.** A fact of today ends the one before it. An older file read later would end facts that are newer than itself, so it is refused.
+6. **What is not known is not claimed.** The first session of a database says that a share traded that day, not that it was listed then (`first_trade_date` stays empty). `last_trade_date` is the last session with a trade so far.
+7. **Sectors.** The column "Industry" of the member lists holds the second of four levels of [NSE's classification](https://niftyindices.com/resources/industry-classification), "Sector" with 22 groups (compared with a public copy of the list of June 2024). It is stored as `SECTOR`.
+
+## Evidence of part 2
+
+- 30 tests with a real database (`tests/integration/test_listings.py`); 42 deliberate errors, a test catches each one. A first session with 3,000 securities takes 5 seconds, each later one a twentieth of a second.

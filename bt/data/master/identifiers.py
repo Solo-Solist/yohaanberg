@@ -33,6 +33,8 @@ class Attr(enum.StrEnum):
     SURV_ASM_ST = "SURV_ASM_ST"
     SURV_ESM = "SURV_ESM"
     FO_BAN = "FO_BAN"
+    SECTOR = "SECTOR"
+    PRICE_BAND = "PRICE_BAND"  # share of the previous close, or NONE
 
 
 # Values that may belong to one security at a time (constraint symbol_unique_in_time).
