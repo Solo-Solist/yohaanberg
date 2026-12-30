@@ -107,6 +107,8 @@ def test_q20_lists_stale_and_late_feeds_and_marks_the_ones_to_page(nse: TradingC
         session_arrivals={
             "NSE_SEC_BHAVDATA": {THU: ist(THU, 18, 0)},
             "NSE_FO_UDIFF": {THU: ist(THU, 20, 10)},
+            "NSE_INDEX_CLOSE": {THU: ist(THU, 18, 0)},
+            "NSE_PR_BUNDLE": {THU: ist(THU, 18, 30)},
         },
         poll_successes={"NSE_CA_API": ist(THU, 13, 0), "FILINGS": ist(THU, 20, 30)},
     )
@@ -114,6 +116,8 @@ def test_q20_lists_stale_and_late_feeds_and_marks_the_ones_to_page(nse: TradingC
         "NSE_CM_UDIFF": FeedState.ESCALATE,  # nothing arrived, past 20:30
         "NSE_SEC_BHAVDATA": FeedState.ON_TIME,
         "NSE_FO_UDIFF": FeedState.LATE,  # arrived ten minutes after its deadline
+        "NSE_INDEX_CLOSE": FeedState.ON_TIME,
+        "NSE_PR_BUNDLE": FeedState.ON_TIME,
         "PARTICIPANT_OI": FeedState.DUE,
         "NSE_CA_API": FeedState.ON_TIME,
         "FILINGS": FeedState.ON_TIME,
@@ -121,7 +125,7 @@ def test_q20_lists_stale_and_late_feeds_and_marks_the_ones_to_page(nse: TradingC
     assert f.stale_feeds(statuses) == ["NSE_CM_UDIFF"]
     result = f.q20_freshness(statuses, now)
     assert (result.check_id, result.dataset, result.business_date) == ("Q20", "all", THU)
-    assert (result.n_fail, result.n_checked, result.severity) == (2, 6, Severity.WARN)
+    assert (result.n_fail, result.n_checked, result.severity) == (2, 8, Severity.WARN)
     assert [(r["feed"], r["state"], r["page"]) for r in result.sample] == [
         ("NSE_CM_UDIFF", "ESCALATE", True),
         ("NSE_FO_UDIFF", "LATE", False),

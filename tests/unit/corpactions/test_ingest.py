@@ -36,6 +36,7 @@ from tests.unit.corpactions.ca_fixtures import (
     master_index,
     nse_record,
 )
+from tests.unit.data.bhavcopy_fixtures import make_isin
 
 D = Decimal
 INDEX = master_index()
@@ -107,6 +108,25 @@ def test_kotak_split_attaches_under_either_isin(isin: str) -> None:
     assert (record.fv_old, record.fv_new) == (D(5), D(1))
     assert (record.price_factor, record.share_factor) == (D("0.2"), D(5))
     assert (record.factor_method, record.factor_status) == ("FV_RATIO", "auto")
+
+
+@pytest.mark.parametrize(
+    ("symbol", "isin", "attached"),
+    [
+        ("INFY", make_isin("INE009A0103"), True),  # the ISIN that the split will bring
+        ("INFY", make_isin("INE009A0701"), False),  # a bond of the company
+        ("INFY", make_isin("INE999Z0103"), False),  # a share of another one
+        ("NEWCO", make_isin("INE009A0103"), False),
+    ],
+)
+def test_a_split_announced_with_its_new_isin_finds_the_share_by_name(
+    symbol: str, isin: str, attached: bool
+) -> None:
+    store = MemoryStore()
+    split = "Face Value Split (Sub-Division) - From Rs 5/- Per Share To Re 1/- Per Share"
+    report = nse(store, [nse_record(symbol, isin, split, DIV_EX, face_value="5")])
+    assert [ca.record.security_id for ca in store.current()] == [SID_INFY] * attached
+    assert len(report.unattached) == (not attached)
 
 
 def test_ril_demerger_is_stored_for_review_with_the_right_dates() -> None:

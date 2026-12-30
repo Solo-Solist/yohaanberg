@@ -12,6 +12,35 @@ from bt.common.errors import BTError
 
 SAMPLE_ROWS = 20
 
+# What a failed rule has found, for messages and screens.
+FOUND = {
+    "Q01": "prices that contradict each other",
+    "Q02": "two rows for one security",
+    "Q03": "many more or fewer rows than usual",
+    "Q04": "days with data that are not the sessions of the calendar",
+    "Q05": "previous closes that are not the last closes",
+    "Q06": "jumps without a corporate action",
+    "Q07": "impossible deliveries",
+    "Q08": "rows of an unknown security",
+    "Q09": "closes on NSE and BSE far apart",
+    "Q10": "impossible contracts",
+    "Q11": "open interest that does not follow from the day before",
+    "Q12": "futures far from their underlying",
+    "Q13": "puts and calls that do not fit together",
+    "Q14": "corporate actions that the prices do not confirm",
+    "Q15": "impossible factors of corporate actions",
+    "Q16": "a wrong number of index members",
+    "Q17": "index returns that the members do not explain",
+    "Q18": "names that belong to two securities",
+    "Q19": "balance sheets that do not add up",
+    "Q20": "missing files",
+    "Q21": "stored files that have changed",
+    "Q22": "most previous closes are not the last closes: a session is missing",
+    "Q23": "indices without a level",
+    "Q24": "market values that are missing or wrong",
+    "Q25": "lines that cannot be read",
+}
+
 
 class Severity(StrEnum):
     BLOCK = "BLOCK"  # the dataset is not published

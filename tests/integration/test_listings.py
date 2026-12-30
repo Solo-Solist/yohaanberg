@@ -298,6 +298,16 @@ def test_a_row_without_isin_creates_nothing(master: SecurityMaster) -> None:
     assert report.misses == {"SYMBOL_UNKNOWN": 1}
 
 
+def test_a_number_that_is_not_an_isin_creates_nothing(master: SecurityMaster) -> None:
+    take(master, MON, *FIRST)
+    wrong = PEER[:-1] + str((int(PEER[-1]) + 1) % 10)
+    rows = [*FIRST[1:], share("KOTAKBANK", wrong), share("NOBODY", wrong)]
+    assert take(master, TUE, *rows) == []
+    report = attach_security_ids(session(TUE, *rows), master.identifier_index())
+    assert {a.row.symbol for a in report.attached} == {"INFY", "ZOMATO"}
+    assert report.misses == {"ISIN_UNKNOWN": 2}
+
+
 def test_sessions_are_taken_in_order(master: SecurityMaster) -> None:
     take(master, TUE, *FIRST)
     with pytest.raises(SecurityMasterError, match="2026-06-01 comes after 2026-06-02"):

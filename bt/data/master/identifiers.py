@@ -45,6 +45,11 @@ ATTACH_ATTRS = (Attr.ISIN, Attr.NSE_SYMBOL, Attr.NSE_SERIES, Attr.BSE_SCRIP)
 _ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
 
 
+# The characters of an ISIN before its serial number: country, company, kind of security. A
+# split or a consolidation changes only what comes after them.
+ISIN_LINE = 9
+
+
 def is_valid_isin(isin: str) -> bool:
     """ISO 6166 shape and check digit (Luhn over the letter-expanded digits)."""
     if not _ISIN_RE.fullmatch(isin):

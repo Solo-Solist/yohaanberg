@@ -1,4 +1,5 @@
-"""Canonical ``eq_eod`` and ``fo_eod`` tables (spec 02 s5.2): schemas and builders.
+"""Canonical daily tables (spec 02 s5.2): schemas and builders of ``eq_eod``, ``fo_eod``,
+``index_eod`` (levels of the indices) and ``eq_size`` (shares issued and market cap).
 
 Partitioned release files are written by the release step (P1-19); this module fixes the
 column types so every producer and reader agrees on them.
@@ -7,8 +8,9 @@ column types so every producer and reader agrees on them.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -18,6 +20,7 @@ from bt.data.master.attach import AttachedRow
 from bt.data.parsers.cm_bhavcopy import CmFormat
 from bt.data.parsers.cm_delivery import DeliveryRow
 from bt.data.parsers.fo_bhavcopy import ContractKey, FoEodRow, FoFormat
+from bt.data.parsers.nse_daily import IndexRow, SizeRow
 
 _PRICE = pa.decimal128(18, 4)
 _TS = pa.timestamp("us", tz="UTC")
@@ -80,11 +83,47 @@ FO_EOD_SCHEMA = pa.schema(
     ]
 )
 
+INDEX_EOD_SCHEMA = pa.schema(
+    [
+        pa.field("trade_date", pa.date32(), nullable=False),
+        pa.field("exchange", pa.string(), nullable=False),
+        pa.field("index_code", pa.string(), nullable=False),  # names in config/indices.yaml
+        pa.field("open", _PRICE),
+        pa.field("high", _PRICE),
+        pa.field("low", _PRICE),
+        pa.field("close", _PRICE, nullable=False),
+        pa.field("volume", pa.int64()),
+        pa.field("turnover_inr", pa.decimal128(24, 2)),
+        pa.field("price_earnings", pa.float64()),
+        pa.field("price_book", pa.float64()),
+        pa.field("dividend_yield", pa.float64()),  # percent
+        pa.field("source_doc_id", pa.int64()),
+        pa.field("published_at", _TS),
+        pa.field("ingested_at", _TS, nullable=False),
+    ]
+)
+
+EQ_SIZE_SCHEMA = pa.schema(
+    [
+        pa.field("trade_date", pa.date32(), nullable=False),
+        pa.field("exchange", pa.string(), nullable=False),
+        pa.field("security_id", pa.int64(), nullable=False),
+        pa.field("face_value", _PRICE, nullable=False),
+        pa.field("shares", pa.int64(), nullable=False),  # issued
+        pa.field("mcap_inr", pa.decimal128(24, 2), nullable=False),  # of all shares
+        pa.field("upper_band_hit", pa.bool_()),  # null: not known that day
+        pa.field("lower_band_hit", pa.bool_()),
+        pa.field("source_doc_id", pa.int64()),
+        pa.field("published_at", _TS),
+        pa.field("ingested_at", _TS, nullable=False),
+    ]
+)
+
 PARQUET_COMPRESSION = "zstd"
 PARQUET_COMPRESSION_LEVEL = 6
 _DICTIONARY_COLUMNS = (
     "symbol", "series", "exchange", "source_format", "underlying_symbol", "instrument_type",
-    "option_type",
+    "option_type", "index_code",
 )  # fmt: skip
 
 
@@ -190,6 +229,73 @@ def fo_eod_table(
         "ingested_at": [to_utc(ingested_at)] * count,
     }
     return pa.Table.from_pydict(columns, schema=FO_EOD_SCHEMA)
+
+
+class Origin(NamedTuple):
+    """The document that rows come from."""
+
+    source_doc_id: int | None
+    published_at: dt.datetime | None
+    ingested_at: dt.datetime
+
+    def columns(self, count: int) -> dict[str, list[object]]:
+        published = to_utc(self.published_at) if self.published_at else None
+        return {
+            "source_doc_id": [self.source_doc_id] * count,
+            "published_at": [published] * count,
+            "ingested_at": [to_utc(self.ingested_at)] * count,
+        }
+
+
+def index_eod_table(levels: Mapping[str, IndexRow], origin: Origin) -> pa.Table:
+    """The levels of one session by index code (``config/indices.yaml``)."""
+    ordered = sorted(levels.items())
+    rows = [row for _, row in ordered]
+
+    def ratios(name: str) -> list[float | None]:
+        values = (getattr(row, name) for row in rows)
+        return [None if value is None else float(value) for value in values]
+
+    columns = {
+        "trade_date": [row.trade_date for row in rows],
+        "exchange": ["NSE"] * len(rows),
+        "index_code": [code for code, _ in ordered],
+        **{
+            name: [getattr(row, name) for row in rows]
+            for name in ("open", "high", "low", "close", "volume", "turnover_inr")
+        },
+        **{name: ratios(name) for name in ("price_earnings", "price_book", "dividend_yield")},
+        **origin.columns(len(rows)),
+    }
+    return pa.Table.from_pydict(columns, schema=INDEX_EOD_SCHEMA)
+
+
+def eq_size_table(
+    sizes: Mapping[int, SizeRow],
+    band_hits: Mapping[str, Collection[int]] | None,
+    origin: Origin,
+) -> pa.Table:
+    """Shares and market cap of one session by security. ``band_hits`` are the securities
+    that touched their limit, by side (``HIGH``, ``LOW``); ``None`` when that is not known."""
+    ordered = sorted(sizes.items())
+
+    def hit(side: str) -> list[bool | None]:
+        if band_hits is None:
+            return [None] * len(ordered)
+        return [security_id in band_hits[side] for security_id, _ in ordered]
+
+    columns = {
+        "trade_date": [row.trade_date for _, row in ordered],
+        "exchange": ["NSE"] * len(ordered),
+        "security_id": [security_id for security_id, _ in ordered],
+        "face_value": [row.face_value for _, row in ordered],
+        "shares": [row.shares for _, row in ordered],
+        "mcap_inr": [row.mcap_inr for _, row in ordered],
+        "upper_band_hit": hit("HIGH"),
+        "lower_band_hit": hit("LOW"),
+        **origin.columns(len(ordered)),
+    }
+    return pa.Table.from_pydict(columns, schema=EQ_SIZE_SCHEMA)
 
 
 def write_parquet(table: pa.Table, path: Path) -> None:

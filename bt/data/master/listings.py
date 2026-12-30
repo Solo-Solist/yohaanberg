@@ -10,7 +10,8 @@
 - A symbol belongs to shares and to the units of funds and trusts. Bonds, preference shares
   and warrants trade under the symbol of their company, in a series of their own. They are
   known by their ISIN alone.
-- A row without an ISIN creates nothing: it attaches by symbol and series or not at all.
+- A row without an ISIN creates nothing: it attaches by symbol and series or not at all. A
+  row whose number is not an ISIN stays unattached.
 
 ``keep`` takes one daily list (sectors, price bands, stages of surveillance) into dated
 attributes, ``by_security`` finds the row of each security in such a list.
@@ -25,7 +26,14 @@ import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Literal, NamedTuple, Protocol
 
-from bt.data.master.identifiers import ATTACH_ATTRS, Attr, IdentifierIndex, isin_issuer_code
+from bt.data.master.identifiers import (
+    ATTACH_ATTRS,
+    ISIN_LINE,
+    Attr,
+    IdentifierIndex,
+    is_valid_isin,
+    isin_issuer_code,
+)
 from bt.data.master.security_master import SecurityMaster, SecurityMasterError
 from bt.data.parsers.cm_bhavcopy import EqEodRow, ParseResult
 
@@ -33,7 +41,6 @@ from bt.data.parsers.cm_bhavcopy import EqEodRow, ParseResult
 # longer break the shares may be new ones, issued under a scheme: another security.
 MAX_BREAK_DAYS = 10
 OWNS_SYMBOL = frozenset({"EQUITY", "ETF", "REIT", "INVIT", "MF"})
-_LINE = 9  # characters of an ISIN before the serial number
 
 # https://www.nseindia.in/static/market-data/legend-of-series
 _SHARES = ("EQ", "BE", "BZ", "SM", "ST", "SZ")  # and fund units and rights entitlements
@@ -49,7 +56,7 @@ _SIDE = frozenset({"BL", "BO", "T0"})
 
 def asset_class(isin: str, series: str) -> str:
     """Shares and fund units by their ISIN, the rest by the series they trade in."""
-    if isin.startswith("INE") and isin[7:_LINE] == "01":
+    if isin.startswith("INE") and isin[7:ISIN_LINE] == "01":
         return "EQUITY"
     if series in _UNITS:
         return _UNITS[series]
@@ -90,11 +97,11 @@ def register(
 
     main: dict[str, EqEodRow] = {}  # the main row of each ISIN, main series first
     for row in sorted(bhavcopy.rows, key=lambda r: (rank(r.series), -r.turnover_inr)):
-        if row.isin:
+        if row.isin and is_valid_isin(row.isin):
             main.setdefault(row.isin, row)
     since = session - dt.timedelta(days=MAX_BREAK_DAYS)
     gone = {
-        fact.value[:_LINE]: fact
+        fact.value[:ISIN_LINE]: fact
         for fact in held
         if fact.attr == Attr.ISIN
         and fact.period.contains(session)
@@ -117,7 +124,7 @@ def register(
     for isin, row in main.items():
         known = index.lookup(Attr.ISIN, isin, session)
         kind = asset_class(isin, row.series)
-        old = gone.get(isin[:_LINE]) if known is None and kind == "EQUITY" else None
+        old = gone.get(isin[:ISIN_LINE]) if known is None and kind == "EQUITY" else None
         if known is not None:
             ids[isin] = known
         elif old is not None:

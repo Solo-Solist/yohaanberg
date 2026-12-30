@@ -117,6 +117,38 @@ def test_leaving_the_block_without_commit_removes_what_was_written(tmp_path: Pat
         b.commit()
 
 
+def test_what_else_there_is_to_save_comes_before_readers_see_the_release(tmp_path: Path) -> None:
+    seen: list[tuple[int, list[int]]] = []
+
+    class Catalog(LocalReleaseCatalog):
+        def record(self, release: Release) -> None:
+            seen.append((0, list_releases(tmp_path)))
+
+    with ReleaseBuilder(tmp_path, Catalog(tmp_path), "daily", SHA, clock=FixedClock(NOW)) as b:
+        b.add("eq_eod", NSE_2024, march())
+        release = b.commit(lambda r: seen.append((r.release_id, list_releases(tmp_path))))
+    assert seen == [(0, []), (1, [])]
+    assert list_releases(tmp_path) == [1]
+    assert read_release(tmp_path, 1) == release
+
+
+def test_a_release_whose_rest_cannot_be_saved_does_not_exist(tmp_path: Path) -> None:
+    parent = first_release(tmp_path)
+
+    def fail(_: Release) -> None:
+        raise OSError("the database is gone")
+
+    with builder(tmp_path, parent) as b:
+        b.add("eq_eod", NSE_2024, march(8))
+        with pytest.raises(OSError, match="gone"):
+            b.commit(fail)
+    assert list_releases(tmp_path) == [1]
+    assert [p.name for p in tmp_path.rglob("*.parquet")] == ["part-1-0.parquet"]
+    with builder(tmp_path, parent) as b:
+        b.add("eq_eod", NSE_2024, march(8))
+        assert b.commit().release_id == 2
+
+
 def test_replace_partition_supersedes_the_old_files_without_deleting_them(
     tmp_path: Path,
 ) -> None:

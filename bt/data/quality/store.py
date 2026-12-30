@@ -94,7 +94,7 @@ class RevisionLog:
                 _json(dict(zip(spec.key, r.key, strict=True))),
                 list(r.columns),
                 release_id,
-                note,
+                "no longer in the file" if r.gone else note,
             )
             for r in revisions
         ]

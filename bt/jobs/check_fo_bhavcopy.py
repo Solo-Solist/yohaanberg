@@ -29,29 +29,12 @@ from bt.data.connectors.config import SourcesConfig, load_sources
 from bt.data.connectors.fetch import FetchStatus, fetch_to_raw
 from bt.data.connectors.http import PoliteClient
 from bt.data.parsers.common import Reason
-from bt.data.parsers.fo_bhavcopy import (
-    FoFormat,
-    FoParseResult,
-    parse_fo_legacy,
-    parse_fo_udiff,
-    route_fo_format,
-)
+from bt.data.parsers.fo_bhavcopy import FoParseResult, parse_fo_bhavcopy, route_fo_format
 from bt.data.store import open_raw_store
 from bt.data.store.raw import RawStore
 from bt.jobs.check_cm_bhavcopy import DayCheck, sample_sessions
 
 log = get_logger(__name__)
-
-
-def parse_fo_bhavcopy(
-    content: bytes, day: dt.date, source: FoFormat, config: SourcesConfig
-) -> FoParseResult:
-    if source is FoFormat.LEGACY:
-        return parse_fo_legacy(content, day)
-    fmt = config.formats.fo_udiff
-    return parse_fo_udiff(
-        content, day, instrument_types=fmt.instrument_types, volume_unit=fmt.volume_unit
-    )
 
 
 def _verdict(result: FoParseResult, underlying: str) -> tuple[bool, str]:
@@ -95,7 +78,9 @@ def run(
                 detail = f"fetch {fetched.status.value}: {fetched.detail or fetched.http_status}"
                 checks.append(DayCheck(day.isoformat(), source.value, False, detail))
                 continue
-            result = parse_fo_bhavcopy(store.read(fetched.document), day, source, config)
+            result = parse_fo_bhavcopy(
+                store.read(fetched.document), day, source, config.formats.fo_udiff
+            )
         except BTError as exc:
             detail = f"{type(exc).__name__}: {exc}"
             checks.append(DayCheck(day.isoformat(), source.value, False, detail))

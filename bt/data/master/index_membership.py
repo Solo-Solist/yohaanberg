@@ -224,6 +224,44 @@ def rebuild(
     return sorted(done, key=lambda i: (i.security_id, i.start))
 
 
+def follow(
+    index_code: str,
+    intervals: Iterable[Interval],
+    members: Collection[int],
+    day: dt.date,
+    *,
+    known_at: dt.datetime,
+    source_doc_id: int | None = None,
+) -> list[Interval]:
+    """The history after the list of ``day``, taken day by day: who is new on the list enters
+    on ``day``, who is gone leaves. The members of the very first list were there before.
+    Taking a day again replaces what an earlier list of that day said."""
+    out: list[Interval] = []
+    for interval in intervals:
+        if interval.start == day and interval.source == "SEED":
+            continue
+        if interval.end == day and interval.security_id in members:
+            interval = replace(interval, end=None, exit_announced_at=None)
+        elif interval.covers(day) and interval.security_id not in members:
+            interval = replace(interval, end=day, exit_announced_at=known_at)
+        out.append(interval)
+    first = not out
+    for security_id in sorted(set(members) - {i.security_id for i in out if i.covers(day)}):
+        out.append(
+            Interval(
+                index_code,
+                security_id,
+                start=day,
+                end=None,
+                entry_observed=not first,
+                announced_at=None if first else known_at,
+                source="SEED",
+                source_doc_id=source_doc_id,
+            )
+        )
+    return out
+
+
 def members_on(intervals: Iterable[Interval], day: dt.date) -> list[Interval]:
     return sorted((i for i in intervals if i.covers(day)), key=lambda i: i.security_id)
 

@@ -48,6 +48,11 @@ class EqEodChecks(ConfigModel):
     jump: Jump
     unmapped_publish_fraction: Fraction
     cross_exchange: CrossExchange
+    sequence_fraction: Fraction
+
+
+class EqSizeChecks(ConfigModel):
+    tolerance: Fraction
 
 
 class Basis(ConfigModel):
@@ -120,6 +125,7 @@ class Freshness(ConfigModel):
 class DqConfig(ConfigModel):
     eq_eod: EqEodChecks
     fo_eod: FoEodChecks
+    eq_size: EqSizeChecks
     corporate_action: CorporateActionChecks
     fundamentals: FundamentalsChecks
     raw_audit: RawAudit

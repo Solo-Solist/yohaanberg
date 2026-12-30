@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -405,7 +405,10 @@ class ReleaseBuilder:
         self._written.clear()
         self._done = True
 
-    def commit(self) -> Release:
+    def commit(self, save: Callable[[Release], None] | None = None) -> Release:
+        """Write the release. Readers see it with the last step, the name of its manifest.
+        ``save`` runs just before that: a caller with more to write to the database does it
+        there and commits, so no reader finds a release that the database does not know."""
         self._open()
         release = Release(
             release_id=self.release_id,
@@ -423,6 +426,8 @@ class ReleaseBuilder:
         temporary = path.with_suffix(".json.tmp")
         temporary.write_bytes(release.to_bytes())
         self.catalog.record(release)
+        if save is not None:
+            save(release)
         temporary.rename(path)
         self._done = True
         return release

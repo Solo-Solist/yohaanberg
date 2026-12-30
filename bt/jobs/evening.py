@@ -1,0 +1,222 @@
+"""The evening run: the files of the session into the data release (ticket P4-03).
+
+    python -m bt.jobs.evening --from 2024-07-08     the very first time
+    python -m bt.jobs.evening                       every evening from 17:45
+    python -m bt.jobs.evening --again               download the last session once more
+    python -m bt.jobs.evening --again --accept Q16 --because "a stand-in for the demerger of X"
+
+Takes every session after the last one of the release, in order. Exit code:
+
+0   all of them are in
+3   a file is not there yet and may still come (deadlines in ``config/dq.yaml``), or another
+    run is at work: run it again in a few minutes
+1   a session could not be taken; a P1 message says why and what to do, and there are no new
+    signals until it is in
+
+``--again`` also takes the last session of the release again, for a file that came late or
+was corrected. ``--accept`` lets the first session of this run through although that check
+fails; the reason is kept with the result of the check.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import sys
+from collections.abc import Callable, Mapping, Sequence
+
+import psycopg
+
+from bt.common.errors import BTError, ConfigError
+from bt.common.logging import configure_logging, get_logger
+from bt.common.metrics import git_sha
+from bt.common.numbers import grouped
+from bt.common.settings import Settings, get_settings
+from bt.common.timeutil import Clock, SystemClock
+from bt.data import evening
+from bt.data.connectors.config import SourcesConfig
+from bt.data.connectors.http import PoliteClient
+from bt.data.evening import NEXT_SESSION, EveningError, Rules, Taken, few
+from bt.data.quality.result import FOUND, CheckResult, DqBlocked
+from bt.data.store import open_raw_store
+from bt.data.store.release import latest_release
+from bt.live.chain import Connection
+from bt.live.notifier import Alert, Severity, send_alert
+
+WAIT = 3
+SHOWN = 30  # lines of a message
+AGAIN = "python -m bt.jobs.evening --again"
+ROWS = {
+    "eq_eod": "rows of shares and bonds",
+    "eq_size": "market values",
+    "fo_eod": "futures and options",
+    "index_eod": "index levels",
+}
+
+log = get_logger(__name__)
+
+
+def sessions(
+    rules: Rules, last: dt.date | None, now: dt.datetime, first: dt.date | None, again: bool
+) -> tuple[dt.date, ...]:
+    if last is None:
+        if first is None:
+            raise ConfigError("there is no session yet: name the first one with --from")
+        return evening.due(rules, first - dt.timedelta(days=1), now)
+    if first is not None:
+        raise ConfigError(f"the release goes to {last} already: --from is for the very first time")
+    return evening.due(rules, last, now) or ((last,) if again else ())
+
+
+def finding(found: CheckResult) -> str:
+    """One failed check in words, with the names of the shares."""
+    names = [str(row["symbol"]) for row in found.sample if row.get("symbol")]
+    who = f": {few(names, 5, found.n_fail)}" if names else ""
+    count = f"{grouped(found.n_fail)} of {grouped(found.n_checked)}"
+    return f"{found.check_id} {FOUND[found.check_id]}, {count} ({found.dataset}){who}"
+
+
+def rows_of(found: CheckResult) -> list[str]:
+    return ["  " + ", ".join(f"{k} {v}" for k, v in row.items()) for row in found.sample[:3]]
+
+
+def what_to_do(session: dt.date, error: BTError) -> str:
+    steps = [f"{AGAIN} downloads the files once more: they may be corrected by now."]
+    if isinstance(error, DqBlocked):
+        lines = [line for r in error.blocking for line in (finding(r), *rows_of(r))]
+        accept = " ".join(f"--accept {r.check_id}" for r in error.blocking)
+        steps = [
+            "Compare the rows with the file and with Kite.",
+            *steps,
+            f'When the data is right as it is: the same with {accept} --because "REASON"',
+        ]
+    else:
+        lines = [str(error)]
+        steps = [
+            f"Was {session} a trading day? If not, correct config/calendars.",
+            *steps,
+            "When a file has another layout: ADR 0066 says what was expected.",
+        ]
+    lines.append("There are no new signals and tickets until this session is in.")
+    return "\n".join([*lines, *(f"{n}. {step}" for n, step in enumerate(steps, start=1))])
+
+
+def told(taken: Sequence[Taken]) -> Alert:
+    """The message about sessions that are in."""
+    last = taken[-1]
+    rows = ", ".join(f"{grouped(count)} {ROWS[name]}" for name, count in sorted(last.rows.items()))
+    lines = [f"{rows}. Release {last.release.release_id}."]
+    for one in reversed(taken):
+        said = [f"Without {name}: {why}" for name, why in one.missing.items()]
+        said += one.news
+        said += [finding(r) for r in one.report if r.failed and r.check_id != "Q20"]
+        lines += said if one is last else [f"{one.session}: {line}" for line in said]
+    if len(lines) > SHOWN:
+        lines = [*lines[:SHOWN], f"and {len(lines) - SHOWN} more lines"]
+    gaps = any(name not in NEXT_SESSION for one in taken for name in one.missing)
+    title = f"{last.session}: the data is in" + (", with gaps" if gaps else "")
+    if len(taken) > 1:
+        title += f" ({len(taken)} sessions from {taken[0].session})"
+    severity = Severity.P2 if gaps else Severity.P3
+    return Alert(f"evening:{last.session}", severity, title, "\n".join(lines), "evening")
+
+
+def run(
+    conn: Connection,
+    client: PoliteClient,
+    settings: Settings,
+    clock: Clock,
+    args: argparse.Namespace,
+    out: Callable[[Alert], object],
+) -> int:
+    if not evening.alone(conn):
+        sys.stdout.write("another run is at work\n")
+        return WAIT
+    rules = Rules.load(settings.config_dir)
+    raw = open_raw_store(settings, conn)
+    last = evening.last_session(latest_release(settings.lake_root))
+    todo = sessions(rules, last, clock.now(), args.first, args.again)
+    accepted: Mapping[str, str] = dict.fromkeys(args.accept, args.because)
+    if not todo:
+        sys.stdout.write(f"nothing to do: the release goes to {last}\n")
+    taken: list[Taken] = []
+    code = 0
+    for session in todo:
+        try:
+            files = evening.fetch(
+                client,
+                raw,
+                rules,
+                session,
+                latest=session == todo[-1],
+                refetch=args.again,
+                clock=clock,
+            )
+            conn.commit()
+            late = evening.waiting(files, rules, clock.now())
+            if late:
+                sys.stdout.write(f"{session}: not there yet: {', '.join(late)}\n")
+                code = WAIT
+                break
+            one = evening.take(
+                conn,
+                files,
+                rules,
+                settings.lake_root,
+                now=clock.now(),
+                code_sha=git_sha(),
+                accepted=accepted if session == todo[0] else {},
+            )
+        except Exception as error:
+            conn.rollback()
+            log.exception("session_not_taken", session=str(session))
+            what = f"{type(error).__name__}, see the log"
+            known = error if isinstance(error, BTError) else EveningError(what)
+            title = f"{session}: the data is not in"
+            body = what_to_do(session, known)
+            out(Alert(f"evening:{session}", Severity.P1, title, body, "evening"))
+            code = 1
+            break
+        taken.append(one)
+        sys.stdout.write(f"{session}: release {one.release.release_id}\n")
+    if taken:
+        out(told(taken))
+    return code
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    settings: Settings | None = None,
+    send: Callable[[Alert, Settings], object] = send_alert,
+    clock: Clock | None = None,
+    connect: Callable[[SourcesConfig], PoliteClient] = PoliteClient,
+) -> int:
+    parser = argparse.ArgumentParser(prog="python -m bt.jobs.evening")
+    parser.add_argument("--from", dest="first", type=dt.date.fromisoformat, help="first session")
+    parser.add_argument("--again", action="store_true", help="download the last session again")
+    parser.add_argument("--accept", action="append", default=[], metavar="ID", help="a check")
+    parser.add_argument("--because", help="why the failed check does not matter")
+    args = parser.parse_args(argv)
+    if bool(args.accept) != bool(args.because and args.because.strip()):
+        parser.error("--accept and --because go together")
+    settings = settings or get_settings()
+    configure_logging(level=settings.log_level, json=settings.log_json, service="evening")
+    if settings.postgres_dsn is None:
+        raise ConfigError("BT_POSTGRES_DSN is not set")
+    rules_sources = Rules.load(settings.config_dir).sources
+    with (
+        psycopg.connect(str(settings.postgres_dsn)) as conn,
+        connect(rules_sources) as client,
+    ):
+        return run(
+            conn,
+            client,
+            settings,
+            clock or SystemClock(),
+            args,
+            lambda alert: send(alert, settings),
+        )
+
+
+if __name__ == "__main__":
+    sys.exit(main())
