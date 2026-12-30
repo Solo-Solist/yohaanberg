@@ -1,8 +1,9 @@
 """The kill levels K0 to K5 as alarms with a list of what to do by hand (README R6 and R21,
 spec 07 s8; ticket P4-09).
 
-``judge`` holds the book against the levels in ``config/risk.yaml``, ``judge_tickets`` the
-tickets of the day and ``judge_prices`` the prices themselves. Some alarms stop the book:
+``read`` holds the book against the levels in ``config/risk.yaml`` and ``judge`` names those
+that are reached; ``judge_tickets`` looks at the tickets of the day and ``judge_prices`` at the
+prices themselves. Some alarms stop the book:
 ``obstacles`` (``bt/live/tickets.py``) then holds back new tickets until the trader writes why it
 goes on. Nothing here trades.
 """
@@ -126,10 +127,22 @@ class Alarm:
 # ------------------------------------------------------------------------------- the levels
 
 
-def judge(
+@dataclass(frozen=True)
+class Reading:
+    """A measure of the book against one of its levels."""
+
+    level: Level
+    measure: str
+    value: float | None  # none without a price
+    limit: float
+    text: str  # with a place for the value
+    do: Do
+
+
+def read(
     now: Worth, prices: Mapping[str, Quote], breaker: Decimal, risk: RiskConfig
-) -> list[Alarm]:
-    """K1 to K4 for the book as a whole; of each measure only the highest level. ``breaker``:
+) -> list[Reading]:
+    """K1 to K4 for the book as a whole, of each measure the highest level first. ``breaker``:
     the move of an index that halts the market."""
     ladder, lost = risk.kill_ladder, now.lost
     book, k4 = ladder.k2_book_intraday, ladder.k4_drawdown
@@ -137,35 +150,43 @@ def judge(
     if now.volatility is not None:
         most = min(most, book.loss_daily_vol_multiple * now.volatility)
     below, today = "{:.2%} below the highest close", "{:.2%} of NAV lost today"
-    rows: list[tuple[Level, str, float, float, str, Do]] = [
-        ("K4", "drawdown", now.drawdown, k4.drawdown_from_hwm, below, "close"),
-        ("K3", "drawdown", now.drawdown, ladder.k3_drawdown.drawdown_from_hwm, below, "cut"),
-        ("K2", "loss", lost, most, today, "reduce"),
+    rows = [
+        Reading("K4", "drawdown", now.drawdown, k4.drawdown_from_hwm, below, "close"),
+        Reading("K3", "drawdown", now.drawdown, ladder.k3_drawdown.drawdown_from_hwm, below, "cut"),
+        Reading("K2", "loss", lost, most, today, "reduce"),
     ]
     if now.var_red:
         text = f"{today} while the VaR model is red"
-        rows.insert(0, ("K4", "loss", lost, k4.var_red_day_loss_nav, text, "close"))
-    alarms, moves = [], dict[str, float]()
+        rows.insert(0, Reading("K4", "loss", lost, k4.var_red_day_loss_nav, text, "close"))
+    moves = dict[str, float]()
     for name in (VIX, *INDICES):
         quote, called = prices.get(name), name.partition(":")[2]
-        if quote is None or not quote.close:
-            alarms.append(Alarm("K2", f"no {called}", f"there is no price of {called}", "level"))
-            continue
-        moves[name] = move = float(quote.price / quote.close - 1)
+        size = None
+        if quote is not None and quote.close:
+            moves[name] = move = float(quote.price / quote.close - 1)
+            size = move if name == VIX else abs(move)
         text = f"{{:.1%}} move of {called} since yesterday"
         limit = book.india_vix_intraday_jump if name == VIX else float(breaker)
-        rows.append(("K2", called, move if name == VIX else abs(move), limit, text, "reduce"))
+        rows.append(Reading("K2", called, size, limit, text, "reduce"))
     volatility = risk.limits.ex_ante_vol_annual.soft
     if risk.book_mode == "long_only":  # against the market
         volatility = risk.long_only.tracking_error_annual.soft
         lost, today = lost + moves.get(INDICES[0], 0.0), f"{today}, less what the NIFTY 50 lost"
     budget = ladder.k1_sleeve_intraday.pnl_sigma_multiple * volatility
-    rows.append(("K1", "loss", lost, budget / math.sqrt(SESSIONS_PER_YEAR), today, "reduce"))
-    found: dict[str, Alarm] = {}
-    for level, measure, value, limit, text, do in rows:
-        if value >= limit:
-            alarm = Alarm(level, measure, f"{text.format(value)}, level {limit:.2%}", do)
-            found.setdefault(measure, alarm)
+    limit = budget / math.sqrt(SESSIONS_PER_YEAR)
+    return [*rows, Reading("K1", "loss", lost, limit, today, "reduce")]
+
+
+def judge(readings: Iterable[Reading]) -> list[Alarm]:
+    """Of each measure the highest level that is reached, and what has no price."""
+    alarms, found = [], dict[str, Alarm]()
+    for row in readings:
+        name = row.measure
+        if row.value is None:
+            alarms.append(Alarm(row.level, f"no {name}", f"there is no price of {name}", "level"))
+        elif row.value >= row.limit:
+            text = f"{row.text.format(row.value)}, level {row.limit:.2%}"
+            found.setdefault(name, Alarm(row.level, name, text, row.do))
     return [*alarms, *found.values()]
 
 

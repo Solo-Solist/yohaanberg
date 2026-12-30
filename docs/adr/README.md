@@ -68,3 +68,4 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0061](0061-p4-broker-link-choices.md) | P4 live choices (read-only link to the broker) | Accepted |
 | [0062](0062-p4-reconciliation-choices.md) | P4 live choices (comparison with the broker) | Accepted |
 | [0063](0063-p4-alarm-choices.md) | P4 live choices (alarms) | Accepted |
+| [0064](0064-p4-minute-prices-choices.md) | P4 live choices (prices during the day) | Accepted |

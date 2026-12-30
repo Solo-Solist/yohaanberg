@@ -48,7 +48,7 @@
 
 ## Evidence
 
-- `tests/integration/test_alarms.py` (44 tests, with a made-up account and prices). Acceptance ("each threshold fires a Telegram P1 with the action list"): eleven cases compare the whole message, word for word. One story goes from K3 to K4 and to an empty book, with trades made from the lists.
+- `tests/integration/test_alarms.py` (45 tests with those of P4-10, with a made-up account and prices). Acceptance ("each threshold fires a Telegram P1 with the action list"): eleven cases compare the whole message, word for word. One story goes from K3 to K4 and to an empty book, with trades made from the lists.
 - The value, today's profit and the drawdown were compared with plain bookkeeping over a quarter of random trades, deposits, bonus issues and missing evenings, for 63 random quarters.
 - `tests/unit/live/test_alarms.py` (58 tests): every level just below and at its threshold, the lists of trades, the messages.
 - 146 deliberate errors in the code, each caught by a test.

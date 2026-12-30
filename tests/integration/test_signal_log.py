@@ -315,7 +315,8 @@ def test_every_log_of_the_schema_is_protected_and_checked(conn: Connection) -> N
                        FROM aclexplode(coalesce(c.relacl, acldefault('r', c.relowner)))
                       WHERE privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE'))
           FROM pg_class AS c
-         WHERE c.relnamespace = 'live'::regnamespace AND c.relkind = 'r' ORDER BY 1
+         WHERE c.relnamespace = 'live'::regnamespace AND c.relkind = 'r'
+           AND c.relname <> 'minutes' ORDER BY 1  -- no log: forgotten after a month (ADR 0064)
     """
     assert conn.execute(query).fetchall() == [
         (log, ["append_only", "chain"], []) for log in sorted(anchor_logs.LOGS)

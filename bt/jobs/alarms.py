@@ -24,7 +24,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import cache
@@ -57,14 +57,16 @@ from bt.live.alarms import (
     last_goal,
     lines,
     message,
+    read,
     record,
     resume,
     smaller,
     untold,
 )
-from bt.live.broker import Ask, Quote, ask_kite, held, quotes, trades_of_today
+from bt.live.broker import Ask, ask_kite, held, quotes, trades_of_today
 from bt.live.chain import Connection
-from bt.live.nav import Worth, listing, look, stale
+from bt.live.minutes import View, remember
+from bt.live.nav import listing, look, stale
 from bt.live.notifier import Alert, Outcome, Severity, send_alert
 from bt.live.ticket_export import kite_baskets
 from bt.live.tickets import MARKET_CLOSE, MARKET_OPEN, way_out
@@ -103,15 +105,6 @@ class Desk:
         return lambda day, segment, side, value: float(terms(day, segment, side).cost(value))
 
 
-@dataclass(frozen=True)
-class View:
-    """What a run has seen of the book."""
-
-    worth: Worth
-    prices: Mapping[str, Quote]
-    alarms: Sequence[Alarm]
-
-
 def _view(
     conn: Connection, book: str, now: dt.datetime, ask: Ask, desk: Desk, *, closed: bool
 ) -> View | None:
@@ -132,7 +125,8 @@ def _view(
     prices = quotes(ask, {*map(listing, symbols), VIX, *INDICES})
     worth = look(conn, book, session, trades, prices, desk.calendar, desk.charges(), desk.var)
     breaker = desk.rules.circuit_breaker(session).levels[0].trigger
-    alarms = judge(worth, prices, breaker, desk.risk)
+    readings = read(worth, prices, breaker, desk.risk)
+    alarms = judge(readings)
     if closed:
         most = desk.risk.kill_ladder.k1_sleeve_intraday.stale_quote_held_fraction
         old = stale(worth.held, prices, ist_datetime(session, MARKET_OPEN))
@@ -141,7 +135,7 @@ def _view(
     else:
         alarms += judge_prices(symbols, prices, now, desk.risk)
         alarms += judge_tickets(conn, book, session, trades, prices, now, desk.risk)
-    return View(worth, prices, alarms)
+    return View(worth, prices, readings, alarms)
 
 
 def tell(
@@ -201,6 +195,7 @@ def observe(
         view = _view(conn, book, now, ask, desk, closed=closed)
         if view is None:
             return f"{book} has no positions and no open tickets", 0
+        remember(conn, book, now, view)
         alarms = [*view.alarms]
     except BTError as error:
         if closed:

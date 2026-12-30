@@ -16,7 +16,18 @@ import pytest
 from bt.common.config import RiskConfig, load_config
 from bt.common.rules.models import Segment, Side
 from bt.common.timeutil import IST
-from bt.live.alarms import INDICES, STEPS, STOPS, VIX, Alarm, judge, judge_prices, message, smaller
+from bt.live.alarms import (
+    INDICES,
+    STEPS,
+    STOPS,
+    VIX,
+    Alarm,
+    judge,
+    judge_prices,
+    message,
+    read,
+    smaller,
+)
 from bt.live.broker import Quote
 from bt.live.nav import Worth, listing, segment, stale
 from bt.live.notifier import MAX_TEXT, Severity
@@ -45,7 +56,7 @@ def found(
     now: Worth, market: Mapping[str, tuple[float, float]] | None = None, risk: RiskConfig = RISK
 ) -> list[tuple[str, str, str]]:
     prices = {name: quote(*pair) for name, pair in (CALM | dict(market or {})).items()}
-    return [(a.level, a.measure, a.do) for a in judge(now, prices, BREAKER, risk)]
+    return [(a.level, a.measure, a.do) for a in judge(read(now, prices, BREAKER, risk))]
 
 
 @pytest.mark.parametrize(
@@ -100,7 +111,7 @@ def test_the_levels_of_the_market(
 
 
 def test_a_level_that_cannot_be_watched() -> None:
-    alarms = judge(worth(0.015), {}, BREAKER, RISK)
+    alarms = judge(read(worth(0.015), {}, BREAKER, RISK))
     assert alarms == [
         Alarm("K2", "no INDIA VIX", "there is no price of INDIA VIX", "level"),
         Alarm("K2", "no NIFTY 50", "there is no price of NIFTY 50", "level"),
@@ -119,7 +130,7 @@ def test_a_long_only_book_is_held_against_the_market() -> None:
     risen = {INDICES[0]: (25250, 25000)}
     assert found(worth(limit - 0.01 + 1e-5), risen, risk) == [("K1", "loss", "reduce")]
     prices = {name: quote(*pair) for name, pair in (CALM | risen).items()}
-    (alarm,) = judge(worth(0.0), prices, BREAKER, risk)
+    (alarm,) = judge(read(worth(0.0), prices, BREAKER, risk))
     assert alarm.text == (
         f"1.00% of NAV lost today, less what the NIFTY 50 lost, level {limit:.2%}"
     )
@@ -262,7 +273,8 @@ def test_a_message_that_stops_the_book() -> None:
         change={"INFY": -120000.4, "M&M": -40000.0, "TCS": 5000.0},
         drawdown=0.032,
     )
-    alarms = judge(now, {name: quote(*pair) for name, pair in CALM.items()}, BREAKER, RISK)
+    prices = {name: quote(*pair) for name, pair in CALM.items()}
+    alarms = judge(read(now, prices, BREAKER, RISK))
     alert = message("E1", "reduce", alarms, ["T-1 BUY 5 X"], now, None, 0.5)
     assert (alert.key, alert.severity, alert.source) == ("alarm:E1:reduce", Severity.P1, "alarms")
     assert alert.title == "E1: K2, stop, no position may get larger"

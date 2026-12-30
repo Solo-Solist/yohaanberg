@@ -61,6 +61,7 @@ START = {"INFY": (4000, 1500), "M&M": (1000, 3000), TCS: (-1050, 3000), SBIN: (-
 MARKET = {"INDIA VIX": 10, "NIFTY 50": 25000, "SENSEX": 80000, "INFY26JUNFUT": 1500}
 RISK, VAR = load_config(REPO / "config").risk, load_scenarios(REPO / "config").var
 CALENDAR = TradingCalendar.from_seed(REPO / "config" / "calendars")
+TIME = "%Y-%m-%d %H:%M:%S"
 
 
 def called(symbol: str) -> str:
@@ -86,9 +87,11 @@ class Market(Account):
             return super().__call__(what)
         rows = {}
         for symbol, (price, close) in self.price.items():
-            when = f"{self.old.get(symbol, self.now):%Y-%m-%d %H:%M:%S}"
+            when = self.old.get(symbol, self.now)
+            traded = when - dt.timedelta(seconds=1)
             rows[called(symbol)] = QUOTE | {
-                "timestamp": when, "last_trade_time": when, "last_price": price,
+                "timestamp": f"{when:{TIME}}", "last_trade_time": f"{traded:{TIME}}",
+                "last_price": price,
                 "ohlc": {"close": close}, "lower_circuit_limit": 0, "upper_circuit_limit": 0,
             }  # fmt: skip
         return json.dumps({name: rows[name] for name in names if name in rows})
@@ -377,6 +380,9 @@ def test_from_a_drawdown_to_the_end(
     assert left(clock(10, 12)) == ["nothing is left to trade"]
     # none of it is on record yet, but the watch knows; a second list is not sent
     assert alarms(own, clock(10, 13), kite, "watch", "E1") == (1, [])
+    with psycopg.connect(own) as conn:
+        query = "SELECT alarms -> 0 ->> 'do' FROM live.minutes WHERE at = %s"
+        assert conn.execute(query, [clock(10, 13)]).fetchone() == ("cut",)  # the screens still do
     out = capsys.readouterr().out.splitlines()
     assert out[0].endswith("3 positions")
     assert out[1].startswith("K3: 10.")
@@ -391,6 +397,8 @@ def test_from_a_drawdown_to_the_end(
     assert (code, sent) == (1, [])
     with psycopg.connect(own) as conn:
         assert positions(conn) == {"INFY": 2000, "M&M": 500, TCS: -525}
+        last = conn.execute("SELECT max(at) FROM live.minutes").fetchone()
+        assert last == (clock(16, 20),)  # the screens have the prices of the close
     capsys.readouterr()
     assert alarms(own, clock(18), kite, "resume", "E1", "one bad day") == (0, [])
     assert capsys.readouterr().out.startswith("ended:\nK3: 10.04% below the highest close, level")
@@ -787,6 +795,7 @@ def test_trades_of_the_day(shared: str, capsys: pytest.CaptureFixture[str]) -> N
     """A name that is new today and one that is gone, neither written down yet, and one that
     was taken out by hand."""
     kite = begin(shared, "TODAY", MONDAY)
+    past(shared, "TODAY", {FRIDAY: (10.5e6, 5e5)})  # Monday has no row
     words = ("adjust", "TODAY", SBIN, "3000", "1000", "never in the account")
     assert trades(shared, clock(9), kite, *words) == 0
     kite.price["NEW"] = (105, 100)
@@ -802,6 +811,45 @@ def test_trades_of_the_day(shared: str, capsys: pytest.CaptureFixture[str]) -> N
     made = float(out.partition("today +")[2].partition(" ")[0].replace(",", ""))
     assert made == pytest.approx(4000 + 10_000 - paid, abs=0.5)
     assert out.endswith("3 positions\n")
+    # the screens get the same, with the names that are gone
+    with psycopg.connect(shared) as conn:
+        query = "SELECT * FROM live.minutes WHERE book = 'TODAY'"
+        (row,) = conn.execute(query).fetchall()
+    _, at_, value, today, drawdown, held, prices, readings, reached = row
+    assert (at_, round(today)) == (clock(10), made)
+    assert (value, drawdown) == pytest.approx((1e7 + today, 1 - (1e7 + today) / 10.5e6))
+    assert {name: row["quantity"] for name, row in held.items()} == {
+        "INFY": 4000, "NEW": 1000, TCS: -1050, "M&M": 0, SBIN: 0,
+    }  # fmt: skip
+    assert (held["NEW"]["mark"], held["M&M"]["mark"]) == (105.0, None)
+    assert sum(row["today"] for row in held.values()) == pytest.approx(today)
+    assert prices["NSE:NEW"] == {"price": "105", "close": "100", "at": "2026-06-02T10:00:00+05:30"}
+    assert {"NSE:INDIA VIX", "BSE:SENSEX", "NSE:NIFTY 50"} < prices.keys()
+    assert [(row["level"], row["measure"]) for row in readings] == [
+        ("K4", "drawdown"), ("K3", "drawdown"), ("K2", "loss"), ("K2", "INDIA VIX"),
+        ("K2", "NIFTY 50"), ("K2", "SENSEX"), ("K1", "loss"),
+    ]  # fmt: skip
+    assert (readings[1]["value"], readings[1]["limit"]) == (drawdown, 0.10)
+    assert reached == []
+
+
+def test_what_the_watch_saw_is_kept_for_a_month(shared: str) -> None:
+    old = [begin(shared, book, FRIDAY) and book for book in ("MONTH", "OTHER")]
+    kite = begin(shared, "NEWER", FRIDAY)
+    long_ago = clock(10, day=SESSION - dt.timedelta(days=32))
+    with psycopg.connect(shared) as conn:
+        for book in old:
+            for at_ in (long_ago, long_ago + dt.timedelta(days=2)):
+                values = [book, at_, 1.0, 0.0, 0.0, *[Jsonb({})] * 4]
+                conn.execute(f"INSERT INTO live.minutes VALUES ({', '.join(['%s'] * 9)})", values)
+    for _ in range(2):  # the same minute twice is no error
+        assert alarms(shared, clock(10), kite, "watch", "MONTH") == (0, [])
+    with psycopg.connect(shared) as conn:
+        counts = [
+            conn.execute("SELECT count(*) FROM live.minutes WHERE book = %s", [book]).fetchone()
+            for book in old
+        ]
+    assert counts == [(2,), (2,)]
 
 
 # ------------------------------------------------------------------------------- the tickets
@@ -1064,7 +1112,8 @@ def test_what_is_held_as_an_instrument(conn: Connection) -> None:
     assert found.keys() == held.keys() - {"GONE"}
     infy = found["INFY26JUNFUT"]
     assert (infy.lot, infy.largest_order, infy.segment) == (400, 16000, Segment.FUT)
-    assert (infy.price, infy.traded_at, infy.token) == (D(1500), clock(10), 1594)
+    traded_at = clock(10) - dt.timedelta(seconds=1)
+    assert (infy.price, infy.traded_at, infy.token) == (D(1500), traded_at, 1594)
     assert (found[TCS].lot, found[TCS].largest_order) == (1050, None)
     assert (found["M&M"].lot, found["M&M"].segment) == (1, Segment.EQ_DELIVERY)
     # the tick of a price a quarter higher: at 900 it is still 0.05
