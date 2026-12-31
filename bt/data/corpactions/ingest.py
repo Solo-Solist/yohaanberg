@@ -2,7 +2,8 @@
 
 For every announcement of one feed document:
 
-1. find the security (ISIN, else symbol and series, else scrip code; never guessed);
+1. find the security (ISIN, else symbol and series, else scrip code; never guessed). NSE's
+   daily file has nothing but the symbol, as it is on the day of the file (``named_on``);
 2. read the subject into typed terms; compute the factor where the terms alone give it
    (split, consolidation, bonus). Dividend and rights factors need the last cum close
    and are filled by the adjustment engine (P1-10). Demergers, mergers, capital
@@ -15,6 +16,8 @@ Rules that matter:
 - **Two exchanges.** When NSE and BSE report the same action with the same terms, the
   record becomes ``exchange=BOTH`` and ``verified``. When their terms differ it becomes
   ``pending_review``; no factor from either is trusted.
+- **A text that says less changes nothing.** A dividend keeps its amount, and an action that
+  was understood its terms, when a later text is cut shorter.
 - **Analyst decisions hold.** A record that is ``manual_override`` or ``rejected`` is never
   changed by a feed; the report lists it under ``held``.
 - **Moved ex-dates** (spec 02 edge case 10) are one action with a new version, not two
@@ -33,7 +36,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Protocol
@@ -111,14 +114,23 @@ def published(announcement: CaAnnouncement, first_seen_at: dt.datetime) -> tuple
     return (seen, "FIRST_SEEN") if seen < ex_open else (ex_open, "EX_DATE_OPEN")
 
 
-def resolve(index: IdentifierIndex, announcement: CaAnnouncement) -> Resolution:
+def resolve(
+    index: IdentifierIndex, announcement: CaAnnouncement, named_on: dt.date | None = None
+) -> Resolution:
     """The security an announcement is about, on its ex-date.
 
     An action that changes the ISIN may be quoted with the ISIN of the last cum day, so
     an identifier unknown on the ex-date is tried once more on the day before. It may also
     be quoted with the ISIN that it brings: then the share is the one with this symbol, if
     the two numbers differ in nothing but the serial part.
+
+    ``named_on``: the document calls each share by its symbol of that day, and that is all.
     """
+    if named_on is not None:
+        named = index.lookup(Attr.NSE_SYMBOL, announcement.symbol or "", named_on)
+        if named is None:
+            return Resolution(None, miss=Miss.SYMBOL_UNKNOWN)
+        return Resolution(named, Method.SYMBOL_SERIES)
     resolution = Resolution(None, miss=Miss.NO_IDENTIFIER)
     for day in (announcement.ex_date, announcement.ex_date - dt.timedelta(days=1)):
         if announcement.exchange == "BSE":
@@ -194,21 +206,50 @@ def _record(
     )
 
 
+def with_face_value(
+    rights: CaRecord, face_value: Decimal, day: dt.date, others: Iterable[CaRecord]
+) -> CaRecord | None:
+    """A rights issue at a premium on a face value that no file named at the time.
+
+    ``face_value`` is the one of ``day``. ``others`` are the actions of the share: the splits
+    since the rights issue lead back to the one of then. ``None`` when they do not.
+    """
+    splits = [
+        one
+        for one in others
+        if one.ca_type in (CaType.SPLIT, CaType.CONSOLIDATION)
+        and rights.ex_date < one.ex_date <= day
+    ]
+    for split in sorted(splits, key=lambda one: one.ex_date, reverse=True):
+        if split.fv_new != face_value or split.fv_old is None:
+            return None
+        face_value = split.fv_old
+    actions = parse_subject(rights.raw_subject or "", face_value=face_value)
+    if len(actions) != 1 or actions[0].needs_review or actions[0].rights_price is None:
+        return None
+    return replace(
+        rights,
+        rights_price=actions[0].rights_price,
+        factor_method="TERP",
+        factor_status="auto",
+        note=f"with a face value of {face_value:f}, from later files",
+    )
+
+
 def _combine(records: list[CaRecord]) -> CaRecord:
     """Several records of one document for one ``(security, type, ex-date)``."""
     first = records[0]
     if all(r.terms() == first.terms() for r in records):
         return first
     subjects = " | ".join(dict.fromkeys(r.raw_subject or "" for r in records))
-    if first.ca_type in _DIVIDENDS and all(
-        r.cash_per_share is not None and r.factor_status == "auto" for r in records
-    ):
-        total = sum((r.cash_per_share for r in records if r.cash_per_share), Decimal(0))
+    if first.ca_type in _DIVIDENDS and all(r.factor_status == "auto" for r in records):
+        amounts = [r.cash_per_share for r in records if r.cash_per_share is not None]
+        whole = len(amounts) == len(records)
         return replace(
             first,
-            cash_per_share=total,
+            cash_per_share=sum(amounts, Decimal(0)) if whole else None,
             raw_subject=subjects,
-            note=f"sum of {len(records)} announcements",
+            note=f"sum of {len(records)} announcements" + ("" if whole else ", one has no amount"),
         )
     return replace(
         first,
@@ -224,6 +265,12 @@ def _same(a: CaRecord, b: CaRecord) -> bool:
     return a.terms() == b.terms() and a.record_date == b.record_date
 
 
+def _says_less(new: CaRecord, old: CaRecord) -> bool:
+    if new.factor_status == "pending_review":
+        return old.factor_status != "pending_review"
+    return new.lacks_amount and not old.lacks_amount
+
+
 def _merge_exchanges(existing: CaRecord, new: CaRecord) -> CaRecord:
     """The record after a second exchange reported the action.
 
@@ -232,7 +279,8 @@ def _merge_exchanges(existing: CaRecord, new: CaRecord) -> CaRecord:
     """
     earlier = existing if existing.published_at <= new.published_at else new
     at, basis = earlier.published_at, earlier.published_basis
-    parsed = [r for r in (existing, new) if r.factor_status != "pending_review"]
+    both = (existing, new)
+    parsed = [r for r in both if r.factor_status != "pending_review" and not r.lacks_amount]
     if len(parsed) == 1:
         return replace(parsed[0], exchange="BOTH", published_at=at, published_basis=basis)
     if existing.terms() == new.terms():
@@ -240,7 +288,7 @@ def _merge_exchanges(existing: CaRecord, new: CaRecord) -> CaRecord:
         return replace(
             base,
             exchange="BOTH",
-            factor_status="verified" if parsed else "pending_review",
+            factor_status="verified" if parsed else existing.factor_status,
             note=existing.note or new.note,
             published_at=at,
             published_basis=basis,
@@ -267,6 +315,7 @@ def ingest_announcements(
     first_seen_at: dt.datetime,
     source_doc_id: int | None = None,
     window: tuple[dt.date, dt.date] | None = None,
+    named_on: dt.date | None = None,
 ) -> IngestReport:
     """Apply one feed document. ``window`` is the ex-date range the document fully covers."""
     report = IngestReport(exchange=exchange)
@@ -274,7 +323,7 @@ def ingest_announcements(
     for announcement in announcements:
         if announcement.exchange != exchange:
             raise ValueError(f"{announcement.exchange} announcement in a {exchange} document")
-        resolution = resolve(index, announcement)
+        resolution = resolve(index, announcement, named_on)
         if resolution.security_id is None:
             report.unattached.append(
                 Unattached(announcement, resolution.miss or Miss.NO_IDENTIFIER)
@@ -313,7 +362,7 @@ def ingest_announcements(
         if current.record.factor_status in HELD_STATUSES:
             report.held.append(current)
         elif current.record.exchange in (exchange, "BOTH"):
-            if _same(current.record, record):
+            if _same(current.record, record) or _says_less(record, current.record):
                 report.unchanged += 1
             else:
                 report.revised.append(store.revise(current.ca_id, record))

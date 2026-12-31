@@ -63,6 +63,7 @@ def test_bonus_without_a_ratio_needs_review() -> None:
             "Consolidation - From Re 1/- Per Share To Rs 10/- Per Share",
             "1", "10", CaType.CONSOLIDATION,
         ),
+        ("FVCONSOL RE 1 TO RS 10", "1", "10", CaType.CONSOLIDATION),
         # The face values decide, whatever word the exchange used.
         ("Face Value Split - From Re 1/- Per Share To Rs 10/- Per Share", "1", "10",
          CaType.CONSOLIDATION),
@@ -115,13 +116,31 @@ def test_percent_dividend_uses_the_face_value() -> None:
     action = one("Dividend - 35%", face_value="10")
     assert (action.ca_type, action.cash_per_share) == (CaType.DIVIDEND, D("3.5"))
     unknown = one("Dividend - 35%")
-    assert unknown.needs_review
-    assert unknown.cash_per_share is None
+    assert (unknown.cash_per_share, unknown.note) == (None, "35% of an unknown face value")
+    unclear = one("Dividend - 35%, Rs 3.5 Or Rs 4", face_value="10")
+    assert (unclear.cash_per_share, unclear.note) == (None, "2 amounts")
 
 
-def test_dividend_without_an_amount_needs_review() -> None:
-    assert one("Dividend").needs_review
-    assert one("Interim Dividend - Rs 2 Per Share / Final Dividend").needs_review
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "Dividend",
+        "Interim Dividend - Rs 2 Per Share / Final Dividend",
+        "Interim Dividend - Rs 2 Per Equity Share / Final Dividend",
+        "Interim Dividend - Rs 2 Per Share, one more of Rs 3",
+        "INTERIM DIVIDEND",
+        "AGM/DIVIDEND",
+        "AGM/DIV/SPDV-RS 9",
+        "DIV-RS 2 + RS 3",
+        "AGM/DIV-RS 2/3/4",
+        "DIV XYZ",
+    ],
+)
+def test_a_dividend_without_a_clear_amount_is_kept_without_one(subject: str) -> None:
+    action = one(subject)
+    assert (action.ca_type, action.cash_per_share) == (CaType.DIVIDEND, None)
+    assert not action.needs_review
+    assert action.note
 
 
 def test_meeting_next_to_a_dividend_is_dropped() -> None:
@@ -170,6 +189,8 @@ def test_rights_without_price_or_ratio_needs_review(subject: str) -> None:
         ("Scheme Of Arrangement", CaType.OTHER),
         ("Capital Reduction", CaType.CAPITAL_REDUCTION),
         ("Reduction of Capital", CaType.CAPITAL_REDUCTION),
+        ("Division Of The Company", CaType.OTHER),
+        ("Divestment", CaType.OTHER),
         ("Something The Exchange Never Said Before", CaType.OTHER),
         ("", CaType.OTHER),
     ],
@@ -215,4 +236,121 @@ def test_unrecognised_part_is_flagged_not_dropped() -> None:
 
 def test_words_ending_in_re_are_not_read_as_rupees() -> None:
     # "Share 5" must not become Re 5.
-    assert one("Dividend Per Share 5").needs_review
+    assert one("Dividend For Each Share 5").cash_per_share is None
+
+
+# --- the short words of the daily file (made-up numbers in its wordings) ----------------
+
+
+@pytest.mark.parametrize(
+    ("subject", "cash"),
+    [
+        ("DIV-RS 6 PER SH", "6"),
+        ("AGM/DIV-RS.3.50 PER SHARE", "3.50"),
+        ("AGM/DIV - RE 0.60 PER SHA", "0.60"),
+        ("INTDIV-RS7/-PER SHARE", "7"),
+        ("2ND INT DIV-RS 1.75 PER S", "1.75"),
+        ("AGM/FINDIV RS 12.125 PR S", "12.125"),
+        ("DIVRE 0.80", "0.80"),
+        ("AGM/DIV.RS. 45 PER SHR", "45"),
+        ("/DIV@RS-4 PER EQ SH", "4"),
+        ("INT DV RE.75", "0.75"),
+        ("INT DV RE 2 PER SH", "2"),
+        ("AGM/DIV-RE .35 PER SH", "0.35"),
+        ("AGM/DIV-62 PER SHARE", "62"),
+        ("FINAL DIV 1.4/- PER SHARE", "1.4"),
+    ],
+)
+def test_short_dividend(subject: str, cash: str) -> None:
+    assert one(subject) == ParsedAction(CaType.DIVIDEND, cash_per_share=D(cash))
+
+
+@pytest.mark.parametrize(
+    ("subject", "cash"),
+    [
+        ("DIV-FIN RS.14+SPL RS.6.50", "20.50"),
+        ("AGM/DIV-FIN-RS3+SPLRS 2.5", "5.5"),
+        ("DIV-RE 0.70 + RE 0.40 SPL", "1.10"),
+        ("INT DIV 0.90+SPL DIV 0.30", "1.20"),
+        ("DIV-4.5/SPLDIV-1.5PER SH", "6.0"),
+        ("DIV-RS110SPLDIV-RS230", "340"),
+        ("AGMDIV/SPDV RE 0.35&0.45", "0.80"),
+        ("DIV/SPDV RE 0.65 RE 0.65", "1.30"),
+        ("AGM/DIV/SPDV RS12/3", "15"),
+        ("DIV/SPDV - RS 6 & RS 1.5", "7.5"),
+    ],
+)
+def test_two_short_dividends_are_one_amount(subject: str, cash: str) -> None:
+    action = one(subject)
+    assert (action.ca_type, action.cash_per_share) == (CaType.DIVIDEND, D(cash))
+    assert not action.needs_review
+
+
+def test_a_short_special_dividend() -> None:
+    action = one("SPL INT DIV-RS 18 PER SH")
+    assert (action.ca_type, action.cash_per_share) == (CaType.SPECIAL_DIVIDEND, D(18))
+
+
+@pytest.mark.parametrize(
+    ("subject", "old", "new"),
+    [
+        ("FVSPLT FRM RS 10 TO RE 1", 10, 1),
+        ("FV SPLT FRM RS 10 TO RS 5", 10, 5),  # full: 5 cannot be the start of 50
+        ("FVSPLT FRMRS 100 TO RS 10", 100, 10),
+        ("FVSPLT FRM RS100 TO RE 1", 100, 1),
+        ("FV SPLIT RS.10 TO RS.2", 10, 2),
+    ],
+)
+def test_short_split(subject: str, old: int, new: int) -> None:
+    assert one(subject) == ParsedAction(CaType.SPLIT, fv_old=D(old), fv_new=D(new))
+
+
+def test_short_rights_and_bonus() -> None:
+    for subject in ("RIGHTS 3:40@PRM RS 90", "RIGHTS 3:40 @ PRMRS90/-"):
+        action = one(subject, "2")
+        assert (action.ratio_new, action.ratio_old, action.rights_price) == (D(3), D(40), D(92))
+        assert not action.needs_review
+    assert one("RIGHTS 3:40@PRM RS 90").needs_review
+    assert one("RIGHTS 2:1").needs_review
+    assert one("BONUS 3:2") == ParsedAction(CaType.BONUS, ratio_new=D(3), ratio_old=D(2))
+
+
+def test_a_number_at_the_end_of_the_column_may_go_on() -> None:
+    full = (
+        "AGM/DIV-FIN RS 3+SPL RS 1", "FVSPLT FRM RS 100 TO RS 1", "RIGHTS 10:123 @PRM RS 380",
+        "AGM/EGM/AGM - BONUS 10:11",
+    )  # fmt: skip
+    assert {len(subject) for subject in full} == {25}
+    dividend, split, rights, bonus = (one(subject, "10") for subject in full)
+    assert (dividend.cash_per_share, dividend.needs_review) == (D(4), False)
+    assert "cut off" in dividend.note
+    for half in (split, rights, bonus):
+        assert half.needs_review
+        assert "cut off" in half.note
+    assert not one("RIGHTS 10:123 @PRMRS 380", "10").needs_review  # one shorter
+
+
+@pytest.mark.parametrize(
+    ("subject", "kinds"),
+    [
+        ("DEMERGER/FV SPL/CAP REDTN", [CaType.DEMERGER, CaType.CAPITAL_REDUCTION, CaType.OTHER]),
+        ("BONUS 1:1/FVSPLT 10 TO 5", [CaType.BONUS, CaType.OTHER]),
+        ("CAPITAL REDUCTION", [CaType.CAPITAL_REDUCTION]),
+        ("SCHEME OF ARRANGEMENT", [CaType.OTHER]),
+    ],
+)
+def test_short_words_for_what_a_person_decides(subject: str, kinds: list[CaType]) -> None:
+    actions = parse_subject(subject)
+    assert [action.ca_type for action in actions] == kinds
+    assert actions[-1].needs_review
+
+
+@pytest.mark.parametrize(
+    "subject",
+    ["ANNUAL GENERAL MEETING", "EGM", "ANNUAL BC / AGM", "ANNUAL BOOK CLOSURE", "BUY BACK",
+     "GEN CORPORATE PURPOSE", "EXTRA GENERAL MEETING"],
+)  # fmt: skip
+def test_short_words_for_what_moves_no_price(subject: str) -> None:
+    action = one(subject)
+    assert action.ca_type in (CaType.OTHER, CaType.BUYBACK)
+    assert not action.needs_review

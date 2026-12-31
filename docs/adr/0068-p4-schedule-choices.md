@@ -2,6 +2,7 @@
 
 - Status: Accepted (2026-12-30)
 - Scope: choices made while building P4-13: `config/schedule.yaml`, `bt/live/schedule.py`, `bt/live/messages.py`, `bt/jobs/{schedule,preflight,__main__}.py`, migrations `0019` and `0021`, the table of jobs on HLTH, the service `schedule` in `docker-compose.yml`. Decision 9 changes jobs of P4-03, P4-07, P4-08 and P4-09.
+- Changed by ADR 0095, for a computer that is on in the evening only: which jobs may be missed (decision 5), when "stood still" is said (decision 6), and the heads of the logs, which are stored after the targets and not at 23:30.
 
 ## Decisions
 
@@ -39,7 +40,7 @@ The timetable of the spec (11 s4.1) and where each line is:
 | 19:45 signals | as soon as the prices are in, from 19:00 on; at 22:30 in any case, so that the message says what is missing |
 | 22:00 history | by hand: `evening --from DATE` |
 | 23:00 old sessions of the login | there are none (ADR 0067) |
-| 23:30 backup | `anchor_logs`; the backup at 02:00 is made by a container of its own (ADR 0070) |
+| 23:30 backup | `anchor_logs` as soon as the targets are there, from 19:00 on; the backup at 02:00 is made by a container of its own (ADR 0070) |
 | Saturday 10:00 | the copy is read back every night (ADR 0070); the rest with P5 |
 
 ## Not met

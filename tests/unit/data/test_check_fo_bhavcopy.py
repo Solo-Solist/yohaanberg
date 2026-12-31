@@ -61,7 +61,9 @@ def archive(request: httpx.Request) -> httpx.Response:
     if day in (FIRST_NEW_SESSION, REVISION_DAY):
         text = fo_udiff_csv(day, nifty_day(day))
     elif day == WRONG_UNIT_DAY:
-        text = fo_udiff_csv(day, _july(day), volume_unit="contracts")
+        lot = _july(day)[0].lot  # the volume of the futures in shares
+        truths = [replace(t, contracts=t.contracts * lot) for t in _july(day)]
+        text = fo_udiff_csv(day, truths)
     elif day == NEW_CODE_DAY:
         text = fo_udiff_csv(day, _july(day)).replace(",IDO,", ",IDQ,")
     else:
@@ -105,7 +107,7 @@ def test_lot_sizes_per_expiry_are_reported_for_the_revision(tmp_path: Path) -> N
 def test_wrong_volume_unit_and_unmapped_code_fail_the_day(tmp_path: Path) -> None:
     checks = job.run(client(), store(tmp_path), CONFIG, [WRONG_UNIT_DAY, NEW_CODE_DAY])
     assert [c.ok for c in checks] == [False, False]
-    assert "volume not a whole number of lots" in checks[0].detail
+    assert "a unit has changed" in checks[0].detail
     assert "unmapped instrument code on 1 rows" in checks[1].detail
     assert "'IDQ': 1" in checks[1].detail
 

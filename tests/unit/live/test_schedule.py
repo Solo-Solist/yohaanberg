@@ -42,7 +42,7 @@ def ran(
     return Run(1, at(start), ended, code, said, at(told) if told else None)
 
 
-def never() -> dt.date:
+def never(_: str) -> dt.date:
     raise AssertionError("nobody has to look at the data")
 
 
@@ -142,11 +142,12 @@ def test_a_watch_starts_every_minute(now: str, run: Run, starts: bool) -> None:
     assert Step(WATCH, DAY, "E1", run).due(at(now), never) is starts
 
 
-def test_a_job_waits_for_the_data_of_its_day() -> None:
-    step = Step(FILES.model_copy(update={"needs": "data"}), DAY)
+@pytest.mark.parametrize("needs", ["data", "targets"])
+def test_a_job_waits_for_the_data_of_its_day(needs: str) -> None:
+    step = Step(FILES.model_copy(update={"needs": needs}), DAY)
 
     def has(day: dt.date | None, now: str) -> bool:
-        return step.due(at(now), lambda: day)
+        return step.due(at(now), {needs: day}.__getitem__)
 
     before, after = DAY - dt.timedelta(days=1), DAY + dt.timedelta(days=1)
     assert [has(day, "18:00") for day in (None, before, DAY, after)] == [False, False, True, True]
@@ -198,6 +199,24 @@ def test_a_job_waits_for_the_data_of_its_day() -> None:
 )
 def test_when_somebody_is_told(job: Job, now: str, run: Run, tells: bool) -> None:
     assert Step(job, DAY, run=run).untold(at(now)) is tells
+
+
+@pytest.mark.parametrize(
+    ("now", "run", "tells", "state"),
+    [
+        ("20:59", Run(), False, "later"),
+        ("21:00", Run(), False, "missed"),
+        ("21:00", ran(None, "20:55"), True, "wrong"),
+        ("21:00", ran(WAIT, "20:55"), True, "wrong"),
+        ("18:00", ran(BROKE, "17:45"), True, "wrong"),
+        ("21:00", ran(0, "20:55"), False, "done"),
+    ],
+)
+def test_a_job_that_nobody_minds_to_have_missed(
+    now: str, run: Run, tells: bool, state: str
+) -> None:
+    step = Step(FILES, DAY, run=run, spare=True)
+    assert (step.untold(at(now)), step.state(at(now))) == (tells, state)
 
 
 @pytest.mark.parametrize(

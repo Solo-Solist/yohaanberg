@@ -9,6 +9,9 @@ For an as-of date ``A`` and a knowledge time ``K``::
     adjusted price[t]  = price[t] * CPF[t]
     adjusted volume[t] = volume[t] * CSF[t]            for t <= A
 
+The previous close is the close of the day before, so it takes the factor of that day: NSE
+does not adjust it on an ex-date (ADR 0094). UNVERIFIED for BSE.
+
 Adjusted prices are not rounded to the tick. The series depends on ``A`` and ``K``: a
 backtest deciding on day T must use ``A = T`` and a ``K`` no later than its decision time,
 or better, raw prices with the returns of ``bt.data.adjust.returns``.
@@ -36,7 +39,7 @@ from bt.data.corpactions.subject import CaType
 
 ONE = Decimal(1)
 DIVIDEND_TYPES = frozenset({CaType.DIVIDEND, CaType.SPECIAL_DIVIDEND})
-_PRICE_COLUMNS = ("open", "high", "low", "close", "last", "prev_close", "vwap")
+_PRICE_COLUMNS = ("open", "high", "low", "close", "last", "vwap")
 _SAME = ("turnover_inr", "deliv_pct")  # no corporate action changes these
 _DIGITS = 18  # what fits into 64 bits
 _SIDES: tuple[Literal["left", "right"], ...] = ("left", "right")
@@ -194,10 +197,11 @@ def adjust_table(
     ids = rows.column("security_id").to_numpy()
     order = np.argsort(ids, kind="stable")
     ends = (np.searchsorted(ids, list(by_security), side, sorter=order) for side in _SIDES)
-    factors = np.ones((rows.num_rows, 2))
+    factors, before = np.ones((rows.num_rows, 2)), np.ones(rows.num_rows)
     for curve, first, last in zip(by_security.values(), *ends, strict=True):
         mine = order[first:last]
         factors[mine] = curve.over(days[mine])
+        before[mine] = curve.over(days[mine] - np.timedelta64(1, "D"))[:, 0]
     out: dict[str, object] = {
         name: rows.column(name) for name in ("trade_date", "exchange", "security_id")
     }
@@ -205,6 +209,7 @@ def adjust_table(
     out["series"] = rows.column("series").cast(pa.string())
     for name in _PRICE_COLUMNS:
         out[name] = pa.array(floats(rows.column(name)) * factors[:, 0], from_pandas=True)
+    out["prev_close"] = floats(rows.column("prev_close")) * before
     out["volume"] = rows.column("volume").to_numpy() * factors[:, 1]
     out["cpf"], out["csf"] = factors.T
     for name in _SAME:

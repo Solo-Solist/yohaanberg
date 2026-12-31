@@ -11,11 +11,15 @@ from bt.data.connectors.config import load_sources
 from bt.data.parsers import common
 from bt.data.parsers.common import BhavcopyFormatError, Reason, WrongTradeDateError
 from bt.data.parsers.nse_daily import (
+    ActionRow,
     BandHit,
+    IndexRow,
     SizeRow,
+    parse_actions,
     parse_band_hits,
     parse_fo_ban,
     parse_index_closes,
+    parse_index_levels,
     parse_index_members,
     parse_market_cap,
     parse_price_bands,
@@ -23,16 +27,21 @@ from bt.data.parsers.nse_daily import (
 )
 from tests.conftest import CONFIG_DIR
 from tests.unit.data.nse_fixtures import (
+    HITS_HEADER,
     SURVEILLANCE_HEADER,
+    Action,
     Share,
+    actions_csv,
     band_hits_csv,
     bands_csv,
     bundle,
     fo_ban_csv,
     index_closes_csv,
+    levels_of,
     market_cap_csv,
     members_csv,
     pr_bundle,
+    prices_csv,
     surveillance_csv,
 )
 
@@ -47,8 +56,10 @@ SHARES = [
 
 
 def test_market_cap_comes_out_of_the_bundle() -> None:
+    """Without the three lines of totals at the end."""
     result = parse_market_cap(pr_bundle(DAY, SHARES), DAY)
     assert result.reconciles
+    assert result.source_rows == 2
     assert result.rows == (
         SizeRow(
             DAY, "AAA", "EQ", "AAA Limited", Decimal(2), 250_000_000, Decimal("120.55"),
@@ -61,7 +72,9 @@ def test_market_cap_comes_out_of_the_bundle() -> None:
     )  # fmt: skip
 
 
-@pytest.mark.parametrize("stamp", ["01 Jun 2026", "01-JUN-2026", "01-06-2026", "1/6/2026"])
+@pytest.mark.parametrize(
+    "stamp", ["01 Jun 2026", "01-JUN-2026", "01-06-2026", "1/6/2026", "2026-06-01"]
+)
 def test_dates_are_read_in_every_form_the_exchange_uses(stamp: str) -> None:
     text = market_cap_csv(DAY, SHARES).replace("01 Jun 2026", stamp)
     assert len(parse_market_cap(bundle({"mcap01062026.csv": text}), DAY).rows) == 2
@@ -92,6 +105,15 @@ def test_a_file_that_is_not_a_zip_or_too_large_is_refused(monkeypatch: pytest.Mo
     monkeypatch.setattr(common, "MAX_UNCOMPRESSED_BYTES", 50)
     with pytest.raises(BhavcopyFormatError, match="size limit"):
         parse_market_cap(pr_bundle(DAY, SHARES), DAY)
+
+
+def test_only_a_total_may_be_without_a_series() -> None:
+    others = [Share("CCC", "", Decimal(5)), Share("TOTAL", "EQ", Decimal(6))]
+    text = market_cap_csv(DAY, [*SHARES, *others])
+    result = parse_market_cap(bundle({"mcap01062026.csv": text}), DAY)
+    assert [(q.line, q.reason) for q in result.quarantined] == [(4, Reason.MISSING_FIELD)]
+    assert [row.symbol for row in result.rows if row.line == 5] == ["TOTAL"]
+    assert result.reconciles
 
 
 def test_market_cap_of_another_day_inside_the_right_name() -> None:
@@ -132,13 +154,121 @@ def test_band_hits() -> None:
     assert [q.line for q in result.quarantined] == [5]
 
 
+@pytest.mark.parametrize(
+    ("header", "more"),
+    [
+        ("SYMBOL,SR,SECURITY,HIGH/LOW,INDEX FLAG", ",Y"),  # in 2011
+        ("SYMBOL,SERIES,SECURITY,HIGH/LOW,INDEX FLAG", ""),  # 2012 to 2025: a name, no value
+    ],
+)
+def test_band_hits_in_the_older_layouts(header: str, more: str) -> None:
+    text = band_hits_csv([("AAA", "EQ", "H"), ("BBB", "BE", "L")])
+    text = text.replace(HITS_HEADER, header).replace(",H\n", f",H{more}\n")
+    result = parse_band_hits(bundle({"bh010626.csv": text}), DAY)
+    assert [(row.symbol, row.side) for row in result.rows] == [("AAA", "HIGH"), ("BBB", "LOW")]
+    assert not result.quarantined
+
+
+def test_no_other_field_may_be_missing_in_a_line() -> None:
+    text = band_hits_csv([("AAA", "EQ", "H"), ("BBB", "BE", "L")])
+    result = parse_band_hits(bundle({"bh010626.csv": text.replace(",AAA Limited", "")}), DAY)
+    assert [q.reason for q in result.quarantined] == [Reason.FIELD_COUNT]
+
+
 def test_band_hits_need_one_column_for_the_side() -> None:
-    text = band_hits_csv([("AAA", "EQ", "H")]).replace("INDEX FLAG", "HIGH")
+    text = band_hits_csv([("AAA", "EQ", "H")]).replace("SECURITY", "HIGH")
     with pytest.raises(BhavcopyFormatError, match="2 columns look like side"):
         parse_band_hits(bundle({"bh01062026.csv": text}), DAY)
 
 
+SPLIT = Action("AAA", "FVSPLT FRM RS 10 TO RE 1", dt.date(2026, 6, 8), ("EQ", "BE"))
+OPEN = Action("BBB", "BONUS 1:1", None, record_date=dt.date(2026, 6, 9))  # no ex-date yet
+
+
+def test_corporate_actions_once_for_each_series() -> None:
+    result = parse_actions(pr_bundle(DAY, SHARES, actions=[SPLIT, OPEN]), DAY)
+    assert result.rows == (
+        ActionRow(
+            DAY, "AAA", "BE", "AAA Limited", "FVSPLT FRM RS 10 TO RE 1", dt.date(2026, 6, 8),
+            None, 4,
+        ),
+        ActionRow(
+            DAY, "AAA", "EQ", "AAA Limited", "FVSPLT FRM RS 10 TO RE 1", dt.date(2026, 6, 8),
+            None, 3,
+        ),
+        ActionRow(DAY, "BBB", "EQ", "BBB Limited", "BONUS 1:1", None, dt.date(2026, 6, 9), 5),
+        ActionRow(DAY, "BOND", "N1", "BOND Limited", "INTEREST PAYMENT", DAY, None, 2),
+    )  # fmt: skip
+
+
+def test_two_actions_with_one_ex_date_are_two_rows_and_a_repeat_is_one() -> None:
+    dividend = SPLIT._replace(purpose="DIV-RS 5", series=["EQ"])
+    bundled = pr_bundle(DAY, SHARES, actions=[SPLIT._replace(series=["EQ"]), dividend, dividend])
+    result = parse_actions(bundled, DAY)
+    assert [row.purpose for row in result.rows if row.symbol == "AAA"] == [
+        "DIV-RS 5",
+        "FVSPLT FRM RS 10 TO RE 1",
+    ]
+    assert (result.duplicates_dropped, len(result.quarantined)) == (1, 0)
+
+
+def test_dates_of_actions_in_a_file_of_2025_begin_with_the_day() -> None:
+    day = dt.date(2025, 6, 3)
+    text = actions_csv(day, [SPLIT._replace(ex_date=dt.date(2025, 6, 11))])
+    assert ",11/06/2025," in text
+    result = parse_actions(bundle({"bc030625.csv": text}), day)
+    assert {row.ex_date for row in result.rows} == {day, dt.date(2025, 6, 11)}
+
+
+def test_a_date_that_does_not_exist_is_kept_apart() -> None:
+    text = actions_csv(DAY, [SPLIT]).replace("2026-06-08", "2026-06-31")
+    result = parse_actions(bundle({"bc01062026.csv": text}), DAY)
+    assert [q.reason for q in result.quarantined] == [Reason.BAD_DATE] * 2
+
+
 # ------------------------------------------------------------------------------- indices
+
+
+def test_index_levels_are_among_the_prices_of_the_bundle() -> None:
+    """The first share is in the Nifty 50, which its line says as well."""
+    levels = {"Nifty 50": 25_000.5, "India VIX": 13.25}
+    result = parse_index_levels(pr_bundle(DAY, SHARES, levels=levels), DAY)
+    nothing = (None,) * 5  # turnover and ratios
+    assert result.rows == (
+        IndexRow(
+            DAY, "India VIX", Decimal("13.24"), Decimal("13.38"), Decimal("12.98"),
+            Decimal("13.25"), *nothing, 5,
+        ),
+        IndexRow(
+            DAY, "Nifty 50", Decimal("24975.5"), Decimal("25250.51"), Decimal("24500.49"),
+            Decimal("25000.5"), *nothing, 4,
+        ),
+    )  # fmt: skip
+    assert (result.source_rows, result.quarantined) == (2, ())
+
+
+def test_an_index_of_the_bundle_needs_its_close_only() -> None:
+    text = prices_csv(SHARES, {"Nifty 50": 25_000, "Nifty 500": 23_000})
+    text = text.replace(levels_of(25_000), ",,,25000.00").replace(levels_of(23_000), ",,,")
+    result = parse_index_levels(bundle({"pd010626.csv": text}), DAY)
+    assert [(row.name, row.open, row.close) for row in result.rows] == [
+        ("Nifty 50", None, Decimal(25_000))
+    ]
+    assert [q.reason for q in result.quarantined] == [Reason.MISSING_FIELD]
+
+
+@pytest.mark.parametrize("market", ["Y,EQ,AAA", "N,,"])
+def test_an_index_is_in_a_market_of_its_own_and_has_no_symbol(market: str) -> None:
+    text = prices_csv(SHARES, {"Nifty 50": 25_000, "Nifty 500": 23_000})
+    text = text.replace("Y,,,Nifty 50,", f"{market},Nifty 50,")
+    result = parse_index_levels(bundle({"pd010626.csv": text}), DAY)
+    assert [row.name for row in result.rows] == ["Nifty 500"]
+    assert result.reconciles
+
+
+def test_prices_without_an_index_have_none() -> None:
+    with pytest.raises(BhavcopyFormatError, match="no row at all"):
+        parse_index_levels(pr_bundle(DAY, SHARES), DAY)
 
 
 def test_index_closes_in_rupees_with_gaps_as_nothing() -> None:
@@ -247,6 +377,8 @@ def test_a_stage_that_is_not_a_number_is_kept_apart() -> None:
 def test_fo_ban() -> None:
     names = ("ABCAPITAL", "BANDHANBNK", "GNFC", "HINDCOPPER", "M&MFIN", "RBLBANK")
     assert parse_fo_ban(fo_ban_csv(DAY, names[::-1]).encode(), DAY) == names
+    old = "Securities in Ban For Trade Date 01-June-2026:\n1,RBLBANK"  # until 2013
+    assert parse_fo_ban(old.encode(), DAY) == ("RBLBANK",)
     title = "Securities in Ban For Trade Date 01-JUN-2026"
     for empty in (f"{title}: NIL", f"{title}:\n", f"{title}:\nNIL\n", f"{title}:\n1,NIL,\n"):
         assert parse_fo_ban(empty.encode(), DAY) == ()
@@ -284,3 +416,20 @@ def test_the_ban_list_of_another_session_is_refused() -> None:
 def test_where_the_files_are(source: str, path: str) -> None:
     config = load_sources(CONFIG_DIR)
     assert config.url_for(source, DAY) == ("nse_archives", path)
+
+
+@pytest.mark.parametrize(
+    ("source", "last_without"),
+    [
+        ("NSE_INDEX_CLOSE", dt.date(2012, 1, 31)),
+        ("NSE_SEC_BHAVDATA", dt.date(2019, 7, 19)),
+        ("NSE_PRICE_BANDS", dt.date(2019, 7, 19)),
+        ("NSE_SURVEILLANCE", dt.date(2024, 7, 8)),
+    ],
+)
+def test_the_history_asks_for_a_file_from_its_first_possible_day_on(
+    source: str, last_without: dt.date
+) -> None:
+    found = load_sources(CONFIG_DIR).sources[source]
+    assert not found.covers(last_without)
+    assert found.covers(last_without + dt.timedelta(days=1))

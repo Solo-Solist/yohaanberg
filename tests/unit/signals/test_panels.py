@@ -206,20 +206,21 @@ def test_series_of_small_companies_are_no_trades(market: Market) -> None:
 def test_a_price_that_nobody_can_explain_takes_a_share_out_for_a_year(
     nse: TradingCalendar,
 ) -> None:
-    """The exchange gives a share another previous close when something happened to it. Its
-    returns from before are wrong as long as no corporate action says what."""
+    """A share that opens further from its last close than its price band lets it: something
+    happened to it. Its returns from before are wrong as long as no corporate action says
+    what."""
     market = made_up(nse, rows=540, names=NAMES)
     ids, days = market.ids, market.days
     for j in (2, 3, 4, 5):
-        market.prev_close[270, j] = np.round(market.close[269, j] * 0.8, 2)
-    market.prev_close[270, 6] = np.round(market.close[269, 6] * 0.96, 2)  # a large dividend
+        market.opens(j, 270, 0.78)
+    market.opens(6, 270, 0.80)  # a bad night
     market.events.append(event(ids[3], CaType.RIGHTS, days[270], r="0.8", m="1.1"))
     market.events.append(event(ids[4], CaType.DEMERGER, days[270], status="pending_review"))
     market.events.append(event(ids[5], CaType.DIVIDEND, days[271], r="0.8", cash="5"))
     market.events.append(event(ids[7], CaType.DEMERGER, days[400], status="pending_review"))
     before = nse.previous_session(days[0])  # prices from before are not read
     market.events.append(event(ids[10], CaType.DEMERGER, before, status="pending_review"))
-    market.split(8, 300, 5)  # known, and the exchange says nothing else
+    market.split(8, 300, 5)  # known
     panels = read(market)
     assert panels.doubtful.any(axis=0).nonzero()[0].tolist() == [2, 4, 5, 7]
     assert panels.doubtful[:, 2].nonzero()[0].tolist() == list(range(270, 270 + 252))
@@ -233,7 +234,7 @@ def test_a_price_that_nobody_can_explain_takes_a_share_out_for_a_year(
     assert panels.panel.universe[-1, [2, 3, 7]].tolist() == [True, True, False]
     # A gap in the trading does not hide it, and the evening before nothing is known.
     market.quiet(9, slice(300, 304))
-    market.prev_close[304, 9] = np.round(market.close[299, 9] * 1.1, 2)
+    market.opens(9, 304, 1.22)
     assert read(market).doubtful[[303, 304], 9].tolist() == [False, True]
     assert not read(market, 269).doubtful.any()
 
@@ -260,7 +261,9 @@ def test_prices_are_adjusted_and_the_raw_close_is_kept(market: Market) -> None:
     assert panel.traded_value[49:54, 4] == pytest.approx(
         [market.value[49, 4], 0, 0, 0, market.value[53, 4]]
     )
-    assert panel.delivery_pct == pytest.approx(market.delivery, nan_ok=True)
+    # The deliveries of a day come after its decision.
+    assert np.isnan(panel.delivery_pct[0]).all()
+    assert panel.delivery_pct[1:] == pytest.approx(market.delivery[:-1], nan_ok=True)
     # The return over a gap spans it, and a split is no return.
     returns = panels.returns
     assert returns[53, 4] == pytest.approx(whole[53, 4] / whole[49, 4] - 1)

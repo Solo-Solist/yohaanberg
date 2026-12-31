@@ -2,6 +2,7 @@
 
 - Status: Accepted (2026-12-08)
 - Scope: choices made while building P1-09 (corporate actions ingest). Continues ADR 0024. Spec: 02 s3.3, s4.2, s6.2, s6.3.
+- Changed by ADR 0094: the actions come from NSE's daily bundle, not from its website; a dividend without an amount no longer waits for a person (point 2).
 
 ## Decisions
 

@@ -2,6 +2,7 @@
 
 - Status: Accepted (2026-12-08)
 - Scope: choices made while building P1-10 (adjustment engine). Continues ADR 0025. Spec: 02 s6.2 step 3, s6.3, s6.4, s6.5.
+- Changed by ADR 0094: NSE does not adjust its previous close, so points 6, 7, 9 and 10 hold only for an exchange that does. NSE's factors are checked with the first price of the ex-date, those of rights too.
 
 ## Decisions
 

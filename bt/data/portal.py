@@ -7,6 +7,11 @@ for the members of an index: an end that was announced later is still open.
 Rows known later are left out, exactly as if they did not exist yet; asking for a date
 after the decision date raises ``LookaheadError``; a decision date inside the holdout
 vault of the hypothesis raises ``VaultAccessError`` until the vault is opened.
+
+A row counts as known as a whole, from the evening of its day on. What NSE only adds at night
+(deliveries; volume, P/E, P/B and yield of an index; futures and options) is not marked:
+whoever decides in the evening takes that from the session before, as ``bt.signals.panels``
+does (ADR 0094).
 """
 
 from __future__ import annotations

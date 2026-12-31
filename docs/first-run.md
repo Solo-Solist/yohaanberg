@@ -1,11 +1,11 @@
 # From an empty machine to the first orders on paper
 
-Nothing here costs money, and nothing here reaches a broker: an order on paper is a line in the database. Every step was rehearsed with a made-up exchange (ADR 0089). Whether the real one sends the files that this program expects is what step 2 finds out.
+Nothing here costs money, and nothing here reaches a broker: an order on paper is a line in the database. Every step was rehearsed with a made-up exchange (ADR 0089), and the readers of the files were corrected with real ones of 20 days (ADR 0094).
 
 **What it needs**
 
 - A computer in India, because NSE turns away most addresses abroad. Linux with Docker Compose, git and make, and 8 GB of memory.
-- On trading days it has to be on from 17:45 to 19:30. When it was off, the next morning from 08:10 to 08:55 does as well. All times are IST.
+- On trading days it has to be on from 17:45 to 19:30, and when NSE is late until the message with the trades has come. When it was off, the next morning from 08:10 to 08:55 does as well. All times are IST.
 - It may have other work to do. The settings below keep this program from taking its memory or its disk.
 
 ## 1. The program
@@ -44,7 +44,7 @@ For messages on the phone: `docs/secrets.md`, "Turning on Telegram alerts", step
 ## 2. Are the files as expected?
 
 ```bash
-./scripts/job check_files --from 2017-01-02
+./scripts/job check_files --from 2011-04-01
 ```
 
 It reads every kind of file on 20 days since then, which takes about two minutes, and has to end with "is as it was expected".
@@ -54,18 +54,18 @@ It reads every kind of file on 20 days since then, which takes about two minutes
 
 The history can only grow at its end, so the day on which it begins stays for good:
 
-| `--from` | Good for | Sessions | Takes about | Room with the copies, about |
-|---|---|---|---|---|
-| `2022-04-25` | The least that gives targets | 1,170 | 3 hours | 50 GB |
-| `2017-01-02` | The ten years that the strategy looks back | 2,480 | 7 hours | 100 GB |
-| `2011-04-01` | The studies of announcements as well (P5-08) | 3,900 | 11 hours | 200 GB |
+| `--from` | Good for | Sessions | Takes about | Room, about | With the copies |
+|---|---|---|---|---|---|
+| `2011-04-01` | Everything: 9 years to judge the strategy by, and the studies of announcements | 3,900 | 11 hours | 20 GB | 60 GB |
+| `2017-01-02` | The targets. Only 3.4 years to judge the strategy by, too few for its gates | 2,480 | 7 hours | 12 GB | 40 GB |
+| `2022-04-25` | The least that gives targets. The strategy cannot be judged before the end of 2029 | 1,170 | 3 hours | 6 GB | 20 GB |
 
-Times and room are estimates: NSE gets no more than three requests a second.
+Times and room are estimates. The files of NSE are 1.5 MB a day, and it gets no more than three requests a second.
 
 ## 3. The history
 
 ```bash
-nohup ./scripts/job evening --from 2017-01-02 >> history.log 2>&1 &
+nohup ./scripts/job evening --from 2011-04-01 >> history.log 2>&1 &
 tail -f history.log
 ```
 
@@ -81,7 +81,11 @@ At the end a message says "the data is in", with what was missing or odd on how 
 ./scripts/job corporate_actions
 ```
 
-lists demergers and other cases that the feed names without terms. Until somebody decides on one, that share is not bought.
+lists demergers and other cases that NSE names without terms, each with the factor that the first price of the ex-date gives. Until somebody decides on one, that share is not bought. For the demergers that factor is right, and several can be settled at once:
+
+```bash
+./scripts/job corporate_actions factor 17 21 48 open "demergers, by the first price"
+```
 
 ## 4. The first targets
 
@@ -97,7 +101,9 @@ From 19:00 on for the next session, before 09:00 for the same day. The terminal 
 docker compose --profile core --profile live up -d --wait
 ```
 
-`config/schedule.yaml` says what happens when, HLTH what became of it. After a restart of the computer everything starts again by itself.
+`config/schedule.yaml` says what happens when, HLTH what became of it. After a restart of the computer everything starts again by itself. The jobs of the morning are for a book at the broker: a computer that is only on in the evening misses nothing, and nobody is told of them.
+
+A normal evening sends three messages: the data is in, the trades on paper, the logs.
 
 - A new version: `git pull && make build`, then the line above.
 - To stop it: `docker compose --profile core --profile live stop`. Nothing is lost.

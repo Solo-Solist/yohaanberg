@@ -1,12 +1,21 @@
 # Price adjustment for corporate actions (spec 02 s6.2 to s6.5; ticket P1-10).
 
 exchange_check:
-  # The exchange's previous close on the ex-date is already adjusted for these types, so
-  # previous close / last cum close shows the factor the exchange applied (spec 02 s6.2
-  # step 3). UNVERIFIED for rights and dividends: they are not judged by this check.
-  types: [SPLIT, CONSOLIDATION, BONUS]
+  types: [SPLIT, CONSOLIDATION, BONUS, RIGHTS]
+  # Where the exchange has adjusted its previous close on the ex-date, that over the last cum
+  # close is the factor it applied (spec 02 s6.2 step 3).
   relative_tolerance: 0.001       # build plan P1-10: within 0.1%
   tick_inr: 0.05                  # an adjusted previous close is rounded to the tick
+  # NSE does not adjust it (ADR 0094). Then the first price of the ex-date shows the factor, as
+  # far as a night can: no share opens further from its adjusted close than its price band,
+  # which is 20% at most.
+  open_band: 0.21
+  # What the first price has to be nearer to the factor than to no change, or the other way
+  # round, as a share of the price. In between it says nothing.
+  open_margin: 0.08
+  # A dividend without an amount matters, and goes to review, when the share opens that much
+  # lower.
+  unknown_dividend: 0.10
 
 cum_close:
   # A dividend or rights factor needs the close of the last cum day. A close older than

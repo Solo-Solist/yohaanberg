@@ -20,6 +20,10 @@ import pyarrow as pa
 
 from bt.common.errors import BTError
 
+BAR_COLUMNS = (
+    "exchange", "security_id", "series", "trade_date", "open", "close", "prev_close",
+)  # fmt: skip
+
 
 class DuplicateBarError(BTError):
     """Two price rows for one security, exchange and session."""
@@ -28,8 +32,9 @@ class DuplicateBarError(BTError):
 @dataclass(frozen=True, slots=True)
 class Bar:
     trade_date: dt.date
+    open: Decimal
     close: Decimal
-    prev_close: Decimal  # as published; on an ex-date the exchange has adjusted it
+    prev_close: Decimal  # as published: NSE does not adjust it on an ex-date
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,15 +72,12 @@ class PriceBook:
         """Build from canonical ``eq_eod`` rows; ``series`` maps exchange to the kept series."""
         allowed = {exchange: frozenset(names) for exchange, names in (series or {}).items()}
         grouped: dict[Key, list[Bar]] = defaultdict(list)
-        columns = (
-            eq_eod.column(name).to_pylist()
-            for name in ("exchange", "security_id", "series", "trade_date", "close", "prev_close")
-        )
-        for exchange, security_id, row_series, day, close, prev_close in zip(*columns, strict=True):
+        columns = (eq_eod.column(name).to_pylist() for name in BAR_COLUMNS)
+        for exchange, security_id, row_series, *bar in zip(*columns, strict=True):
             keep = allowed.get(exchange)
             if keep is not None and row_series not in keep:
                 continue
-            grouped[(exchange, security_id)].append(Bar(day, close, prev_close))
+            grouped[(exchange, security_id)].append(Bar(*bar))
         return cls(grouped)
 
     def series(self) -> list[Key]:

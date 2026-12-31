@@ -144,7 +144,7 @@ td > div + div { margin-top: 0.2rem; }
 .state.done { color: var(--gain); }
 .state.now { color: var(--ink); font-weight: 600; }
 .state.wrong { color: var(--loss); font-weight: 600; }
-.state.later { color: var(--faint); }
+.state.later, .state.missed { color: var(--faint); }
 .steps, .checks, .tickets { width: 100%; }
 .steps tr.now { background: var(--raised); }
 .steps tr.later td { color: var(--faint); }

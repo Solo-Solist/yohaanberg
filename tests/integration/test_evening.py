@@ -26,13 +26,12 @@ from bt.data.master.index_membership_store import IndexMembershipStore
 from bt.data.master.security_master import SecurityMaster
 from bt.data.parsers.common import read_csv_payload
 from bt.data.quality.store import RevisionLog
-from bt.data.store.release import LakeReader, latest_release, list_releases
+from bt.data.store.release import LakeReader, ReleaseError, latest_release, list_releases
 from bt.jobs import check_files, corporate_actions, evening
 from bt.live.notifier import Alert, Outcome, Severity
 from tests.conftest import CONFIG_DIR
 from tests.integration.test_core_stack import _dsn
 from tests.integration.test_signal_log import new_database
-from tests.unit.corpactions.ca_fixtures import nse_record
 from tests.unit.data.bhavcopy_fixtures import (
     Truth,
     delivered_qty,
@@ -42,7 +41,7 @@ from tests.unit.data.bhavcopy_fixtures import (
 )
 from tests.unit.data.exchange_fixtures import LEVELS, Exchange, isin, trade
 from tests.unit.data.fo_fixtures import future, option
-from tests.unit.data.nse_fixtures import Share, members_csv
+from tests.unit.data.nse_fixtures import Action, Share, index_closes_csv, members_csv
 
 pytestmark = pytest.mark.integration
 MON, TUE, WED, THU, FRI = (dt.date(2026, 6, day) for day in range(1, 6))
@@ -206,10 +205,10 @@ def started(desk: Desk) -> Desk:
 
 @pytest.fixture
 def look(desk: Desk, capsys: pytest.CaptureFixture[str]) -> Callable[..., tuple[int, list[str]]]:
-    """The check of the files on the evening of a day: its exit status and its lines."""
+    """The check of the files in the morning after ``day``: its exit status and its lines."""
 
     def run(day: dt.date, *argv: str) -> tuple[int, list[str]]:
-        now = FixedClock(dt.datetime.combine(day, dt.time(20, 45), IST))
+        now = FixedClock(dt.datetime.combine(day + dt.timedelta(days=1), dt.time(8, 45), IST))
         capsys.readouterr()
         code = check_files.main(argv, desk.settings, now, desk.nse.client)
         return code, capsys.readouterr().out.splitlines()
@@ -223,30 +222,31 @@ def test_the_files_are_looked_at_before_the_history_is_filled(
     """And they are fetched only once."""
     desk.publish(TUE, WED, banned=["SHARED"])
     assert look(TUE) == (0, [
-        "2026-06-02  11 files",
+        "2026-06-02  10 files",
         "",
-        "Lines that were read      days    fewest      most",
-        "NSE_CM_UDIFF                 1        10        10",
-        "NSE_INDEX_CLOSE              1         4         4",
-        "NSE_SEC_BHAVDATA             1        10        10",
-        "NSE_FO_UDIFF                 1         3         3",
-        "NSE_PR_BUNDLE                1        10        10",
-        "NSE_PR_BUNDLE band hits      1         1         1",
-        "NSE_PRICE_BANDS              1        10        10",
-        "NSE_SURVEILLANCE             1        10        10",
-        "NSE_FO_BAN                   1         1         1",
-        "NSE_CA_API                   1         0         0",
-        "NSE_MEMBERS_500              1         8         8",
-        "NSE_MEMBERS_ALL              1         8         8",
-        "INDIAVIX                     1         1         1",
-        "NIFTY50                      1         1         1",
-        "NIFTY500                     1         1         1",
+        "Lines that were read              days    fewest      most",
+        "NSE_CM_UDIFF                         1        10        10",
+        "NSE_PR_BUNDLE index levels           1         4         4",
+        "NSE_PR_BUNDLE corporate actions      1         1         1",
+        "NSE_PR_BUNDLE market values          1        10        10",
+        "NSE_PR_BUNDLE band hits              1         1         1",
+        "NSE_INDEX_CLOSE                      1         4         4",
+        "NSE_SEC_BHAVDATA                     1        10        10",
+        "NSE_FO_UDIFF                         1         3         3",
+        "NSE_PRICE_BANDS                      1        10        10",
+        "NSE_SURVEILLANCE                     1        10        10",
+        "NSE_FO_BAN                           1         1         1",
+        "NSE_MEMBERS_500                      1         8         8",
+        "NSE_MEMBERS_ALL                      1         8         8",
+        "INDIAVIX                             1         1         1",
+        "NIFTY50                              1         1         1",
+        "NIFTY500                             1         1         1",
         "",
         "All is as it was expected.",
     ])  # fmt: skip
     desk.nse.asked.clear()
     assert desk.run(TUE, "--from", str(TUE)) == 0
-    assert desk.nse.asked == ["/", "/api/corporates-corporateActions"]
+    assert desk.nse.asked == []
     # Monday's files are not there, and three of Wednesday's are not as they should be
     desk.publish(WED, THU)
     bad = udiff_csv(WED, market(WED)).replace("102.00", "many", 1)
@@ -258,13 +258,13 @@ def test_the_files_are_looked_at_before_the_history_is_filled(
     assert [line[:58] for line in said if line.startswith(("20", "  "))] == [
         "2026-06-01  0 files",
         "  NSE_CM_UDIFF: no file for 2026-06-01",
-        "2026-06-02  9 files",
-        "2026-06-03  10 files",
+        "2026-06-02  8 files",
+        "2026-06-03  9 files",
         "  NSE_PR_BUNDLE: no file for 2026-06-03",
         "  NSE_INDEX_CLOSE: cannot be read: missing columns ['Index",
         "  NSE_CM_UDIFF: 1 of 10 lines cannot be read, the first: B",
     ]
-    assert "NSE_CM_UDIFF                 2         9        10" in said
+    assert "NSE_CM_UDIFF                         2         9        10" in said
     assert said[-2:] == [
         "NSE_CM_UDIFF: not until 2026-06-01, but on 2026-06-02. There is no session without it.",
         "4 problems",
@@ -275,29 +275,41 @@ def test_the_files_are_looked_at_before_the_history_is_filled(
     assert days == ["2026-05-04", "2026-05-19", "2026-06-03"]
     with pytest.raises(SystemExit):
         look(WED, "--from", str(THU))
+    # In the evening some files of the day are still to come.
+    evening_of = FixedClock(dt.datetime.combine(WED, dt.time(23, 0), IST))
+    assert check_files.main([], desk.settings, evening_of, desk.nse.client) == 0
 
 
 def test_the_history_does_without_a_file_that_begins_later(
     desk: Desk, look: Callable[..., tuple[int, list[str]]]
 ) -> None:
-    desk.publish(MON, TUE, levels=without("India VIX"))
+    lists = {"bands": {"SHAREA": "5"}, "stages": {"SHAREA": {"gsm": 1}}}  # not those of Tuesday
+    desk.publish(MON, TUE, levels=without("India VIX"), **lists)
     desk.publish(TUE, WED)
     desk.nse.drop("NSE_SEC_BHAVDATA", MON)
     desk.nse.put("NSE_PR_BUNDLE", MON, zipped("other.csv", ""))
     code, said = look(TUE, "--from", str(MON))
     assert code == 0
     when = "not until 2026-06-01, but on 2026-06-02. The history goes without it."
-    assert said[-6:] == [
-        "",
+    parts = ("index levels", "corporate actions", "market values", "band hits")
+    assert said[-7:] == [
         f"NSE_SEC_BHAVDATA: {when}",
-        f"NSE_PR_BUNDLE: {when}",
-        f"NSE_PR_BUNDLE band hits: {when}",
+        *(f"NSE_PR_BUNDLE {part}: {when}" for part in parts),
         f"INDIAVIX: {when}",
         "All else is as it was expected.",
     ]
     desk.nse.status = {"/": 503}  # now nobody knows whether there is a file
     code, said = look(TUE, "--from", str(MON))
-    assert (code, said[-1]) == (1, "3 problems")  # deliveries, and twice the corporate actions
+    assert (code, said[-1]) == (1, "1 problems")  # the deliveries: the rest is stored
+    desk.nse.status = {}  # a file with parts that is gone after the first days
+    desk.publish(WED, THU)
+    desk.nse.drop("NSE_PR_BUNDLE", WED)
+    code, said = look(WED, "--from", str(TUE))
+    assert (code, said[-1]) == (1, "1 problems")
+    desk.publish(THU, FRI)  # and one that is there after them
+    code, said = look(THU, "--from", str(WED))
+    later = "not until 2026-06-03, but on 2026-06-04. The history goes without it."
+    assert (code, said[-2]) == (0, f"NSE_PR_BUNDLE: {later}")
 
 
 def test_a_file_that_never_comes_and_a_bad_line_on_the_first_day_are_problems(
@@ -319,13 +331,13 @@ def test_an_index_by_another_name_is_a_problem(
     desk.publish(TUE, WED, levels=without("India VIX"))
     code, said = look(TUE, "--from", str(MON))
     assert code == 1
-    why = "not in NSE_INDEX_CLOSE by a name of config/indices.yaml"
+    why = "in no file by a name of config/indices.yaml"
     assert [line for line in said if line.startswith("  ")] == [
         f"  INDIAVIX: {why}",
         f"  NIFTY500: {why}",
         f"  INDIAVIX: {why}",
     ]
-    assert "NIFTY50                      2         1         1" in said
+    assert "NIFTY50                              2         1         1" in said
     assert said[-2:] == [
         "NIFTY500: not until 2026-06-01, but on 2026-06-02. There is no session without it.",
         "3 problems",
@@ -348,15 +360,19 @@ def test_an_evening_brings_the_files_of_the_session_into_a_release(desk: Desk) -
         banned=["SHARED"],
         industry={"SHAREA": "Chemicals"},
     )  # fmt: skip
-    address = desk.nse.sources.url_for("NSE_PRICE_BANDS", TUE)[1]
+    address = desk.nse.sources.url_for("NSE_PRICE_BANDS", MON)[1]
     desk.nse.modified[address] = "Mon, 01 Jun 2026 12:45:00 GMT"
+    # NSE writes some files again, years later.
+    address = desk.nse.sources.url_for("NSE_SURVEILLANCE", MON)[1]
+    desk.nse.modified[address] = "Tue, 02 Jun 2026 03:30:00 GMT"
     assert desk.run(MON, "--from", str(MON)) == 0
     eq = {(r["symbol"], r["series"]): r for r in desk.rows("eq_eod")}
     assert len(eq) == 12
     truth = market(MON)[0]
     assert eq["SHAREA", "EQ"]["deliv_qty"] == delivered_qty(truth)
     assert eq["SHAREA", "EQ"]["ingested_at"] == dt.datetime(2026, 6, 1, 20, 45, tzinfo=IST)
-    assert eq["SHAREA", "EQ"]["published_at"] is None  # the exchange did not say
+    # The exchange did not say when: at the hour when files are there.
+    assert eq["SHAREA", "EQ"]["published_at"] == dt.datetime(2026, 6, 1, 19, 0, tzinfo=IST)
     assert sorted(r["exch_token"] for r in eq.values()) == list(range(1, 13))
     assert desk.query(
         "SELECT source FROM raw.source_document WHERE doc_id = %s",
@@ -480,41 +496,58 @@ def test_a_late_bhavcopy_is_waited_for(started: Desk) -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "over"),
-    [("NSE_SEC_BHAVDATA", "19:30"), ("NSE_FO_UDIFF", "20:00"), ("NSE_PR_BUNDLE", "19:30")],
+    ("source", "over", "severity"),
+    [
+        ("NSE_PR_BUNDLE", "19:30", Severity.P2),
+        ("NSE_PRICE_BANDS", "19:15", Severity.P3),
+        ("NSE_SURVEILLANCE", "19:15", Severity.P3),
+    ],
 )
 def test_a_late_file_is_waited_for_until_its_deadline(
-    started: Desk, source: str, over: str
+    started: Desk, source: str, over: str, severity: Severity
 ) -> None:
     started.publish(TUE, WED)
     content = started.nse.drop(source, TUE)
-    before = f"{int(over[:2]) - 1}:59" if over.endswith("00") else f"{over[:2]}:29"
-    assert started.run(TUE, at=before) == evening.WAIT
+    assert started.run(TUE, at=f"{over[:3]}{int(over[3:]) - 1}") == evening.WAIT
     assert len(list_releases(started.settings.lake_root)) == 1
     assert len(started.sent) == 1
     # Without it from the deadline on, and with it when it comes after all.
     assert started.run(TUE, at=over) == 0
     assert started.checks("Q20")[-1][:2] == ("WARN", 1)
-    assert started.last.severity is Severity.P2
-    assert started.last.title == f"{TUE}: the data is in, with gaps"
+    assert started.last.severity is severity
+    gaps = ", with gaps" if severity is Severity.P2 else ""
+    assert started.last.title == f"{TUE}: the data is in{gaps}"
     assert f"Without {source}: no file for {TUE}" in started.last.body
+    assert {r["close"] for r in started.rows("index_eod")} == {24000, 22000, 14.5}
     started.nse.put(source, TUE, content)
     assert started.run(TUE, "--again", at="22:00") == 0
-    assert started.last.severity is Severity.P3
-    datasets = ("eq_size", "fo_eod")
-    assert all({r["trade_date"] for r in started.rows(d)} == {MON, TUE} for d in datasets)
-    assert all(r["deliv_qty"] for r in started.rows("eq_eod"))
+    assert {r["trade_date"] for r in started.rows("eq_size")} == {MON, TUE}
+    assert started.checks("Q20")[-1][1] == 0
 
 
-@pytest.mark.parametrize("source", ["NSE_CM_UDIFF", "NSE_INDEX_CLOSE"])
-def test_there_is_no_session_without_prices_and_index_levels(started: Desk, source: str) -> None:
+@pytest.mark.parametrize(
+    ("sources", "why"),
+    [
+        (["NSE_CM_UDIFF"], "NSE_CM_UDIFF: {}"),
+        (
+            ["NSE_PR_BUNDLE", "NSE_INDEX_CLOSE"],
+            "no levels of the indices: NSE_PR_BUNDLE: {}; NSE_INDEX_CLOSE: {}",
+        ),
+    ],
+)
+def test_there_is_no_session_without_prices_and_index_levels(
+    started: Desk, sources: list[str], why: str
+) -> None:
     started.publish(TUE, WED)
-    started.nse.drop(source, TUE)
+    for source in sources:
+        started.nse.drop(source, TUE)
+    started.nse.asked.clear()
     assert started.run(TUE, at="20:29") == evening.WAIT
+    assert not any("sec_bhavdata" in path for path in started.nse.asked)  # nor any other
     assert started.run(TUE, at="20:30") == 1
     assert started.last.severity is Severity.P1
     assert started.last.title == f"{TUE}: the data is not in"
-    assert started.last.body.startswith(f"{source}: no file for {TUE}\n")
+    assert started.last.body.startswith(why.replace("{}", f"no file for {TUE}") + "\n")
     assert "Was 2026-06-02 a trading day?" in started.last.body
     assert len(list_releases(started.settings.lake_root)) == 1
     assert started.held(Attr.PRICE_BAND, WED)["SHAREA"] == "0.2"  # from Monday
@@ -523,17 +556,13 @@ def test_there_is_no_session_without_prices_and_index_levels(started: Desk, sour
 
 def test_a_file_is_downloaded_once(started: Desk) -> None:
     started.publish(TUE, WED)
-    started.nse.actions = [nse_record("SHAREA", isin("SHAREA"), "Bonus 1:1", WED)]
-    derivatives = started.nse.drop("NSE_FO_UDIFF", TUE)
+    bands = started.nse.drop("NSE_PRICE_BANDS", TUE)
     started.nse.asked.clear()
     assert started.run(TUE, at="18:05") == evening.WAIT
-    started.nse.put("NSE_FO_UDIFF", TUE, derivatives)
+    started.nse.put("NSE_PRICE_BANDS", TUE, bands)
     assert started.run(TUE, at="18:15") == 0
     assert sum("BhavCopy_NSE_CM" in path for path in started.nse.asked) == 1
-    assert sum("BhavCopy_NSE_FO" in path for path in started.nse.asked) == 2
-    # What it says is known since then.
-    seen = dt.datetime.combine(TUE, dt.time(18, 5), IST)
-    assert started.query("SELECT published_at FROM ref.corporate_action") == [(seen,)]
+    assert sum("sec_list" in path for path in started.nse.asked) == 2
 
 
 def test_an_exchange_that_fails_is_asked_again_later(started: Desk) -> None:
@@ -541,9 +570,9 @@ def test_an_exchange_that_fails_is_asked_again_later(started: Desk) -> None:
     url = started.nse.sources.url_for
     started.nse.status = {url("NSE_CM_UDIFF", TUE)[1]: 503}
     assert started.run(TUE, at="18:05") == evening.WAIT
-    started.nse.status = {url("NSE_FO_BAN", WED)[1]: 503}
+    started.nse.status = {url("NSE_MEMBERS_500", WED)[1]: 503}
     assert started.run(TUE, at="18:15") == 0
-    assert "Without NSE_FO_BAN: " in started.last.body
+    assert "Without NSE_MEMBERS_500: " in started.last.body
     assert started.closes("SHAREA")[TUE] == 101
 
 
@@ -604,12 +633,14 @@ def test_a_session_that_is_not_there_stops_the_ones_after_it(started: Desk) -> N
 def test_the_list_of_today_is_used_when_the_one_of_tomorrow_is_not_there(started: Desk) -> None:
     started.publish(TUE, WED, bands={"SHAREA": "5"})
     # Monday evening's list was for Tuesday, with 20% for every share.
-    started.nse.drop("NSE_PRICE_BANDS", WED)
-    started.nse.drop("NSE_FO_BAN", WED)
+    url = started.nse.sources.url_for("NSE_PRICE_BANDS", MON)[1]
+    started.nse.put("NSE_PRICE_BANDS", TUE, started.nse.files[url])
+    started.nse.drop("NSE_SURVEILLANCE", TUE)
     assert started.run(TUE) == 0
     assert started.held(Attr.PRICE_BAND, WED)["SHAREA"] == "0.2"
-    assert started.last.severity is Severity.P3  # there is a second look in the morning
-    assert f"Without NSE_FO_BAN: no file for {WED}" in started.last.body
+    assert started.held(Attr.LISTING_STATUS, WED)["SHAREA"] == "A"
+    assert started.last.severity is Severity.P3
+    assert f"Without NSE_SURVEILLANCE: no file for {TUE}" in started.last.body
     assert "NSE_PRICE_BANDS" not in started.last.body
 
 
@@ -797,7 +828,7 @@ def test_an_index_with_a_wrong_number_of_members_stays_as_it_was(started: Desk) 
 
 def test_a_file_that_nobody_can_read_counts_as_missing(started: Desk) -> None:
     started.publish(TUE, WED)
-    started.nse.put("NSE_PRICE_BANDS", WED, "Symbol,Limit\nSHAREA,20\n")
+    started.nse.put("NSE_PRICE_BANDS", TUE, "Symbol,Limit\nSHAREA,20\n")
     bundle = Exchange()
     bundle.publish(TUE, WED, market(TUE), hits=[])
     started.nse.put("NSE_PR_BUNDLE", TUE, bundle.drop("NSE_PR_BUNDLE", TUE))
@@ -837,12 +868,133 @@ def test_an_evening_goes_without_an_index_that_it_can_spare(
     assert [code for day, code in codes if day == TUE] == ["NIFTY50", "NIFTY500"]
 
 
-def test_no_answer_about_corporate_actions(started: Desk) -> None:
+# ------------------------------------------------------------------ what comes at night
+
+
+def nightly(desk: Desk, day: dt.date) -> tuple[int, int, int]:
+    """How many rows of ``day`` have what only the files of the night say."""
+
+    def count(dataset: str, column: str) -> int:
+        rows = [row for row in desk.rows(dataset) if row["trade_date"] == day]
+        return sum(row[column] is not None for row in rows)
+
+    return count("eq_eod", "deliv_qty"), count("index_eod", "price_earnings"), count("fo_eod", "oi")
+
+
+def test_an_evening_goes_without_what_comes_at_night(started: Desk) -> None:
+    started.publish(TUE, WED, banned=["SHAREA"])
+    night = started.nse.hold(TUE, WED)
+    assert started.run(TUE, at="18:50") == 0
+    assert started.last.title == f"{TUE}: the data is in"
+    assert started.last.body.splitlines() == [
+        "10 rows of shares and bonds, 10 market values, 3 index levels. Release 2."
+    ]
+    assert started.checks("Q20")[-1][1] == 0
+    assert nightly(started, TUE) == (0, 0, 0)
+    assert started.held(Attr.FO_BAN, WED) == {}
+    closes = {r["index_code"]: r["close"] for r in started.rows("index_eod")}
+    assert closes == {"NIFTY50": 24000, "NIFTY500": 22000, "INDIAVIX": 14.5}
+    # They are there in the next morning, or one of them is not.
+    started.nse.files.update(night)
+    late = started.nse.drop("NSE_SEC_BHAVDATA", TUE)
+    rounded = index_closes_csv(TUE, {**LEVELS, "India VIX": 14.51})
+    started.nse.put("NSE_INDEX_CLOSE", TUE, rounded)
+    assert started.run(WED, "--again", at="08:44") == evening.WAIT
+    assert started.run(WED, "--again", at="08:45") == 0
+    assert nightly(started, TUE) == (0, 2, 3)
+    assert closes == {r["index_code"]: r["close"] for r in started.rows("index_eod")}
+    assert started.held(Attr.FO_BAN, WED) == {"SHAREA": "1"}
+    assert started.last.title == f"{TUE}: the data is in, with gaps"
+    assert started.last.body.splitlines()[1:] == [f"Without NSE_SEC_BHAVDATA: no file for {TUE}"]
+    # What fills a gap is no correction, and nobody has to know.
+    started.nse.put("NSE_SEC_BHAVDATA", TUE, late)
+    assert started.run(WED, "--again", at="08:50") == 0
+    assert nightly(started, TUE) == (10, 2, 3)
+    assert len(started.sent) == 3
+    assert started.query("SELECT count(*) FROM ops.revision_log") == [(0,)]
+
+
+@pytest.mark.parametrize("gone", ["NSE_PR_BUNDLE", "NSE_INDEX_CLOSE"])
+def test_either_file_has_the_levels_of_the_indices(started: Desk, gone: str) -> None:
+    started.publish(TUE, WED, levels={**LEVELS, "Nifty 50 Arbitrage": 2500.0})
+    started.nse.drop(gone, TUE)
+    assert started.run(TUE, at="20:45") == 0
+    rows = {r["index_code"]: r for r in started.rows("index_eod") if r["trade_date"] == TUE}
+    assert {code: row["close"] for code, row in rows.items()} == {
+        "NIFTY50": 24000, "NIFTY500": 22000, "INDIAVIX": 14.5
+    }  # fmt: skip
+    assert rows["NIFTY50"]["open"] == pytest.approx(23976)
+    assert (rows["NIFTY50"]["price_earnings"] is None) == (gone == "NSE_INDEX_CLOSE")
+
+
+def test_the_next_evening_gets_what_came_at_night(started: Desk) -> None:
+    """The computer was off in the morning."""
     started.publish(TUE, WED)
-    started.nse.status["/api/"] = 503
-    assert started.run(TUE) == 0
-    assert started.last.severity is Severity.P2
-    assert "Without NSE_CA_API: " in started.last.body
+    night = started.nse.hold(TUE, WED)
+    assert started.run(TUE, at="18:50") == 0
+    started.nse.files.update(night)
+    started.nse.asked.clear()
+    assert started.run(WED, at="17:50") == evening.WAIT
+    assert len(started.nse.asked) == 1  # there is time until the new session is there
+    started.publish(WED, THU, market(WED, {"SHAREB": trade("SHAREB", "60", "101")}))
+    started.nse.hold(WED, THU)
+    assert started.run(WED, at="18:50") == 0
+    assert (nightly(started, TUE), nightly(started, WED)) == ((10, 2, 3), (0, 0, 0))
+    assert started.query("SELECT notes FROM ops.release ORDER BY release_id") == [
+        (f"NSE {day}",) for day in (MON, TUE, TUE, WED)
+    ]
+    assert len(started.sent) == 3
+    assert started.last.title == f"{WED}: the data is in"
+    assert started.last.body.splitlines() == [
+        "10 rows of shares and bonds, 10 market values, 3 index levels. Release 4.",
+        "Q06 jumps without a corporate action, 1 of 10 (eq_eod): SHAREB",
+    ]
+
+
+def test_a_file_that_never_comes_is_looked_for_once_a_run(started: Desk) -> None:
+    started.publish(TUE, WED)
+    started.nse.hold(TUE, WED)
+    assert started.run(TUE, at="18:50") == 0
+    started.publish(WED, THU)
+    started.publish(THU, FRI)
+    started.nse.asked.clear()
+    assert started.run(THU) == 0
+    assert started.query("SELECT notes FROM ops.release ORDER BY release_id") == [
+        (f"NSE {day}",) for day in (MON, TUE, TUE, WED, THU)
+    ]
+    assert sum(f"full_{TUE:%d%m%Y}" in path for path in started.nse.asked) == 1
+
+
+def test_the_list_of_today_says_nothing_about_the_session_before(started: Desk) -> None:
+    started.publish(TUE, WED)
+    started.nse.hold(TUE, WED)
+    started.nse.drop("NSE_MEMBERS_500", TUE)
+    assert started.run(TUE, at="20:45") == 0
+    changed = [*MEMBERS[1:], "SHAREI"]
+    started.publish(WED, THU, members=changed)
+    assert started.run(WED) == 0
+    assert (started.members(TUE), started.members(WED)) == (set(MEMBERS), set(changed))
+
+
+def test_the_new_session_goes_on_when_the_one_before_cannot_be_taken_again(
+    started: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started.publish(TUE, WED)
+    night = started.nse.hold(TUE, WED)
+    assert started.run(TUE, at="18:50") == 0
+    started.nse.files.update(night)
+    started.publish(WED, THU)
+    fetch = evening.evening.fetch
+
+    def broken(*args: Any, **more: Any) -> Any:
+        if TUE in args:
+            raise OSError(5, "Input/output error")
+        return fetch(*args, **more)
+
+    monkeypatch.setattr("bt.data.evening.fetch", broken)
+    assert started.run(WED) == 0
+    assert (nightly(started, TUE), nightly(started, WED)) == ((0, 0, 0), (10, 2, 3))
+    assert started.last.title == f"{WED}: the data is in"
 
 
 # ------------------------------------------------------------------------- corrected files
@@ -907,22 +1059,21 @@ def test_the_same_files_once_more_change_nothing(started: Desk) -> None:
 
 
 def test_a_split_with_a_new_isin_goes_on_as_the_same_share(started: Desk) -> None:
-    subject = "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"
     new = isin("SHAREA", serial="02")
-    after = trade("SHAREA", "20.2", "20", isin=new)
-    started.nse.actions = [
-        nse_record("SHAREA", new, subject, TUE, face_value="2"),
-        nse_record("SHAREB", isin("SHAREB"), "Dividend - Rs 5 Per Share", THU),
+    after = trade("SHAREA", "20.2", "100", "20", isin=new)  # NSE leaves the previous close
+    actions = [
+        Action("SHAREA", "FV SPLT FRM RS 10 TO RS 2", TUE),
+        Action("SHAREB", "INTDIV-RS 5 PER SHARE", THU),
     ]
     sizes = [Share(n, "EQ", D(101)) for n in NAMES[1:]]
     sizes.append(Share("SHAREA", "EQ", D("20.2"), 500_000_000, "2"))
-    started.publish(TUE, WED, market(TUE, {"SHAREA": after}), sizes=sizes)
+    started.publish(TUE, WED, market(TUE, {"SHAREA": after}), sizes=sizes, actions=actions)
     assert started.run(TUE) == 0
     rows = [r for r in started.rows("eq_eod") if r["symbol"] == "SHAREA"]
     assert len({r["security_id"] for r in rows}) == 1
     assert started.held(Attr.ISIN, TUE)["SHAREA"] == new
     assert started.held(Attr.FACE_VALUE, TUE)["SHAREA"] == "2"
-    # Neither a wrong previous close nor a jump: the split explains both.
+    # Neither a wrong previous close nor a jump: the split explains that.
     assert [started.checks(rule)[-1][1] for rule in ("Q05", "Q06", "Q22", "Q24")] == [0] * 4
     found = started.query(
         "SELECT ca_type, ex_date, price_factor, factor_status FROM ref.corporate_action "
@@ -934,29 +1085,28 @@ def test_a_split_with_a_new_isin_goes_on_as_the_same_share(started: Desk) -> Non
 
 
 def test_what_is_announced_for_tomorrow_is_known_tonight(started: Desk) -> None:
-    subject = "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"
-    started.nse.actions = [
-        nse_record("SHAREA", isin("SHAREA"), "Bonus 1:1", MON),
-        # The split is announced with the ISIN that it will bring.
-        nse_record("SHAREA", isin("SHAREA", serial="02"), subject, WED, face_value="2"),
-        nse_record("SHAREB", isin("SHAREB"), "Demerger", FRI),
-        nse_record("SHAREC", isin("SHAREC"), "Scheme Of Arrangement", dt.date(2026, 7, 20)),
-        nse_record("ODDONE", isin("ODDONE"), "Bonus 1:1", WED),
-        nse_record("LATER", isin("LATER"), "Bonus 1:1", FRI),
-        nse_record("BONDCO", isin("BONDCO"), "Interest Payment", WED, series="N1"),
+    actions = [
+        Action("SHAREA", "BONUS 1:1", MON),
+        Action("SHAREA", "FV SPLT FRM RS 10 TO RS 2", WED, ["N1", "BE", "EQ"]),
+        Action("SHAREB", "DEMERGER", FRI),
+        Action("SHAREC", "SCHEME OF ARRANGEMENT", dt.date(2026, 7, 20)),
+        Action("ODDONE", "BONUS 1:1", WED),
+        Action("LATER", "BONUS 1:1", FRI),
+        Action("BONDCO", "BONUS 1:1", WED, ["N1"]),
+        Action("SHARED", "BONUS 1:1", None),
     ]
-    started.publish(TUE, WED)
+    started.publish(TUE, WED, actions=actions)
     assert started.run(TUE) == 0
     found = started.query(
         "SELECT security_id, ca_type FROM ref.corporate_action WHERE ex_date = %s", WED
     )
     assert found == [(1, "SPLIT")]
     assert started.last.body.splitlines()[1:] == [
-        "Corporate actions of unknown shares: ODDONE Bonus 1:1 2026-06-03",
+        "Corporate actions of unknown shares: ODDONE BONUS 1:1 2026-06-03",
         "Corporate actions to decide on: SHAREB DEMERGER 2026-06-05 (no. 3)",
     ]
-    # NSE takes the split back. That the old bonus is gone from its answer means nothing.
-    del started.nse.actions[:2]
+    # NSE takes the split back. That the old bonus is gone from its file means nothing.
+    started.publish(TUE, WED, market(TUE, {"SHAREJ": None}), actions=actions[2:])
     assert started.run(TUE, "--again") == 0
     withdrawn = "Withdrawn by NSE, still on record: SHAREA SPLIT 2026-06-03 (no. 2)"
     assert withdrawn in started.last.body.splitlines()
@@ -964,14 +1114,79 @@ def test_what_is_announced_for_tomorrow_is_known_tonight(started: Desk) -> None:
 
 def test_a_dividend_gets_its_factor_from_the_last_close_with_it(started: Desk) -> None:
     started.publish(TUE, WED)
-    started.publish(WED, THU)
-    assert started.run(TUE) == 0
     # NSE lists it a day late.
-    started.nse.actions = [nse_record("SHAREA", isin("SHAREA"), "Dividend - Rs 5 Per Share", TUE)]
+    started.publish(WED, THU, actions=[Action("SHAREA", "AGM/DIV-RS 5 PER SHARE", TUE)])
+    assert started.run(TUE) == 0
     assert started.run(WED) == 0
     assert started.query(
         "SELECT price_factor, factor_status FROM ref.corporate_action WHERE upper_inf(sys_period)"
     ) == [(D("0.95"), "auto")]
+
+
+def test_dividends_of_one_day_are_added_up(started: Desk) -> None:
+    """NSE names each once for every series, and some in percent of the face value."""
+    actions = [
+        Action("SHAREA", "DIV-RS 2 PER SHARE", WED, ["BE", "EQ"]),
+        Action("SHAREA", "DIV-RS 3 PER SHARE", WED, ["BE", "EQ"]),
+        Action("SHAREB", "DIVIDEND 35%", WED),
+    ]
+    started.publish(TUE, WED, actions=actions)
+    assert started.run(TUE) == 0
+    query = "SELECT cash_per_share FROM ref.corporate_action WHERE ex_date = %s ORDER BY 1"
+    assert started.query(query, WED) == [(D("3.5"),), (D(5),)]
+
+
+@pytest.mark.parametrize(("rupees", "told"), [(38, False), (1, True)])
+def test_a_jump_is_explained_by_a_dividend_of_its_size(
+    started: Desk, rupees: int, told: bool
+) -> None:
+    fallen = trade("SHAREA", "62", "100", "62")
+    dividend = Action("SHAREA", f"SPL DIV-RS {rupees} PER SHARE", TUE)
+    started.publish(TUE, WED, market(TUE, {"SHAREA": fallen}), actions=[dividend])
+    assert started.run(TUE) == 0
+    assert ("Q06 jumps without a corporate action" in started.last.body) == told
+
+
+def test_a_rights_issue_of_the_early_years_gets_its_terms_later(desk: Desk) -> None:
+    """NSE names the premium on the face value, and the face value in its files since 2023."""
+    early = {"sizes": [], "actions": [Action("SHAREA", "RIGHTS 1:4@PRM RS 40/-", TUE)]}
+    days = [MON + dt.timedelta(days=n) for n in (0, 1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15)]
+    others = [trade(name, "100") for name in NAMES[1:]]
+    # Four shares at 100 and a new one at 50 for five at 90.
+    prices = {MON: ("100",), TUE: ("92", "100", "90")}
+    for day, following in pairwise(days[:-1]):
+        share = trade("SHAREA", *prices.get(day, ("92",)))
+        desk.publish(day, following, [share, *others], **early)
+    assert desk.run(days[-3], "--from", str(MON)) == 0
+    assert "to decide on: SHAREA RIGHTS 2026-06-02 (no. 1)" in "".join(a.body for a in desk.sent)
+    query = (
+        "SELECT ca_id, rights_price, price_factor, factor_status, published_at "
+        "FROM ref.corporate_action WHERE ca_type = 'RIGHTS' ORDER BY lower(sys_period)"
+    )
+    *_, waits = desk.query(query)
+    assert waits[:4] == (1, None, None, "pending_review")
+    _, day, following = days[-3:]  # so late that no evening looks at the ex-date again
+    split = trade("SHAREA", "18.4", "92", "18.4")
+    sizes = [Share(name, "EQ", D(100)) for name in NAMES[1:]]
+    sizes.append(Share("SHAREA", "EQ", D("18.4"), 500_000_000, "2"))
+    actions = [Action("SHAREA", "FV SPLT FRM RS 10 TO RS 2", day)]
+    desk.publish(day, following, [split, *others], sizes=sizes, actions=actions)
+    assert desk.run(day) == 0
+    *_, settled = desk.query(query)
+    assert settled == (1, D(50), D("0.9"), "verified", waits[4])
+    assert "to decide on" not in desk.last.body
+
+
+def test_a_rights_issue_that_the_prices_contradict_waits_for_a_person(started: Desk) -> None:
+    started.publish(TUE, WED, actions=[Action("SHAREA", "RIGHTS 1:4 @ RS 50", TUE)])
+    started.publish(WED, THU)
+    versions = "SELECT factor_status, note FROM ref.corporate_action ORDER BY lower(sys_period)"
+    assert started.run(TUE) == 0
+    before = started.query(versions)
+    assert before[-1][0] == "pending_review"
+    assert started.run(WED) == 0
+    assert started.query(versions) == before
+    assert "to decide on: SHAREA RIGHTS" in started.last.body
 
 
 def test_a_share_with_a_new_symbol_keeps_its_history(started: Desk) -> None:
@@ -996,12 +1211,11 @@ def decide(desk: Desk, *argv: str) -> int:
 def test_a_person_decides_on_a_demerger(started: Desk, capsys: pytest.CaptureFixture[str]) -> None:
     assert decide(started) == 0
     assert capsys.readouterr().out.endswith("nothing to decide\n")
-    started.nse.actions = [
-        nse_record("SHAREA", isin("SHAREA"), "Demerger", TUE),
-        nse_record("SHAREB", isin("SHAREB"), "Scheme Of Arrangement", THU),
-    ]
-    split_off = trade("SHAREA", "81", "80")  # NSE took a fifth off the previous close
-    started.publish(TUE, WED, market(TUE, {"SHAREA": split_off}))
+    actions = [
+        Action("SHAREA", "DEMERGER", TUE), Action("SHAREB", "SCHEME OF ARRANGEMENT", THU)
+    ]  # fmt: skip
+    split_off = trade("SHAREA", "81", "100", "80")  # it opened a fifth lower
+    started.publish(TUE, WED, market(TUE, {"SHAREA": split_off}), actions=actions)
     assert started.run(TUE) == 0
     assert "Corporate actions to decide on: SHAREA DEMERGER 2026-06-02 (no. 1)" in (
         started.last.body
@@ -1010,13 +1224,12 @@ def test_a_person_decides_on_a_demerger(started: Desk, capsys: pytest.CaptureFix
     assert decide(started) == 0
     assert capsys.readouterr().out.splitlines() == [
         "2  SHAREB  OTHER  ex 2026-06-04",
-        "    Scheme Of Arrangement (terms set by an analyst)",
+        "    SCHEME OF ARRANGEMENT (terms set by an analyst)",
         "1  SHAREA  DEMERGER  ex 2026-06-02",
-        "    Demerger (terms set by an analyst)",
-        "    close 100.0000 on 2026-06-01, NSE's previous close on the ex-date 80.0000: "
-        "factor 0.800000",
+        "    DEMERGER (terms set by an analyst)",
+        "    close 100.0000 on 2026-06-01, first price of the ex-date 80.0000: factor 0.800000",
     ]
-    assert decide(started, "factor", "1", "0.8", "as NSE did") == 0
+    assert decide(started, "factor", "1", "0.8", "their notice") == 0
     assert decide(started, "ignore", "2", "nothing changes") == 0
     assert "recorded, in release 4" in capsys.readouterr().out
     assert decide(started) == 0
@@ -1028,7 +1241,7 @@ def test_a_person_decides_on_a_demerger(started: Desk, capsys: pytest.CaptureFix
     assert [row[:4] for row in decided] == [
         (1, D("0.8"), D(1), "manual_override"), (2, None, None, "rejected")
     ]  # fmt: skip
-    assert "as NSE did" in decided[0][4]
+    assert "their notice" in decided[0][4]
     active = "SELECT ca_type, reject FROM ref.corporate_action_override WHERE active ORDER BY 1"
     assert started.query(active) == [("DEMERGER", False), ("OTHER", True)]
     # Each decision is in a release of its own, with the same files.
@@ -1036,27 +1249,85 @@ def test_a_person_decides_on_a_demerger(started: Desk, capsys: pytest.CaptureFix
     assert (second.kind, second.parent_id, second.files) == ("adhoc", 3, first.files)
     assert second.notes == "corporate action 2: nothing changes"
     # The feed of the next evening does not ask again.
-    started.publish(WED, THU, market(WED, {"SHAREA": trade("SHAREA", "82", "81")}))
+    after = market(WED, {"SHAREA": trade("SHAREA", "82", "81")})
+    started.publish(WED, THU, after, actions=actions)
     assert started.run(WED) == 0
     assert "to decide on" not in started.last.body
     assert started.closes("SHAREA") == {MON: 100, TUE: 81, WED: 82}
 
 
+def test_several_decisions_by_the_first_price_of_the_ex_date(
+    started: Desk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    opened = {"SHAREA": "80", "SHAREB": "90", "SHAREC": "70"}
+    actions = [Action(name, "DEMERGER", TUE) for name in opened]
+    fallen = {name: trade(name, "85", "100", first) for name, first in opened.items()}
+    started.publish(
+        TUE, WED, market(TUE, fallen), actions=[*actions, Action("SHARED", "DEMERGER", THU)]
+    )
+    assert started.run(TUE) == 0
+    capsys.readouterr()
+    for command, problem in (
+        (("factor", "1", "4", "open"), "no. 4 has no price on its ex-date"),
+        (("ignore", "1", "9"), "no current version of corporate action 9"),
+    ):
+        assert decide(started, *command, "a mistake") == 1
+        assert f"not recorded: {problem}" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        decide(started, "add", "SHAREE", str(TUE), "SPLIT", "open", "that needs a number")
+    assert "open is for the numbers of the list" in capsys.readouterr().err
+    query = (
+        "SELECT ca_id, price_factor, share_factor, factor_status FROM ref.corporate_action "
+        "WHERE upper_inf(sys_period) ORDER BY ca_id"
+    )
+    assert started.query(query) == [(n, None, None, "pending_review") for n in (1, 2, 3, 4)]
+    assert decide(started, "factor", "1", "3", "open", "by the first price") == 0
+    assert decide(started, "ignore", "2", "4", "no change") == 0
+    assert started.query(query) == [
+        (1, D("0.8"), D(1), "manual_override"),
+        (2, None, None, "rejected"),
+        (3, D("0.7"), D(1), "manual_override"),
+        (4, None, None, "rejected"),
+    ]
+    assert started.query("SELECT notes FROM ops.release WHERE kind = 'adhoc' ORDER BY 1") == [
+        ("corporate action 1, 3: by the first price",), ("corporate action 2, 4: no change",)
+    ]  # fmt: skip
+
+
+def test_decisions_are_recorded_together_or_not_at_all(
+    started: Desk, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    actions = [Action(name, "DEMERGER", WED) for name in ("SHAREA", "SHAREB")]
+    started.publish(TUE, WED, actions=actions)
+    assert started.run(TUE) == 0
+
+    def broken(*_: Any) -> Any:
+        raise ReleaseError("the last release cannot be read")
+
+    monkeypatch.setattr("bt.data.evening.new_release", broken)
+    assert decide(started, "ignore", "1", "2", "no change") == 1
+    assert "not recorded: the last release cannot be read" in capsys.readouterr().err
+    query = "SELECT factor_status FROM ref.corporate_action WHERE upper_inf(sys_period)"
+    assert started.query(query) == [("pending_review",)] * 2
+    assert started.query("SELECT count(*) FROM ref.corporate_action_override") == [(0,)]
+
+
 def test_an_action_that_was_ignored_explains_no_jump(started: Desk) -> None:
-    started.nse.actions = [nse_record("SHAREA", isin("SHAREA"), "Demerger", WED)]
-    started.publish(TUE, WED)
+    actions = [Action("SHAREA", "DEMERGER", WED)]
+    started.publish(TUE, WED, actions=actions)
     assert started.run(TUE) == 0
     assert decide(started, "ignore", "1", "called off") == 0
-    started.publish(WED, THU, market(WED, {"SHAREA": trade("SHAREA", "60", "101")}))
+    fallen = market(WED, {"SHAREA": trade("SHAREA", "60", "101")})
+    started.publish(WED, THU, fallen, actions=actions)
     assert started.run(WED) == 0
     assert "Q06 jumps without a corporate action, 1 of 10 (eq_eod): SHAREA" in started.last.body
 
 
 def test_an_action_that_no_feed_has(started: Desk, capsys: pytest.CaptureFixture[str]) -> None:
-    split = trade("SHAREA", "20.2", "20")  # NSE divided the previous close by five
+    split = trade("SHAREA", "20.2", "100", "20")
     started.publish(TUE, WED, market(TUE, {"SHAREA": split}))
     assert started.run(TUE) == 0
-    assert "Q05 previous closes that are not the last closes, 1 of" in started.last.body
+    assert "Q06 jumps without a corporate action, 1 of 10 (eq_eod): SHAREA" in started.last.body
     assert decide(started, "add", "SHAREA", str(TUE), "SPLIT", "0.2", "their notice") == 0
     assert "recorded, in release 3" in capsys.readouterr().out
     query = (
@@ -1103,13 +1374,12 @@ def test_a_decision_that_cannot_be(started: Desk, capsys: pytest.CaptureFixture[
 
 
 @pytest.mark.parametrize(
-    ("subject", "factor", "shares"), [("Bonus", "0.5", "2"), ("Capital Reduction", "10", "0.1")]
+    ("subject", "factor", "shares"), [("BONUS", "0.5", "2"), ("CAPITAL REDUCTION", "10", "0.1")]
 )
 def test_more_shares_for_the_same_company(
     started: Desk, subject: str, factor: str, shares: str
 ) -> None:
-    started.nse.actions = [nse_record("SHAREA", isin("SHAREA"), subject, THU)]
-    started.publish(TUE, WED)
+    started.publish(TUE, WED, actions=[Action("SHAREA", subject, THU)])
     assert started.run(TUE) == 0
     assert decide(started, "factor", "1", factor, "by hand") == 0
     assert started.query(
@@ -1195,17 +1465,20 @@ def test_the_history_waits_for_an_exchange_that_does_not_answer(
     """Nobody starts that run again, and a session that was taken without a file stays so."""
     for day, following in ((MON, TUE), (TUE, WED)):
         desk.publish(day, following)
-    delivery, actions = desk.nse.sources.url_for("NSE_SEC_BHAVDATA", MON)[1], "/api/"
-    desk.nse.status = {delivery: 503, actions: 503}
+    delivery, bundle = (
+        desk.nse.sources.url_for(name, MON)[1] for name in ("NSE_SEC_BHAVDATA", "NSE_PR_BUNDLE")
+    )
+    desk.nse.status = {delivery: 503, bundle: 503}
     desk.meanwhile = {2: lambda: desk.nse.status.pop(delivery), 3: desk.nse.status.clear}
     assert desk.run(TUE, "--from", str(MON)) == 0
     assert desk.pauses == [600] * 3
-    assert "2026-06-01: no answer for NSE_SEC_BHAVDATA, NSE_CA_API\n" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "2026-06-01: no answer for NSE_PR_BUNDLE, NSE_SEC_BHAVDATA\n" in said
     assert "Without" not in desk.last.body
     assert all(row["deliv_qty"] for row in desk.rows("eq_eod"))
     # In the evening the schedule comes back by itself
     desk.publish(WED, THU)
-    desk.nse.status = {desk.nse.sources.url_for("NSE_SEC_BHAVDATA", WED)[1]: 503}
+    desk.nse.status = {desk.nse.sources.url_for("NSE_PR_BUNDLE", WED)[1]: 503}
     assert desk.run(WED, at="18:05") == evening.WAIT
     assert len(desk.pauses) == 3
 
@@ -1213,8 +1486,9 @@ def test_the_history_waits_for_an_exchange_that_does_not_answer(
 def test_the_history_waits_two_hours_at_most(desk: Desk) -> None:
     for day, following in ((MON, TUE), (TUE, WED), (WED, THU)):
         desk.publish(day, following)
-    desk.nse.status = {"/api/": 503}  # for good
-    desk.nse.status[desk.nse.sources.url_for("NSE_CM_UDIFF", WED)[1]] = 503
+    url = desk.nse.sources.url_for
+    never = [("NSE_SEC_BHAVDATA", MON), ("NSE_SEC_BHAVDATA", TUE), ("NSE_CM_UDIFF", WED)]
+    desk.nse.status = {url(*one)[1]: 503 for one in never}
     assert desk.run(WED, "--from", str(MON), at="23:30") == 1
     assert len(desk.pauses) == 12
     stopped, taken = desk.sent
@@ -1222,7 +1496,7 @@ def test_the_history_waits_two_hours_at_most(desk: Desk) -> None:
         "2026-06-03: the data is not in",
         "2026-06-02: the data is in, with gaps (2 sessions from 2026-06-01)",
     )
-    assert "2026-06-01: Without NSE_CA_API: " in taken.body
+    assert "2026-06-01: Without NSE_SEC_BHAVDATA: " in taken.body
     # The same command goes on with the rest, whatever the reason for the stop was
     desk.nse.status.clear()
     assert desk.run(WED, "--from", str(MON)) == 0
@@ -1256,7 +1530,7 @@ def test_the_history_stops_before_the_disk_is_full(desk: Desk, disk: list[float]
 def test_a_message_that_does_not_go_out_is_sent_with_the_next_start(started: Desk) -> None:
     """The next start finds nothing to do, so it would be silent."""
     started.publish(TUE, WED)
-    started.nse.drop("NSE_SEC_BHAVDATA", TUE)
+    started.nse.drop("NSE_PR_BUNDLE", TUE)
     started.deaf = True
     assert started.run(TUE) == 0
     first = started.last
@@ -1276,14 +1550,15 @@ def test_a_long_history_is_told_in_sum(desk: Desk) -> None:
     days = [MON + dt.timedelta(days=n) for n in (0, 1, 2, 3, 4, 7, 8)]
     for n, (day, following) in enumerate(pairwise(days)):
         desk.publish(day, following, [trade(name, str(100 + n), str(99 + n)) for name in NAMES])
-    for day in [*days[:3], days[-2]]:
+    for day in [*days[:3], days[-2]]:  # the last one is still to come
         desk.nse.drop("NSE_SEC_BHAVDATA", day)
+    desk.nse.drop("NSE_PR_BUNDLE", days[-2])
     levels = desk.nse.drop("NSE_INDEX_CLOSE", TUE).decode()
     desk.nse.put("NSE_INDEX_CLOSE", TUE, levels + "Nifty Odd,02-06-2026,x,x,x,x,x,x,x,x,x,x,x\n")
     assert desk.run(days[-2], "--from", str(MON)) == 0
     assert desk.last.title == f"{days[-2]}: the data is in, with gaps (6 sessions from {MON})"
     assert desk.last.body.splitlines()[1:] == [
-        f"Without NSE_SEC_BHAVDATA: no file for {days[-2]}",
+        f"Without NSE_PR_BUNDLE: no file for {days[-2]}",
         f"Q25 lines that cannot be read: 1 of the sessions before, the last {TUE}",
         f"Without NSE_SEC_BHAVDATA: 3 of the sessions before, the last {WED}",
     ]

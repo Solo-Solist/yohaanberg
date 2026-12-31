@@ -13,6 +13,9 @@ NSE keeps no history of some lists, so the panels fill it like this (ADR 0066, p
 
 A share is ``doubtful`` for a year after a change of its prices that nobody has explained: its
 returns are wrong until somebody does (``bt.jobs.corporate_actions``).
+
+NSE says how much of a day's trades was delivered only near midnight, after the decision of
+that day (ADR 0094), so the deliveries are those of the session before.
 """
 
 from __future__ import annotations
@@ -55,7 +58,7 @@ from bt.factors.price_volume import (
 from bt.risk.exposures import RiskInputs
 
 BROAD, LARGE = "NIFTY500", "NIFTY50"
-REBASED = 0.05  # a previous close that far from the last close was changed by the exchange
+REBASED = 0.21  # no share opens further from its last close than its price band, 20% at most
 # The attributes that hold the stages of each surveillance framework.
 STAGES = {
     "ASM": (Attr.SURV_ASM_LT, Attr.SURV_ASM_ST),
@@ -63,7 +66,7 @@ STAGES = {
     "ESM": (Attr.SURV_ESM,),
 }
 _PRICES = (
-    "high", "low", "close", "prev_close", "cpf", "csf", "turnover_inr", "deliv_pct",
+    "open", "high", "low", "close", "prev_close", "cpf", "csf", "turnover_inr", "deliv_pct",
 )  # fmt: skip
 
 
@@ -254,16 +257,15 @@ def _since_ever(facts: Iterable[AttrRow]) -> list[AttrRow]:
 
 
 def _doubtful(
-    grid: _Grid, events: Collection[Event], before: FloatArray, last: FloatArray
+    grid: _Grid, events: Collection[Event], first: FloatArray, last: FloatArray
 ) -> BoolArray:
-    """``before``: the previous close as the exchange has it. ``last``: the close, both without
-    splits."""
+    """``first``: the opening price. ``last``: the close, both without splits."""
     known, undecided = (
         grid.days_of((e.security_id, e.ex_date) for e in some)
         for some in (events, [e for e in events if e.status == "pending_review"])
     )
     with np.errstate(invalid="ignore"):
-        moved = np.abs(before[1:] / forward_fill(last)[:-1] - 1.0) > REBASED
+        moved = np.abs(first[1:] / forward_fill(last)[:-1] - 1.0) > REBASED
     undecided[1:] |= moved & ~known[1:]
     return np.asarray(rolling_mean(undecided.astype(np.float64), YEAR, 1) > 0)
 
@@ -334,7 +336,7 @@ def read_panels(
         raise DataNotAvailable(f"no price of the securities {sorted(lost)}, which the book holds")
 
     grid = _Grid(days, ids)
-    high, low, close, before, cpf, csf, value, delivery = (
+    first, high, low, close, before, cpf, csf, value, delivery = (
         grid.values(bars, name) for name in _PRICES
     )
     traded = np.isfinite(close)
@@ -350,7 +352,7 @@ def read_panels(
     shares = forward_fill(forward_fill(shares)[::-1])[::-1]
     whole = raw_close / csf
     price = carry_forward(whole, config.factors.max_stale_sessions)
-    doubtful = _doubtful(grid, view.events(), before / cpf / csf, whole)
+    doubtful = _doubtful(grid, view.events(), first / cpf / csf, whole)
 
     reported = [grid.values(size, name) for name in ("upper_band_hit", "lower_band_hit")]
     at_band = np.fmax(*reported)
@@ -378,7 +380,7 @@ def read_panels(
         ids=tuple(ids),
         close=close,
         traded_value=value,
-        delivery_pct=delivery,
+        delivery_pct=np.vstack([np.full((1, len(ids)), np.nan), delivery[:-1]]),
         mcap=shares * price,
         sector=grid.codes(
             (

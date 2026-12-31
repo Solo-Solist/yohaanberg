@@ -58,8 +58,7 @@ def test_a_missing_file_stays_escalated_over_a_holiday_and_a_weekend(
 
 def test_a_feed_that_escalates_the_next_morning(nse: TradingCalendar) -> None:
     rule = RULES.session["PARTICIPANT_OI"]
-    sla, escalate = f.session_deadlines(rule, THU)
-    assert (sla, escalate) == (ist(THU, 22, 0), ist(FRI, 8, 30))
+    assert f.session_times(rule, THU) == (ist(THU, 19, 0), ist(THU, 22, 0), ist(FRI, 8, 30))
 
     def state(now: dt.datetime) -> FeedState:
         return f.session_feed_status("PARTICIPANT_OI", rule, nse, now, {}).state
@@ -69,12 +68,29 @@ def test_a_feed_that_escalates_the_next_morning(nse: TradingCalendar) -> None:
     assert state(ist(FRI, 8, 30)) is FeedState.ESCALATE
 
 
+def test_a_file_that_comes_at_night_is_not_expected_before_the_next_morning(
+    nse: TradingCalendar,
+) -> None:
+    rule = RULES.session["NSE_INDEX_CLOSE"]
+    assert f.session_times(rule, THU) == (ist(FRI, 8, 0), ist(FRI, 8, 45), ist(FRI, 10, 0))
+
+    def state(now: dt.datetime) -> tuple[FeedState, dt.date | None]:
+        status = f.session_feed_status("NSE_INDEX_CLOSE", rule, nse, now, {WED: ist(THU, 8, 10)})
+        return status.state, status.business_date
+
+    assert state(ist(THU, 20, 0)) == state(ist(FRI, 7, 59)) == (FeedState.ON_TIME, WED)
+    assert state(ist(FRI, 8, 0)) == (FeedState.DUE, THU)
+    assert state(ist(FRI, 8, 45)) == (FeedState.STALE, THU)
+    assert state(ist(MON, 9, 0)) == (FeedState.ESCALATE, THU)
+
+
 def test_a_poll_feed_is_stale_when_the_last_success_is_too_old() -> None:
-    rule = RULES.poll["NSE_CA_API"]  # polled 08:00, 13:00, 21:00: 11.5 hours allowed
+    # polled 08:00, 13:00, 21:00: 11.5 hours allowed
+    rule = PollFeed(max_age_minutes=690, active_from="00:00", active_to="24:00")
     last = ist(THU, 21, 0)
 
     def state(now: dt.datetime, success: dt.datetime | None = last) -> FeedState:
-        return f.poll_feed_status("NSE_CA_API", rule, now, success).state
+        return f.poll_feed_status("x", rule, now, success).state
 
     assert state(ist(FRI, 8, 29)) is FeedState.ON_TIME
     assert state(ist(FRI, 8, 31)) is FeedState.STALE
@@ -105,30 +121,35 @@ def test_q20_lists_stale_and_late_feeds_and_marks_the_ones_to_page(nse: TradingC
         nse,
         now,
         session_arrivals={
-            "NSE_SEC_BHAVDATA": {THU: ist(THU, 18, 0)},
-            "NSE_FO_UDIFF": {THU: ist(THU, 20, 10)},
-            "NSE_INDEX_CLOSE": {THU: ist(THU, 18, 0)},
-            "NSE_PR_BUNDLE": {THU: ist(THU, 18, 30)},
+            "NSE_PR_BUNDLE": {THU: ist(THU, 18, 0)},
+            "NSE_PRICE_BANDS": {THU: ist(THU, 19, 25)},
+            "NSE_SURVEILLANCE": {THU: ist(THU, 19, 0)},
+            **{
+                feed: {WED: ist(THU, 8, 10)}
+                for feed in ("NSE_FO_UDIFF", "NSE_FO_BAN", "NSE_INDEX_CLOSE", "NSE_SEC_BHAVDATA")
+            },
         },
-        poll_successes={"NSE_CA_API": ist(THU, 13, 0), "FILINGS": ist(THU, 20, 30)},
+        poll_successes={"FILINGS": ist(THU, 20, 30)},
     )
     assert {s.feed: s.state for s in statuses} == {
         "NSE_CM_UDIFF": FeedState.ESCALATE,  # nothing arrived, past 20:30
-        "NSE_SEC_BHAVDATA": FeedState.ON_TIME,
-        "NSE_FO_UDIFF": FeedState.LATE,  # arrived ten minutes after its deadline
-        "NSE_INDEX_CLOSE": FeedState.ON_TIME,
         "NSE_PR_BUNDLE": FeedState.ON_TIME,
+        "NSE_PRICE_BANDS": FeedState.LATE,  # arrived ten minutes after its deadline
+        "NSE_SURVEILLANCE": FeedState.ON_TIME,
+        "NSE_FO_UDIFF": FeedState.ON_TIME,
+        "NSE_FO_BAN": FeedState.ON_TIME,
+        "NSE_INDEX_CLOSE": FeedState.ON_TIME,
+        "NSE_SEC_BHAVDATA": FeedState.ON_TIME,
         "PARTICIPANT_OI": FeedState.DUE,
-        "NSE_CA_API": FeedState.ON_TIME,
         "FILINGS": FeedState.ON_TIME,
     }
     assert f.stale_feeds(statuses) == ["NSE_CM_UDIFF"]
     result = f.q20_freshness(statuses, now)
     assert (result.check_id, result.dataset, result.business_date) == ("Q20", "all", THU)
-    assert (result.n_fail, result.n_checked, result.severity) == (2, 8, Severity.WARN)
+    assert (result.n_fail, result.n_checked, result.severity) == (2, 10, Severity.WARN)
     assert [(r["feed"], r["state"], r["page"]) for r in result.sample] == [
         ("NSE_CM_UDIFF", "ESCALATE", True),
-        ("NSE_FO_UDIFF", "LATE", False),
+        ("NSE_PRICE_BANDS", "LATE", False),
     ]
     on_time = [s for s in statuses if s.state in (FeedState.ON_TIME, FeedState.DUE)]
     assert not f.q20_freshness(on_time, now).failed
@@ -138,19 +159,19 @@ def test_freshness_config_is_validated(tmp_path: Path) -> None:
     text = (Path(__file__).parents[3] / "config" / "dq.yaml").read_text()
     for old, new in (
         (
-            'sla: "19:30", escalate: "20:30"}\n    NSE_SEC_BHAVDATA',
-            'sla: "21:30", escalate: "20:30"}\n    NSE_SEC_BHAVDATA',
+            'sla: "19:30", escalate: "20:30"}\n    NSE_PR_BUNDLE',
+            'sla: "21:30", escalate: "20:30"}\n    NSE_PR_BUNDLE',
         ),
         ('active_from: "08:00"', 'active_from: "24:00"'),
         (
-            "    NSE_CA_API:",
+            "    FILINGS:",
             '    NSE_CM_UDIFF: {max_age_minutes: 5, active_from: "00:00", active_to: "24:00"}\n'
-            "    NSE_CA_API:",
+            "    FILINGS:",
         ),
         ("min_history_sessions: 5", "min_history_sessions: 50"),
         (
-            'expected: "17:45", sla: "19:30", escalate: "20:30"}\n    NSE_SEC_BHAVDATA',
-            'expected: "25:00", sla: "19:30", escalate: "20:30"}\n    NSE_SEC_BHAVDATA',
+            'expected: "17:45", sla: "19:30", escalate: "20:30"}\n    NSE_PR_BUNDLE',
+            'expected: "25:00", sla: "19:30", escalate: "20:30"}\n    NSE_PR_BUNDLE',
         ),
     ):
         assert old in text

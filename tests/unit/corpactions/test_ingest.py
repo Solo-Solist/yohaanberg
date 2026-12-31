@@ -10,10 +10,18 @@ from typing import Any
 import pytest
 
 from bt.common.timeutil import IST, UTC
-from bt.data.corpactions.ingest import IngestReport, ingest_announcements, published
+from bt.data.corpactions.ingest import (
+    IngestReport,
+    ingest_announcements,
+    published,
+    with_face_value,
+)
 from bt.data.corpactions.store import CaRecord
 from bt.data.corpactions.subject import CaType
+from bt.data.master.identifiers import IdentifierIndex
+from bt.data.master.timeline import AttrRow, Period
 from bt.data.parsers.corporate_actions import (
+    CaAnnouncement,
     parse_bse_corporate_actions,
     parse_nse_corporate_actions,
 )
@@ -24,6 +32,7 @@ from tests.unit.corpactions.ca_fixtures import (
     KOTAK_NEW_ISIN,
     KOTAK_OLD_ISIN,
     KOTAK_SPLIT,
+    LISTED,
     RIL_EX,
     RIL_ISIN,
     SID_GENSOL,
@@ -43,6 +52,7 @@ INDEX = master_index()
 BACKFILL = dt.datetime(2026, 12, 8, 6, 0, tzinfo=UTC)  # fetched long after the ex-dates
 INFY_ISIN = "INE009A01021"
 DIV_EX = dt.date(2023, 10, 25)
+RIGHTS_EX = dt.date(2013, 5, 2)
 
 
 def nse(
@@ -193,6 +203,63 @@ def test_rights_with_premium_uses_the_records_face_value() -> None:
     assert (stored.factor_method, stored.factor_status) == ("TERP", "auto")
 
 
+def of_infy(ca_type: CaType, ex_date: dt.date, **more: Any) -> CaRecord:
+    return CaRecord(
+        SID_INFY, ca_type, ex_date, "pending_review", "NSE", BACKFILL, "EX_DATE_OPEN", **more
+    )
+
+
+def resized(year: int, old: str, new: str, kind: CaType = CaType.SPLIT) -> CaRecord:
+    return of_infy(kind, dt.date(year, 6, 1), fv_old=D(old), fv_new=D(new))
+
+
+@pytest.mark.parametrize(
+    ("face_value", "others", "price"),
+    [
+        ("10", [], 200),
+        ("5", [], 195),
+        ("2", [resized(2015, "10", "2")], 200),
+        ("1", [resized(2015, "10", "2"), resized(2019, "2", "1")], 200),
+        ("1", [resized(2019, "2", "1"), resized(2015, "10", "2")], 200),
+        ("10", [resized(2015, "2", "10", CaType.CONSOLIDATION)], 192),
+        ("2", [resized(2012, "10", "2")], 192),  # before the rights issue
+        ("2", [of_infy(CaType.SPLIT, RIGHTS_EX, fv_old=D(10), fv_new=D(2))], 192),  # with it
+        ("2", [resized(2025, "2", "1")], 192),  # after the day of the face value
+        ("2", [of_infy(CaType.BONUS, dt.date(2015, 6, 1))], 192),
+        ("1", [resized(2015, "10", "2")], None),  # one in between is missing
+        ("2", [of_infy(CaType.SPLIT, dt.date(2015, 6, 1), fv_new=D(2))], None),
+    ],
+)
+def test_a_later_face_value_leads_back_to_the_price_of_a_rights_issue(
+    face_value: str, others: list[CaRecord], price: int | None
+) -> None:
+    waits = of_infy(
+        CaType.RIGHTS,
+        RIGHTS_EX,
+        raw_subject="RIGHTS 1:10@PRM RS 190/-",
+        ratio_new=D(1),
+        ratio_old=D(10),
+        note="no face value",
+    )
+    done = with_face_value(waits, D(face_value), dt.date(2024, 7, 8), [waits, *others])
+    if price is None:
+        assert done is None
+    else:
+        note = f"with a face value of {price - 190}, from later files"
+        assert done == replace(
+            waits, rights_price=D(price), factor_method="TERP", factor_status="auto", note=note
+        )
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [None, "RIGHTS 1:10", "RIGHTS @PRM RS 190/-", "RIGHTS 1:10 @PRM RS 190/-"],  # maybe cut off
+)
+def test_a_face_value_does_not_help_a_rights_issue_without_terms(subject: str | None) -> None:
+    waits = of_infy(CaType.RIGHTS, dt.date(2013, 5, 2), raw_subject=subject)
+    assert with_face_value(waits, D(10), dt.date(2024, 7, 8), [waits]) is None
+
+
 def test_meetings_are_ignored_and_unknown_text_goes_to_review() -> None:
     store = MemoryStore()
     report = nse(
@@ -236,6 +303,15 @@ def test_two_dividends_for_one_ex_date_in_one_document_are_summed() -> None:
     assert "Final" in (record.raw_subject or "")
 
 
+def test_the_sum_is_open_when_one_of_two_dividends_has_no_amount() -> None:
+    store = MemoryStore()
+    texts = ("Interim Dividend - Rs 2 Per Share", "Final Dividend")
+    nse(store, [nse_record("INFY", INFY_ISIN, text, DIV_EX) for text in texts])
+    record = only(store)
+    assert (record.cash_per_share, record.factor_status) == (None, "auto")
+    assert record.note == "sum of 2 announcements, one has no amount"
+
+
 def test_conflicting_announcements_in_one_document_go_to_review() -> None:
     store = MemoryStore()
     nse(
@@ -255,7 +331,64 @@ def test_a_series_twin_of_the_same_action_is_one_record() -> None:
     assert len(report.inserted) == 1
 
 
+# --- the daily file, which has nothing but the symbol ----------------------------------
+
+
+def test_a_symbol_counts_as_it_was_on_the_day_of_the_file() -> None:
+    renamed = dt.date(2023, 10, 20)
+    index = IdentifierIndex(
+        [
+            AttrRow(7, "NSE_SYMBOL", "OLDNAME", Period(dt.date(2010, 1, 1), renamed), LISTED),
+            AttrRow(7, "NSE_SYMBOL", "NEWNAME", Period(renamed), LISTED),
+            AttrRow(7, "NSE_SERIES", "EQ", Period(dt.date(2010, 1, 1)), LISTED),
+        ]
+    )
+
+    def read(symbol: str, day: dt.date) -> IngestReport:
+        action = CaAnnouncement("NSE", "BONUS 1:1", DIV_EX, None, symbol=symbol, series="BE")
+        return ingest_announcements(
+            MemoryStore(), index, [action], exchange="NSE", first_seen_at=BACKFILL, named_on=day
+        )
+
+    before, after = renamed - dt.timedelta(days=1), renamed
+    for symbol, day in (("OLDNAME", before), ("NEWNAME", after)):
+        (inserted,) = read(symbol, day).inserted
+        assert (inserted.record.security_id, inserted.record.ratio_new) == (7, D(1))
+    for symbol, day in (("OLDNAME", after), ("NEWNAME", before)):
+        report = read(symbol, day)
+        assert (report.inserted, report.misses) == ([], {"SYMBOL_UNKNOWN": 1})
+
+
 # --- re-ingest and revisions -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("full", "short"),
+    [
+        ("Interim Dividend - Rs 2 Per Share", "Interim Dividend"),
+        ("Bonus 1:1", "Bonus"),
+        ("Face Value Split From Rs 10 To Rs 2", "Face Value Split From Rs"),
+    ],
+)
+def test_a_text_that_says_less_changes_nothing(full: str, short: str) -> None:
+    store = MemoryStore()
+    nse(store, [nse_record("INFY", INFY_ISIN, full, DIV_EX)])
+    known = store.current()
+    assert nse(store, [nse_record("INFY", INFY_ISIN, short, DIV_EX)]).unchanged == 1
+    assert store.current() == known
+    other = MemoryStore()
+    nse(other, [nse_record("INFY", INFY_ISIN, short, DIV_EX)])
+    assert len(nse(other, [nse_record("INFY", INFY_ISIN, full, DIV_EX)]).revised) == 1
+    assert only(other).terms() == only(store).terms()
+    assert only(other).factor_status == "auto"
+
+
+def test_what_waits_for_a_person_follows_the_feed() -> None:
+    store = MemoryStore()
+    nse(store, [nse_record("INFY", INFY_ISIN, "Demerger", DIV_EX)])
+    later = nse_record("INFY", INFY_ISIN, "Demerger", DIV_EX, record_date=dt.date(2023, 10, 27))
+    assert len(nse(store, [later]).revised) == 1
+    assert only(store).record_date == dt.date(2023, 10, 27)
 
 
 def test_reingesting_a_document_changes_nothing() -> None:
@@ -364,6 +497,21 @@ def test_bse_without_terms_does_not_spoil_a_parsed_nse_record() -> None:
     (completed,) = report.revised
     assert (completed.record.exchange, completed.record.factor_status) == ("BOTH", "auto")
     assert completed.record.rights_price == D(195)
+
+
+@pytest.mark.parametrize(
+    ("ours", "theirs", "cash"),
+    [("- Rs 18 Per Share", "", 18), ("", "- Rs. - 18.0000", 18), ("", "", None)],
+)
+def test_an_exchange_that_names_no_amount_does_not_disagree(
+    ours: str, theirs: str, cash: int | None
+) -> None:
+    store = MemoryStore()
+    nse(store, [nse_record("INFY", INFY_ISIN, f"Interim Dividend {ours}", DIV_EX)])
+    bse(store, [bse_record(500209, "INFY", f"Interim Dividend {theirs}", DIV_EX)])
+    record = only(store)
+    assert (record.exchange, record.factor_status) == ("BOTH", "auto")
+    assert record.cash_per_share == cash
 
 
 def test_bse_only_action_attaches_by_scrip_code() -> None:

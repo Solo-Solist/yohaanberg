@@ -38,6 +38,7 @@ def row(
     exchange: str = "NSE",
     series: str = "EQ",
     volume: int = 1000,
+    opened: str | None = None,
 ) -> dict[str, Any]:
     price = D(close)
     return {
@@ -47,7 +48,7 @@ def row(
         "symbol": f"S{security_id}",
         "series": series,
         "isin": None,
-        "open": price,
+        "open": D(opened or price),
         "high": price,
         "low": price,
         "close": price,

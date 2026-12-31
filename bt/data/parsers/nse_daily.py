@@ -2,15 +2,17 @@
 
     parse_market_cap      mcap*.csv in the bundle PR{ddmmyy}.zip   shares, face value, size
     parse_band_hits       bh*.csv in the same bundle               who closed a day at a limit
-    parse_index_closes    ind_close_all_{ddmmyyyy}.csv             levels of every index
+    parse_actions         bc*.csv in the same bundle               dividends, splits, meetings
+    parse_index_levels    pd*.csv in the same bundle               levels of the indices
+    parse_index_closes    ind_close_all_{ddmmyyyy}.csv             the same with P/E, at night
     parse_index_members   ind_nifty500list.csv and its sisters     members today, with industry
     parse_price_bands     sec_list_{ddmmyyyy}.csv                  price band of each share
     parse_surveillance    REG1_IND{ddmmyy}.csv                     ASM, GSM and ESM stages
     parse_fo_ban          fo_secban_{ddmmyyyy}.csv                 F&O ban period
 
 The rules of ``parse_file`` hold for all but the last. A file that does not carry its date
-(members, bands, surveillance) gets the date it was asked for. How well each layout is
-known is in ADR 0066; none was read from a real file yet.
+(members, bands, surveillance) gets the date it was asked for. Every layout was compared with
+real files of 2011 to 2026 (ADR 0094).
 """
 
 from __future__ import annotations
@@ -48,11 +50,12 @@ _EMPTY = frozenset({"", "-"})
 
 
 def _date(value: str) -> dt.date:
-    """``20 Nov 2025``, ``20-NOV-2025`` or ``20-11-2025``."""
+    """``20 Nov 2025``, ``20-NOV-2025``, ``20/11/2025`` or ``2025-11-20``."""
     parts = re.split(r"[ /-]+", value)
     if len(parts) == 3 and all(part.isdigit() for part in parts):
+        year, month, day = parts if len(parts[0]) == 4 else parts[::-1]
         try:
-            return dt.date(int(parts[2]), int(parts[1]), int(parts[0]))
+            return dt.date(int(year), int(month), int(day))
         except ValueError:
             raise RowError(Reason.BAD_DATE, value) from None
     return parse_dmy_date("-".join(parts))
@@ -120,14 +123,20 @@ MCAP_COLUMNS = (
 )
 
 
+# The last lines of the file, in the column of the symbol. They have no series.
+_TOTALS = frozenset({"LISTED", "PERMITTED", "TOTAL"})
+
+
 def parse_market_cap(bundle: bytes, trade_date: dt.date) -> Parsed[SizeRow]:
-    def prepare(header: list[str]) -> Callable[[Sequence[str], int], SizeRow]:
+    def prepare(header: list[str]) -> Callable[[Sequence[str], int], SizeRow | None]:
         columns = map_columns(header, MCAP_COLUMNS, (), lambda name: name == "")
 
-        def row(record: Sequence[str], line: int) -> SizeRow:
+        def row(record: Sequence[str], line: int) -> SizeRow | None:
             def text(name: str) -> str:
                 return field_required(record, columns, name)
 
+            if not field_text(record, columns, "Series") and text("Symbol").upper() in _TOTALS:
+                return None
             return SizeRow(
                 trade_date=_date(text("Trade Date")),
                 symbol=text("Symbol"),
@@ -163,7 +172,7 @@ class BandHit(NamedTuple):
 def parse_band_hits(bundle: bytes, trade_date: dt.date) -> Parsed[BandHit]:
     def prepare(header: list[str]) -> Callable[[Sequence[str], int], BandHit]:
         columns = _find_columns(
-            header, {"symbol": r"^symbol$", "series": r"^series$", "side": r"high"}
+            header, {"symbol": r"^symbol$", "series": r"^(series|sr)$", "side": r"high"}
         )
 
         def row(record: Sequence[str], line: int) -> BandHit:
@@ -180,7 +189,66 @@ def parse_band_hits(bundle: bytes, trade_date: dt.date) -> Parsed[BandHit]:
 
         return row
 
-    return parse_file(_bundled(bundle, "bh", trade_date), trade_date, prepare)
+    content = _bundled(bundle, "bh", trade_date)
+    return parse_file(content, trade_date, prepare, may_lack="INDEX FLAG")
+
+
+class ActionRow(NamedTuple):
+    """One corporate action in one series of a security, in the words of the exchange."""
+
+    trade_date: dt.date  # the day of the file; it names actions of some weeks around it
+    symbol: str
+    series: str
+    company: str
+    purpose: str  # never longer than 25 characters
+    ex_date: dt.date | None  # None: not fixed yet
+    record_date: dt.date | None
+    line: int
+
+    @property
+    def key(self) -> tuple[object, ...]:
+        return self[:-1]
+
+    def content(self) -> tuple[object, ...]:
+        return self[:-1]
+
+
+ACTION_COLUMNS = (
+    "SERIES",
+    "SYMBOL",
+    "SECURITY",
+    "RECORD_DT",
+    "BC_STRT_DT",
+    "BC_END_DT",
+    "EX_DT",
+    "ND_STRT_DT",
+    "ND_END_DT",
+    "PURPOSE",
+)
+
+
+def parse_actions(bundle: bytes, trade_date: dt.date) -> Parsed[ActionRow]:
+    def prepare(header: list[str]) -> Callable[[Sequence[str], int], ActionRow]:
+        columns = map_columns(header, ACTION_COLUMNS, (), lambda name: name == "")
+
+        def row(record: Sequence[str], line: int) -> ActionRow:
+            def date(name: str) -> dt.date | None:
+                return _optional(field_text(record, columns, name), name, lambda v, _: _date(v))
+
+            return ActionRow(
+                trade_date,
+                field_required(record, columns, "SYMBOL"),
+                field_required(record, columns, "SERIES"),
+                field_text(record, columns, "SECURITY"),
+                field_required(record, columns, "PURPOSE"),
+                date("EX_DT"),
+                date("RECORD_DT"),
+                line,
+            )
+
+        return row
+
+    return parse_file(_bundled(bundle, "bc", trade_date), trade_date, prepare)
 
 
 # ------------------------------------------------------------------------------- indices
@@ -206,6 +274,61 @@ class IndexRow(NamedTuple):
 
     def content(self) -> tuple[object, ...]:
         return self[:-1]
+
+
+PRICE_COLUMNS = (
+    "MKT",
+    "SERIES",
+    "SYMBOL",
+    "SECURITY",
+    "PREV_CL_PR",
+    "OPEN_PRICE",
+    "HIGH_PRICE",
+    "LOW_PRICE",
+    "CLOSE_PRICE",
+    "NET_TRDVAL",
+    "NET_TRDQTY",
+    "IND_SEC",
+    "CORP_IND",
+    "TRADES",
+    "HI_52_WK",
+    "LO_52_WK",
+)
+_INDICES = "Y"  # the market of the lines without a symbol
+
+
+def parse_index_levels(bundle: bytes, trade_date: dt.date) -> Parsed[IndexRow]:
+    """The lines of the indices among the prices of all securities. The bundle is there hours
+    before the file of the indices, and has them since before that file began."""
+
+    def prepare(header: list[str]) -> Callable[[Sequence[str], int], IndexRow | None]:
+        columns = map_columns(header, PRICE_COLUMNS, (), lambda name: name == "")
+
+        def row(record: Sequence[str], line: int) -> IndexRow | None:
+            def level(name: str) -> Decimal | None:
+                return _optional(field_text(record, columns, name), name, parse_price)
+
+            market, symbol = (field_text(record, columns, name) for name in ("MKT", "SYMBOL"))
+            if market != _INDICES or symbol:
+                return None
+            return IndexRow(
+                trade_date,
+                field_required(record, columns, "SECURITY"),
+                level("OPEN_PRICE"),
+                level("HIGH_PRICE"),
+                level("LOW_PRICE"),
+                parse_price(field_required(record, columns, "CLOSE_PRICE"), "CLOSE_PRICE"),
+                None,
+                None,
+                None,
+                None,
+                None,
+                line,
+            )
+
+        return row
+
+    return parse_file(_bundled(bundle, "pd", trade_date), trade_date, prepare)
 
 
 INDEX_COLUMNS = (
@@ -393,7 +516,7 @@ def parse_fo_ban(content: bytes, session: dt.date) -> tuple[str, ...]:
     """Symbols in the ban period of ``session``: a title line with the date, then one line
     with number and symbol for each. ``NIL`` stands for nothing."""
     lines = [line.strip() for line in read_csv_payload(content).splitlines() if line.strip()]
-    dated = re.search(r"\d{1,2}-[A-Z]{3}-\d{4}", lines[0], re.IGNORECASE) if lines else None
+    dated = re.search(r"\d{1,2}-[A-Z]{3,9}-\d{4}", lines[0], re.IGNORECASE) if lines else None
     if dated is None:
         raise BhavcopyFormatError(f"no trade date in the first line: {lines[:1]}")
     try:

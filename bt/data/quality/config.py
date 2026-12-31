@@ -33,6 +33,7 @@ class RowCount(ConfigModel):
 
 class Jump(ConfigModel):
     threshold: Fraction
+    at_open: Fraction
     series: _Series = Field(default_factory=dict)
 
 
@@ -87,6 +88,7 @@ class SessionFeed(ConfigModel):
     expected: _Clock
     sla: _Clock
     escalate: _Clock
+    next_day: bool = False  # all of it is on the day after the session
     escalate_next_day: bool = False
 
     @model_validator(mode="after")

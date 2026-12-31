@@ -91,6 +91,7 @@ class Market:
     events: list[Event] = field(default_factory=list)
     at_band: FloatArray | None = None  # +1 upper, -1 lower, 0 neither; None: not known
     series: NDArray[np.str_] | None = None
+    opening: dict[tuple[int, int], float] = field(default_factory=dict)  # else the close
 
     def fact(
         self,
@@ -107,6 +108,18 @@ class Market:
         period = Period(days[start], None if end is None else days[end])
         published = to_utc(evening(days[start if told is None else told]))
         self.facts.append(AttrRow(self.ids[j], attr, value, period, published))
+
+    def opens(self, j: int, row: int, share: float) -> None:
+        """The first price of ``row`` is ``share`` of the last close before it."""
+        closes = self.close[:row, j]
+        self.opening[row, j] = closes[np.isfinite(closes)][-1] * share
+
+    @property
+    def open(self) -> FloatArray:
+        prices = self.close.copy()
+        for cell, price in self.opening.items():
+            prices[cell] = price
+        return np.round(prices, 2)
 
     def split(self, j: int, row: int, parts: int) -> None:
         """Every share becomes ``parts`` shares at the open of ``row``."""
@@ -149,7 +162,7 @@ class Market:
                 security_id=ids,
                 symbol=np.array([f"S{i}" for i in self.ids]),
                 series="EQ" if self.series is None else self.series,
-                open=np.round(self.close, 2),
+                open=self.open,
                 high=np.round(self.high, 2),
                 low=np.round(self.low, 2),
                 close=np.round(self.close, 2),

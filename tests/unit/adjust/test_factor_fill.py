@@ -26,6 +26,11 @@ def two_days(cum_close: str, ex_prev_close: str, ex_close: str | None = None) ->
     return book(row(CUM, SID, cum_close), row(EX, SID, ex_close or ex_prev_close, ex_prev_close))
 
 
+def opened(at: str, cum_close: str = "200.00", close: str = "") -> PriceBook:
+    """As NSE has it: the previous close on the ex-date is the last close."""
+    return book(row(CUM, SID, cum_close), row(EX, SID, close or at, cum_close, opened=at))
+
+
 def bonus(new: int, old: int, status: str = "auto", ex_date: dt.date = EX) -> CaRecord:
     computed = factors.bonus_factors(D(new), D(old))
     return record(
@@ -118,7 +123,7 @@ def test_fill_can_be_limited_to_an_ex_date_range() -> None:
     )
 
 
-# --- the check against the exchange ------------------------------------------------------
+# --- the check against an exchange that adjusts its previous close -----------------------
 
 
 def test_at04_bonus_matches_the_exchanges_adjusted_previous_close() -> None:
@@ -277,7 +282,7 @@ def test_a_same_day_dividend_is_accepted_either_way(ex_prev_close: str) -> None:
     (confirmed,) = check_against_exchange(
         store, two_days("200.00", ex_prev_close), CONFIG
     ).confirmed
-    with_dividend = "with the dividend of 2" in (confirmed.record.note or "")
+    with_dividend = "with the dividend" in (confirmed.record.note or "")
     assert with_dividend == (ex_prev_close == "99.00")
 
 
@@ -313,9 +318,136 @@ def test_bse_prices_are_used_when_the_security_does_not_trade_on_nse() -> None:
 
 def test_types_outside_the_config_are_not_judged() -> None:
     store = MemoryStore()
-    store.insert(record(SID, CaType.RIGHTS, EX, price_factor=D("0.9"), share_factor=D(1)))
+    store.insert(record(SID, CaType.DEMERGER, EX, price_factor=D("0.5"), share_factor=D(1)))
     store.insert(record(8, CaType.DIVIDEND, EX, cash_per_share=D(1), price_factor=D("0.99")))
-    prices = book(row(CUM, SID, "200.00"), row(EX, SID, "200.00", "200.00"))
-    report = check_against_exchange(store, prices, CONFIG)
+    report = check_against_exchange(store, opened("200.00"), CONFIG)
     assert (report.checked, report.unchecked) == (0, [])
-    assert CaType.RIGHTS not in CONFIG.exchange_check.types
+    assert CaType.DEMERGER not in CONFIG.exchange_check.types
+
+
+# --- the check by the first price: NSE does not adjust its previous close ----------------
+
+
+@pytest.mark.parametrize("at", ["80.00", "101.00", "120.95"])
+def test_a_bonus_shows_in_the_first_price(at: str) -> None:
+    """1:1 halves it. The day can end anywhere."""
+    store = MemoryStore()
+    store.insert(bonus(1, 1))
+    (confirmed,) = check_against_exchange(store, opened(at, close="60.00"), CONFIG).confirmed
+    assert confirmed.record.factor_status == "verified"
+    assert confirmed.record.note == (
+        f"exchange check ok: opened at {at}00 on 2024-03-05 after a close 200.0000 on "
+        f"2024-03-04 (NSE): {float(at) / 200:.6f}, expected 0.500000"
+    )
+    again = check_against_exchange(store, opened(at, close="60.00"), CONFIG)
+    assert (again.checked, again.unchanged) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("new", "old", "at"),
+    [
+        (1, 1, "200.00"),  # nothing happened
+        (1, 1, "150.00"),  # neither
+        (1, 1, "122.00"),  # just outside of the widest band
+        (1, 1, "66.70"),  # it was 2:1
+        (1, 5, "200.00"),  # 166.67 is within a band of it, and yet
+    ],
+)
+def test_a_factor_that_the_first_price_does_not_show_goes_to_review(
+    new: int, old: int, at: str
+) -> None:
+    store = MemoryStore()
+    store.insert(bonus(new, old))
+    (failed,) = check_against_exchange(store, opened(at), CONFIG).failed
+    assert failed.record.factor_status == "pending_review"
+    assert (failed.record.note or "").startswith(f"exchange check failed: opened at {at}00")
+
+
+@pytest.mark.parametrize(
+    ("old", "at", "clear"),
+    [
+        (5, "167.00", True),
+        (5, "182.00", False),  # as far from one as from the other
+        (20, "190.50", False),  # an action this small never shows
+        (20, "200.00", False),
+    ],
+)
+def test_a_small_factor_stays_as_it_was_when_a_night_can_hide_it(
+    old: int, at: str, clear: bool
+) -> None:
+    store = MemoryStore()
+    store.insert(bonus(1, old))
+    report = check_against_exchange(store, opened(at), CONFIG)
+    assert (len(report.confirmed), len(report.unchecked)) == (clear, not clear)
+    assert not report.failed
+    if not clear:
+        ((unchecked, reason),) = report.unchecked
+        assert unchecked.record.factor_status == "auto"
+        assert reason.startswith(f"the prices do not tell: opened at {at}00")
+
+
+def test_a_close_that_was_corrected_is_not_taken_for_an_adjusted_one() -> None:
+    store = MemoryStore()
+    store.insert(bonus(1, 1))
+    prices = book(row(CUM, SID, "200.00"), row(EX, SID, "101.00", "201.00"))
+    assert len(check_against_exchange(store, prices, CONFIG).confirmed) == 1
+
+
+def test_the_first_price_of_a_share_worth_paise_moves_in_ticks() -> None:
+    """Two ticks from 0.30 to 0.20 are a third."""
+    for at, fits in (("0.20", True), ("0.10", False)):
+        store = MemoryStore()
+        store.insert(bonus(1, 1))
+        report = check_against_exchange(store, opened(at, "0.60"), CONFIG)
+        assert (len(report.confirmed), len(report.failed)) == (fits, not fits)
+
+
+def test_rights_and_a_dividend_of_the_same_day_count_in_the_first_price() -> None:
+    store = MemoryStore()
+    store.insert(record(SID, CaType.RIGHTS, EX, price_factor=D("0.60"), share_factor=D(1)))
+    store.insert(record(SID, CaType.DIVIDEND, EX, cash_per_share=D(40)))
+    # 200 x 0.6 = 120, less a fifth of it.
+    (confirmed,) = check_against_exchange(store, opened("96.00"), CONFIG).confirmed
+    assert confirmed.record.ca_type is CaType.RIGHTS
+    assert "0.480000, expected 0.480000" in (confirmed.record.note or "")
+
+
+def test_a_demerger_somebody_decided_on_counts_in_the_product() -> None:
+    store = MemoryStore()
+    store.insert(record(SID, CaType.DEMERGER, EX, "manual_override", price_factor=D("0.5")))
+    store.insert(bonus(1, 1))
+    (confirmed,) = check_against_exchange(store, opened("50.00"), CONFIG).confirmed
+    assert confirmed.record.ca_type is CaType.BONUS
+
+
+@pytest.mark.parametrize(("at", "matters"), [("185.00", False), ("175.00", True), ("20.00", True)])
+def test_a_dividend_without_an_amount_goes_to_review_when_the_share_opens_far_lower(
+    at: str, matters: bool
+) -> None:
+    store = MemoryStore()
+    store.insert(record(SID, CaType.DIVIDEND, EX))
+    report = check_against_exchange(store, opened(at), CONFIG)
+    assert (len(report.failed), report.unchecked) == (matters, [])
+    (kept,) = store.current()
+    assert kept.record.factor_status == ("pending_review" if matters else "auto")
+    if matters:
+        assert (kept.record.note or "").startswith(
+            f"a dividend without an amount, and opened at {at}"
+        )
+
+
+def test_what_else_happened_that_day_does_not_count_against_such_a_dividend() -> None:
+    store = MemoryStore()
+    store.insert(record(SID, CaType.DIVIDEND, EX))
+    store.insert(bonus(1, 1))
+    report = check_against_exchange(store, opened("99.00"), CONFIG)
+    assert ([s.record.ca_type for s in report.confirmed], report.failed) == ([CaType.BONUS], [])
+
+
+@pytest.mark.parametrize(("status", "cash"), [("pending_review", 40), ("manual_override", 200)])
+def test_a_dividend_that_is_left_out_of_what_is_expected(status: str, cash: int) -> None:
+    """One that waits for somebody, and one that is not below the price."""
+    store = MemoryStore()
+    store.insert(record(SID, CaType.DIVIDEND, EX, status, cash_per_share=D(cash)))
+    store.insert(bonus(1, 1))
+    assert len(check_against_exchange(store, opened("100.00"), CONFIG).confirmed) == 1

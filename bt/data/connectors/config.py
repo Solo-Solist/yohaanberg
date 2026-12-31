@@ -153,7 +153,6 @@ FoInstrument = Literal["FUTIDX", "FUTSTK", "OPTIDX", "OPTSTK", "FUTIVX"]
 
 class FoUdiffFormat(ConfigModel):
     instrument_types: Annotated[dict[str, FoInstrument], Field(min_length=1)]
-    volume_unit: Literal["quantity", "contracts"]
 
 
 class Formats(ConfigModel):

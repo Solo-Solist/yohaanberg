@@ -2,6 +2,7 @@
 
 - Status: Accepted (2026-12-31)
 - Scope: what stands between this repository and P4-16 (start of paper trading) on a machine in India: `docs/first-run.md`, `python -m bt.jobs.check_files`, `--from` of `python -m bt.jobs.evening`, `BT_DATA_DIR`, `BT_MEMORY_LIMIT`, `scripts/job`. ADR 0066 has the evening job itself, ADR 0068 the schedule.
+- Real files have been read since: ADR 0094.
 
 The way there was rehearsed: a fresh clone in Docker with an empty database, and a made-up NSE and BSE that answer at their real addresses over HTTPS. What came out of it is below.
 
@@ -29,10 +30,9 @@ The rest is about a computer that is used for other work as well, which is where
 
 ## What is left
 
-- **No real file has been read.** That is what `check_files` is for, and it needs a machine in India.
 - The lists of files of all releases grow with the square of their number, because every release names all of its files: 288 MB in the database after 1,163 releases, so about 1.3 GB after ten years. Old releases are never removed (open since P1).
 - Our calendar begins with 2010, and the job looks some 20 sessions back, so no history can begin before February 2010.
-- Room and time in the guide are estimates: the made-up market has 520 shares and 7,500 contracts a day, the real one several times as many.
+- Room and time in the guide are estimates, made from 20 real days and from this rehearsal, whose market has 520 shares and 7,500 contracts a day.
 
 ## Evidence
 

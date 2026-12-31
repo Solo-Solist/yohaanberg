@@ -55,7 +55,9 @@ hosts:
 
 # Path tokens: {yyyy} {yy} {mm} {dd} {MON} (JAN..DEC) {Mon} (Jan..Dec) {yyyymmdd}
 # {ddmmyyyy} {ddmmyy}. available_from/available_to bound what a backfill asks for;
-# null means unknown, and the backfill measures it (spec 02 open question 2).
+# null means unknown, and the backfill measures it (spec 02 open question 2). "Not there" and
+# "there" below are days on which the archive was asked on 2026-12-31 (ADR 0094). The first
+# file is from some day in between; available_from is the first one that may have it.
 sources:
   NSE_CM_LEGACY:
     host: nse_archives
@@ -75,8 +77,8 @@ sources:
     host: nse_archives
     path: "/products/content/sec_bhavdata_full_{ddmmyyyy}.csv"
     ext: csv
-    # UNVERIFIED start: a third party saw 404 for 2019-06-03 and 200 for 2020-01-02.
-    available_from: null
+    # Not there on 2019-07-19. A third party had the one of 2020-01-02.
+    available_from: 2019-07-20
     available_to: null
   NSE_FO_LEGACY:                  # F&O bhavcopy, legacy layout (P1-07)
     host: nse_archives
@@ -90,10 +92,11 @@ sources:
     ext: csv.zip
     available_from: 2024-07-08
     available_to: null
-  # The small daily files (P4-03). Paths as used by at least one public download library
-  # (nselib, NseKit, nse, nse_archives, all read 2026-12-30); how far back each archive
-  # goes is unknown.
-  NSE_PR_BUNDLE:                  # a zip of many files; read: market cap, band hits
+  # The small daily files (P4-03).
+  # A zip of many files. Read are the levels of the indices, the corporate actions and the
+  # shares at their price band (all there on 2011-04-01), and the market values (not there on
+  # 2023-09-07, there on 2024-07-08).
+  NSE_PR_BUNDLE:
     host: nse_archives
     path: "/archives/equities/bhavcopy/pr/PR{ddmmyy}.zip"
     ext: zip
@@ -103,25 +106,25 @@ sources:
     host: nse_archives
     path: "/content/indices/ind_close_all_{ddmmyyyy}.csv"
     ext: csv
-    available_from: null
+    available_from: 2012-02-01    # not there on 2012-01-31, there on 2012-11-27
     available_to: null
   NSE_PRICE_BANDS:
     host: nse_archives
     path: "/content/equities/sec_list_{ddmmyyyy}.csv"
     ext: csv
-    available_from: null
+    available_from: 2019-07-20    # not there on 2019-07-19, there on 2020-05-22
     available_to: null
   NSE_SURVEILLANCE:               # ASM, GSM and ESM stages
     host: nse_archives
     path: "/content/cm/REG1_IND{ddmmyy}.csv"
     ext: csv
-    available_from: null
+    available_from: 2024-07-09    # not there on 2024-07-08, there on 2025-05-07
     available_to: null
   NSE_FO_BAN:                     # the date is the session the ban is for
     host: nse_archives
     path: "/archives/fo/sec_ban/fo_secban_{ddmmyyyy}.csv"
     ext: csv
-    available_from: null
+    available_from: null          # there on 2011-04-04
     available_to: null
   # Members and industries as they are today: no date in the name, no history.
   NSE_MEMBERS_500:
@@ -153,7 +156,9 @@ sources:
 
 # JSON endpoints queried for a date window.
 feeds:
-  NSE_CA_API:                     # corporate actions by ex-date (spec 02 s3.3; P1-09)
+  # Corporate actions by ex-date (spec 02 s3.3; P1-09). NSE's website refuses programs with
+  # 403 (2026-12-31), so the evening takes them from the daily bundle (ADR 0094).
+  NSE_CA_API:
     host: nse_api
     path: "/corporates-corporateActions"
     params:
@@ -170,16 +175,13 @@ feeds:
 # so that a different finding on real files is a one-line change (spec 02 open question 3).
 formats:
   fo_udiff:
-    # UNVERIFIED code list. A code that is not listed quarantines the row and shows up in
-    # the parser stats, so a wrong or incomplete list cannot pass unnoticed.
+    # The codes in NSE's files of 2024 to 2026. A code that is not listed quarantines the row
+    # and shows up in the parser stats, so a new one cannot pass unnoticed.
     instrument_types:
       IDF: FUTIDX
       STF: FUTSTK
       IDO: OPTIDX
       STO: OPTSTK
-    # UNVERIFIED: is TtlTradgVol a quantity (units of the underlying) or a number of
-    # contracts? The common UDiFF annexure calls it "Total Traded Qty".
-    volume_unit: quantity
 
 routing:
   # CM bhavcopy: trade_date < this date -> legacy parser, else UDiFF (spec 02 s6.1).

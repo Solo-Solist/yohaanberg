@@ -22,7 +22,7 @@ replication_tolerance_bps: 25
 names:
   NIFTY50: [Nifty 50, CNX Nifty, S&P CNX Nifty]
   NIFTY500: [Nifty 500, CNX 500, S&P CNX 500]
-  INDIAVIX: [India VIX]           # UNVERIFIED that the file has a row for it
+  INDIAVIX: [India VIX]
 
 # An evening stops without a level of these. Any other one is only named when it is missing.
 needed: [NIFTY50, NIFTY500]

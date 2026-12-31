@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -31,7 +32,7 @@ from bt.data.evening import alone
 from bt.jobs import BROKE, WAIT
 from bt.jobs import schedule as job
 from bt.jobs.schedule import STOPPED, child
-from bt.live import schedule
+from bt.live import plans, schedule
 from bt.live.executions import Trade, adopt, override
 from bt.live.nav import pay_in
 from bt.live.notifier import Alert, Outcome
@@ -43,7 +44,7 @@ from tests.unit.live.ticket_fixtures import EVENING
 
 pytestmark = pytest.mark.integration
 __all__ = ["own"]
-FRI, SUN, MON, TUE = (dt.date(2026, 6, day) for day in (5, 7, 8, 9))
+FRI, SUN, MON, TUE, WED, THU = (dt.date(2026, 6, day) for day in (5, 7, 8, 9, 10, 11))
 ONE = '{name: One, run: one, at: "09:00", until: "10:00"}'
 LATE = '{name: Late, run: late, at: "09:00", late: "09:20", until: "10:05", help: Look at it.}'
 WATCH = '{name: Watch, run: watch, at: "09:16", every: 1, until: "15:29", repeats: true}'
@@ -275,6 +276,22 @@ def test_a_watch_that_takes_too_long_skips_minutes(machine: Machine) -> None:
     assert machine.sent == []
 
 
+def test_a_job_waits_for_the_targets(machine: Machine) -> None:
+    machine.jobs(
+        '{name: Two, run: two, needs: targets, at: "19:00", late: "22:30", until: "23:00"}'
+    )
+
+    def decide(now: dt.datetime, session: dt.date) -> None:
+        with psycopg.connect(at(machine.dsn, now)) as conn:
+            run = plans.Run(uuid4(), now, "E2", "1", "a" * 40, "release-1")
+            plans.write(conn, run, "P", session, "no weights yet", paper=True)
+
+    decide(ist(TUE, "08:45"), TUE)
+    machine.events = [(ist(TUE, "20:07"), lambda: decide(machine.time, WED))]
+    machine.day(start="18:30", end="23:30")
+    assert machine.ran == [("Tue 20:07", "two")]
+
+
 def test_a_job_waits_for_the_data(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
     machine.jobs('{name: Two, run: two, needs: data, at: "19:00", late: "22:30", until: "23:00"}')
     days = {"18:00": MON, "20:07": TUE}
@@ -404,13 +421,14 @@ def test_a_closed_day(machine: Machine) -> None:
 @pytest.mark.parametrize(
     ("last", "now", "sent"),
     [
-        # nothing was to be done, or it was short
+        # nothing was to be done, or it was short, or there is still time to do it
         ("Fri 12:00", "Mon 08:59", []),
         ("Tue 00:00", "Tue 08:30", []),
         ("Tue 08:50", "Tue 09:04", []),
         ("Tue 09:30", "Tue 15:00", []),
         ("Tue 10:06", "Tue 15:00", []),
-        ("Tue 08:50", "Tue 09:05", ["P2 The schedule stood still from Tue 09 Jun 08:50 to 09:05"]),
+        ("Tue 08:50", "Tue 09:19", []),
+        ("Tue 08:50", "Tue 09:20", ["P2 The schedule stood still from Tue 09 Jun 08:50 to 09:20"]),
         ("Tue 08:50", "Tue 09:30", ["P2 The schedule stood still from Tue 09 Jun 08:50 to 09:30"]),
         ("Tue 08:50", "Tue 11:00", ["P1 The schedule stood still from Tue 09 Jun 08:50 to 11:00"]),
         ("Fri 12:00", "Mon 09:30",
@@ -438,6 +456,33 @@ def test_a_machine_that_was_asleep(machine: Machine, last: str, now: str, sent: 
         ]  # fmt: skip
     elif sent:
         assert machine.said == [""]
+
+
+def test_a_watch_that_stood_still_cannot_be_made_up_for(machine: Machine) -> None:
+    machine.jobs(WATCH)
+    machine.day(start="09:16", end="10:00")
+    machine.go(ist(TUE, "10:15"), ist(TUE, "10:17"))
+    title = "The schedule stood still from Tue 09 Jun 09:59 to 10:15"
+    assert machine.sent == [("Tue 10:15", "P2", title)]
+
+
+def test_what_only_a_book_at_the_broker_needs_is_not_missed_without_one(
+    machine: Machine,
+) -> None:
+    spare = '{name: Spare, run: spare, at: "09:00", late: "09:20", until: "10:00", spare: true}'
+    machine.jobs(spare)
+    with psycopg.connect(machine.dsn) as conn:
+        schedule.alive(conn, ist(MON, "19:30"))
+    machine.go(ist(TUE, "17:45"), ist(TUE, "17:47"))
+    assert (machine.ran, machine.sent) == ([], [])
+    machine.codes["spare"] = [BROKE]  # one that starts is told like any other
+    machine.go(ist(WED, "09:00"), ist(WED, "09:01"))
+    assert machine.sent == [("Wed 09:00", "P1", "Spare: broke off")]
+    with psycopg.connect(at(machine.dsn, ist(WED, "12:00"))) as conn:
+        pay_in(conn, "E1", D(100_000), "start", income=False)
+    machine.go(ist(THU, "17:45"), ist(THU, "17:47"))
+    title = "The schedule stood still from Wed 10 Jun 09:00 to Thu 11 Jun 17:45"
+    assert machine.sent[1:] == [("Thu 17:45", "P1", title)]
 
 
 def test_a_standstill_is_told_as_soon_as_a_message_goes_out(machine: Machine) -> None:

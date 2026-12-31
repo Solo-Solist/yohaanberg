@@ -61,7 +61,6 @@ def rows_for(day: dt.date, truths: list[FoTruth], *, legacy: bool = False) -> li
         fo_udiff_csv(day, truths).encode(),
         day,
         instrument_types=INSTRUMENT_TYPES,
-        volume_unit="quantity",
     )
     return list(result.rows)
 

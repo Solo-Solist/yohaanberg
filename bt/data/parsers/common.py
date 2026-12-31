@@ -25,11 +25,15 @@ MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024  # daily exchange files are a few MiB 
 _PRICE_QUANTUM = Decimal("0.0001")  # canonical DECIMAL(18,4)
 _PAISE = Decimal("0.01")  # canonical DECIMAL(24,2)
 _ISIN_SHAPE = re.compile(r"^[A-Z0-9]{12}$")
+_NAMES = (
+    "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER",
+    "OCTOBER", "NOVEMBER", "DECEMBER",
+)  # fmt: skip
+# By name, in full or cut off after three letters or more.
 _MONTHS = {
-    m: i
-    for i, m in enumerate(
-        ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"), 1
-    )
+    name[:letters]: number
+    for number, name in enumerate(_NAMES, 1)
+    for letters in range(3, len(name) + 1)
 }
 
 
@@ -222,7 +226,7 @@ def parse_isin(value: str) -> str | None:
 
 
 def parse_dmy_date(value: str) -> dt.date:
-    """``05-JUL-2024``; month names are English whatever the locale."""
+    """``05-JUL-2024`` or ``05-July-2024``; month names are English whatever the locale."""
     parts = value.split("-")
     try:
         if len(parts) != 3:
@@ -273,7 +277,7 @@ class DatedRow(Protocol):
 class Parsed[R]:
     rows: tuple[R, ...]  # sorted by key
     quarantined: tuple[QuarantinedRow, ...]  # sorted by line
-    source_rows: int  # non-blank data lines in the file
+    source_rows: int  # non-blank data lines in the file, without totals
     duplicates_dropped: int
 
     @property
@@ -289,11 +293,14 @@ class Parsed[R]:
 def parse_file[R: DatedRow](
     content: bytes,
     trade_date: dt.date,
-    prepare: Callable[[list[str]], Callable[[Sequence[str], int], R]],
+    prepare: Callable[[list[str]], Callable[[Sequence[str], int], R | None]],
+    may_lack: str | None = None,
 ) -> Parsed[R]:
     """Parse one daily file for ``trade_date``.
 
-    ``prepare`` receives the stripped header, validates it and returns the row parser.
+    ``prepare`` receives the stripped header, validates it and returns the row parser, which
+    answers ``None`` for a line that is no row of the file, like a total: that one is not
+    counted. ``may_lack`` names a last column that is in the header but not in every line.
     Rules applied here for every source:
 
     - a line with the wrong number of fields, or one the row parser rejects, is quarantined;
@@ -310,23 +317,29 @@ def parse_file[R: DatedRow](
     parsed: list[R] = []
     quarantined: list[QuarantinedRow] = []
     raw = {line: tuple(record) for line, record in lines}
+    fewest = len(header) - (header[-1] == may_lack)
+    others = 0
     for line, record in lines:
-        if len(record) != len(header):
+        if not fewest <= len(record) <= len(header):
             detail = f"{len(record)} fields, header has {len(header)}"
             quarantined.append(QuarantinedRow(line, Reason.FIELD_COUNT, detail, tuple(record)))
             continue
         try:
-            parsed.append(parse_row(record, line))
+            row = parse_row(record, line)
         except RowError as exc:
             quarantined.append(QuarantinedRow(line, exc.reason, exc.detail, tuple(record)))
+            continue
+        if row is None:
+            others += 1
+        else:
+            parsed.append(row)
 
     dates = Counter(row.trade_date for row in parsed)
     if dates and trade_date not in dates:
         raise WrongTradeDateError(trade_date, dates.most_common(1)[0][0])
     if not parsed:
-        raise BhavcopyFormatError(
-            f"no usable rows; first problem: {quarantined[0].reason} {quarantined[0].detail}"
-        )
+        why = f"{quarantined[0].reason} {quarantined[0].detail}" if quarantined else "no row at all"
+        raise BhavcopyFormatError(f"no usable rows; first problem: {why}")
     groups: dict[Hashable, list[R]] = defaultdict(list)
     for row in parsed:
         if row.trade_date == trade_date:
@@ -360,7 +373,7 @@ def parse_file[R: DatedRow](
     return Parsed(
         rows=tuple(sorted(rows, key=lambda r: _sort_key(r.key))),
         quarantined=tuple(sorted(quarantined, key=lambda q: q.line)),
-        source_rows=len(lines),
+        source_rows=len(lines) - others,
         duplicates_dropped=duplicates_dropped,
     )
 

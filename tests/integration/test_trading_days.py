@@ -8,9 +8,11 @@ import datetime as dt
 import importlib
 import io
 import shutil
+from bisect import insort
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal as D
+from operator import itemgetter
 from typing import Any
 
 import psycopg
@@ -22,6 +24,7 @@ from bt.common.timeutil import FixedClock, ist_date, to_ist
 from bt.data.master.identifiers import Attr
 from bt.data.master.security_master import SecurityMaster
 from bt.data.portal import PortalView
+from bt.data.store.release import LakeReader, latest_release
 from bt.jobs import BROKE, WAIT, backup
 from bt.jobs import schedule as job
 from bt.live.broker import BrokerError, Question
@@ -31,6 +34,7 @@ from tests.integration.test_alarms import MARKET as INDICES
 from tests.integration.test_backup import copied, server
 from tests.integration.test_executions import at
 from tests.integration.test_signals import (
+    CONFIG,
     MON,
     NAMES,
     TUE,
@@ -170,17 +174,33 @@ class World:
         self.time += dt.timedelta(seconds=3)
         return code, job.last_words(said.getvalue(), code)
 
-    def go(self) -> None:
+    def go(self, *events: tuple[dt.datetime, Callable[[], object]]) -> None:
+        self.events = sorted([*self.events, *events], key=itemgetter(0))
         with pytest.raises(Over):
             job.main([], self.settings(self.desk.dsn), self.send, self, self.run, self.sleep)
 
     # ------------------------------------------------------------------ who does what
 
+    def by_hand(self, time: str, words: str) -> None:
+        """Before the program starts for the first time."""
+        self.time = moment(MON, time)
+        assert self.run(words.split(), dt.timedelta(), lambda: None)[0] == 0
+        self.ran.clear()
+        self.sent.clear()
+
+    def asleep(self, day: dt.date, until: dt.datetime) -> tuple[dt.datetime, Callable[[], None]]:
+        """From 19:31 on."""
+        return moment(day, "19:31"), lambda: setattr(self, "time", until)
+
     def copy(self) -> None:
         copied(self.desk.dsn, self.time)
 
-    def publish(self, day: dt.date, following: dt.date) -> None:
-        self.nse.publish(day, following, **files(self.desk.market, day))
+    def publish(self, day: dt.date, following: dt.date, **other: Any) -> None:
+        """The files of the evening. Those of the night come just before midnight."""
+        self.nse.publish(day, following, **{**files(self.desk.market, day), **other})
+        night = self.nse.hold(day, following)
+        there = (moment(day, "23:55"), lambda: self.nse.files.update(night))
+        insort(self.events, there, key=itemgetter(0))
 
     def trade(self) -> None:
         """The trader places every open ticket."""
@@ -195,7 +215,7 @@ class World:
 
 
 @pytest.fixture(autouse=True)
-def machine(monkeypatch: pytest.MonkeyPatch) -> None:
+def around(monkeypatch: pytest.MonkeyPatch) -> None:
     """Both books are kept, the Kite CLI is there, and so is room on the disk. The long part of
     a signal run is worked out once for a session. The database is its own copy, so it has grown
     since it was copied."""
@@ -213,9 +233,9 @@ def machine(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def world(desk: Desk) -> World:
-    """The evening of Monday, just before the program starts for the first time. Somebody has
-    paid in a crore and read the files of the day."""
+def machine(desk: Desk) -> World:
+    """Monday, on a machine that knows the market. There is a copy of everything, and somebody
+    has read the files of the day."""
     market, world = desk.market, World(desk, moment(MON, "12:00"), moment(WED, "09:00"))
     with psycopg.connect(desk.dsn) as conn:
         master = SecurityMaster(conn)
@@ -229,38 +249,40 @@ def world(desk: Desk) -> World:
     indices.write_text(indices.read_text().replace("NIFTY500: 500", f"NIFTY500: {NAMES - 2}"))
     desk.kite.price |= {symbol: (level, level) for symbol, level in INDICES.items()}
     world.publish(MON, TUE)
-    for time, words in (
-        ("12:00", "alarms money E2 10000000 start"),
-        ("18:20", "evening --again"),
-    ):
-        world.time = moment(MON, time)
-        assert world.run(words.split(), dt.timedelta(), lambda: None)[0] == 0
-    world.time = moment(MON, "18:55")
-    world.ran.clear()
-    world.sent.clear()
+    world.by_hand("18:20", "evening --again")
+    world.copy()
     return world
+
+
+@pytest.fixture
+def world(machine: World) -> World:
+    """The evening of Monday, just before the program starts for the first time. Somebody has
+    paid in a crore."""
+    machine.by_hand("12:00", "alarms money E2 10000000 start")
+    machine.time = moment(MON, "18:55")
+    return machine
 
 
 def test_a_trading_day(world: World) -> None:
     """Acceptance (build plan P4-13). Nobody does anything but place the tickets."""
-    world.events = [
+    world.go(
         (moment(TUE, "02:00"), world.copy),
         (moment(TUE, "12:00"), world.trade),
         (moment(TUE, "18:10"), lambda: world.publish(TUE, WED)),
         (moment(WED, "00:00"), world.desk.kite.night),
         (moment(WED, "02:00"), world.copy),
-    ]
-    world.go()
+    )
     watched = [time for time, what, _ in world.ran if what == "alarms watch E2"]
     assert (len(watched), watched[0], watched[-1]) == (374, "Tue 09:16", "Tue 15:29")
     assert [one for one in world.ran if one[1] != "alarms watch E2"] == [
-        ("Mon 18:55", "reconcile E2", 0),  # until 19:00 it is not too late
+        ("Mon 18:55", "backup", 0),  # until 19:00 it is not too late
+        ("Mon 18:55", "reconcile E2", 0),
         ("Mon 18:55", "alarms close E2", 0),
         ("Mon 18:55", "trades day E2", 0),
         ("Mon 18:55", "evening", 0),
         ("Mon 19:00", "signals", 0),
+        ("Mon 19:00", "anchor_logs", 0),
         ("Mon 22:00", "evening", 0),
-        ("Mon 23:30", "anchor_logs", 0),
         ("Tue 05:20", "backup", 0),
         ("Tue 05:30", "preflight", 0),
         ("Tue 08:10", "evening --again", 0),
@@ -275,8 +297,8 @@ def test_a_trading_day(world: World) -> None:
         ("Tue 18:05", "evening", WAIT),
         ("Tue 18:15", "evening", 0),
         ("Tue 19:00", "signals", 0),
+        ("Tue 19:00", "anchor_logs", 0),
         ("Tue 22:00", "evening", 0),
-        ("Tue 23:30", "anchor_logs", 0),
         ("Wed 05:20", "backup", 0),
         ("Wed 05:30", "preflight", 0),
         ("Wed 08:10", "evening --again", 0),
@@ -285,14 +307,53 @@ def test_a_trading_day(world: World) -> None:
     ]
     assert [one[:3] for one in world.sent] == [
         ("Mon 19:00", "P3", "Tue 22 Dec: 20 trades on paper, 20 tickets for E2"),
-        ("Mon 23:30", "P3", "Logs unchanged"),
+        ("Mon 19:00", "P3", "Logs unchanged"),
         ("Tue 08:30", "P3", "Tue 22 Dec: the tickets for E2 stay as they are"),
         ("Tue 16:20", "P3", "E2: every ticket of Tue 22 Dec has a result"),
         ("Tue 18:15", "P3", "2026-12-22: the data is in"),
         ("Tue 19:00", "P3", "Wed 23 Dec: 12 trades on paper, 12 tickets for E2"),
-        ("Tue 23:30", "P3", "Logs unchanged"),
+        ("Tue 19:00", "P3", "Logs unchanged"),
         ("Wed 08:30", "P3", "Wed 23 Dec: the tickets for E2 stay as they are"),
     ]
+
+
+def test_a_computer_that_is_on_in_the_evening_only(
+    machine: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From 17:45 to 19:30, with a book on paper and none at the broker. Nobody hears of the
+    jobs of the night and the morning, and what came at night is there in the end."""
+    monkeypatch.setattr(e2.Settings, "load", lambda _: CONFIG)
+    machine.time, machine.end = moment(MON, "18:55"), moment(WED, "17:55")
+    machine.go(
+        machine.asleep(MON, moment(TUE, "17:47")),
+        (moment(TUE, "17:55"), machine.copy),
+        (moment(TUE, "18:40"), lambda: machine.publish(TUE, WED)),
+        machine.asleep(TUE, moment(WED, "17:47")),
+    )
+    assert [one for one in machine.ran if one[2] != WAIT] == [
+        ("Mon 18:55", "backup", 0),
+        ("Mon 18:55", "evening", 0),
+        ("Mon 19:00", "signals", 0),
+        ("Mon 19:00", "anchor_logs", 0),
+        ("Tue 17:57", "backup", 0),
+        ("Tue 18:47", "evening", 0),
+        ("Tue 19:00", "signals", 0),
+        ("Tue 19:00", "anchor_logs", 0),
+    ]
+    assert [one[:3] for one in machine.sent] == [
+        ("Mon 19:00", "P3", "Tue 22 Dec: 20 trades on paper"),
+        ("Mon 19:00", "P3", "Logs unchanged"),
+        ("Tue 18:47", "P3", "2026-12-22: the data is in"),
+        ("Tue 19:00", "P3", "Wed 23 Dec: 12 trades on paper"),
+        ("Tue 19:00", "P3", "Logs unchanged"),
+    ]
+    lake = machine.desk.home / "lake"
+    release = latest_release(lake)
+    assert release is not None
+    columns = ("trade_date", "deliv_qty")
+    rows = LakeReader(lake).load("eq_eod", release.release_id, start=MON, columns=columns)
+    there = {(row["trade_date"], row["deliv_qty"] is not None) for row in rows.to_pylist()}
+    assert there == {(MON, True), (TUE, False)}
 
 
 def test_a_bad_day(world: World) -> None:
@@ -310,11 +371,11 @@ def test_a_bad_day(world: World) -> None:
         )  # fmt: skip
 
     def publish() -> None:
-        wrong = files(world.desk.market, TUE)
-        wrong["shares"] = [replace(t, prev_close=t.prev_close * D("1.01")) for t in wrong["shares"]]
-        world.nse.publish(TUE, WED, **wrong)
+        shares = files(world.desk.market, TUE)["shares"]
+        wrong = [replace(t, prev_close=t.prev_close * D("1.01")) for t in shares]
+        world.publish(TUE, WED, shares=wrong)
 
-    world.events = [
+    world.go(
         (moment(TUE, "05:00"), becomes("trouble", logged_out)),
         (moment(TUE, "05:52"), world.copy),
         (moment(TUE, "08:48"), becomes("trouble", None)),
@@ -326,8 +387,7 @@ def test_a_bad_day(world: World) -> None:
         (moment(TUE, "21:00"), accept),
         (moment(WED, "00:00"), world.desk.kite.night),
         (moment(WED, "02:00"), world.copy),
-    ]
-    world.go()
+    )
     waits = [("evening", WAIT)] * 13
     assert [one[1:] for one in world.ran if one[0] < "Tue 20" and one[1:] == waits[0]] == waits
     assert [one for one in world.ran if one[1:] != waits[0] and one[0] > "Tue"
@@ -348,8 +408,8 @@ def test_a_bad_day(world: World) -> None:
         ("Tue 19:55", "evening", 1),
         ("Tue 21:00", "evening --again --accept Q22 --because checked with Kite", 0),
         ("Tue 21:00", "signals", 0),
+        ("Tue 21:00", "anchor_logs", 0),
         ("Tue 22:00", "evening", 0),
-        ("Tue 23:30", "anchor_logs", 0),
         ("Wed 05:20", "backup", 0),
         ("Wed 05:30", "preflight", 0),
         ("Wed 08:10", "evening --again", 0),
@@ -358,7 +418,7 @@ def test_a_bad_day(world: World) -> None:
     ]  # fmt: skip
     assert [one[:3] for one in world.sent] == [
         ("Mon 19:00", "P3", "Tue 22 Dec: 20 trades on paper, 20 tickets for E2"),
-        ("Mon 23:30", "P3", "Logs unchanged"),
+        ("Mon 19:00", "P3", "Logs unchanged"),
         ("Tue 05:30", "P2", "Before the day: 1 to look at"),
         ("Tue 08:30", "P3", "Tue 22 Dec: the tickets for E2 stay as they are"),
         ("Tue 08:40", "P1", "Comparison before the open, E2: not done"),
@@ -371,12 +431,12 @@ def test_a_bad_day(world: World) -> None:
         ("Tue 19:55", "P1", "2026-12-22: the data is not in"),
         ("Tue 21:00", "P3", "2026-12-22: the data is in"),
         ("Tue 21:00", "P3", "Wed 23 Dec: 12 trades on paper, 12 tickets for E2"),
-        ("Tue 23:30", "P3", "Logs unchanged"),
+        ("Tue 21:00", "P3", "Logs unchanged"),
         ("Wed 08:30", "P3", "Wed 23 Dec: the tickets for E2 stay as they are"),
     ]
     bodies = {title: body.splitlines() for *_, title, body in world.sent}
     assert bodies["Before the day: 1 to look at"] == [
-        "Copy of the night: never (docker compose logs backup; docs/recovery.md)"
+        "Copy of the night: Mon 21 Dec 18:20 (docker compose logs backup; docs/recovery.md)"
     ]
     assert bodies["Comparison before the open, E2: not done"] == [
         "Comparison before the open, E2: not compared: kite --json orders trades: log in again",

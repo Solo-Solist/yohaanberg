@@ -13,10 +13,10 @@ D1, D2, D3 = dt.date(2024, 3, 4), dt.date(2024, 3, 5), dt.date(2024, 3, 6)
 def test_lookups_by_day_and_before_a_day() -> None:
     book = PriceBook.from_table(eod(closes(7, D1, ["100.00", "101.00"])))
     assert book.series() == [("NSE", 7)]
-    assert book.bar("NSE", 7, D2) == Bar(D2, D("101.0000"), D("101.0000"))
+    assert book.bar("NSE", 7, D2) == Bar(D2, D("101.0000"), D("101.0000"), D("101.0000"))
     assert book.bar("NSE", 7, D3) is None
     assert book.bar("NSE", 8, D1) is None
-    assert book.last_before("NSE", 7, D2) == Bar(D1, D("100.0000"), D("100.0000"))
+    assert book.last_before("NSE", 7, D2) == Bar(D1, D("100.0000"), D("100.0000"), D("100.0000"))
     assert book.last_before("NSE", 7, D1) is None
     assert book.last_before("BSE", 7, D3) is None
     assert book.bars("BSE", 7) == ()

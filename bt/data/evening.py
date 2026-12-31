@@ -4,12 +4,15 @@
 to the session, makes its rows, checks them and publishes a release. All of that is one
 transaction: when a check blocks, only the results of the checks are kept.
 
-- Without the bhavcopy and the levels of the indices there is no session. Any other file may be
+- Without the bhavcopy and the levels of the indices there is no session. The levels are in the
+  daily bundle, and once more in a file that comes near midnight. Any other file may be
   missing, unreadable or refused by a check. What it is about stays as it was, and ``missing``
   says so.
-- A file is worth waiting for until its deadline in ``config/dq.yaml`` (``waiting``).
-- Price bands, surveillance stages and the ban list are for the next session. NSE's file for
-  that day is taken when it is there, else today's; a ban list is for its own day only.
+- A file is worth waiting for until its deadline in ``config/dq.yaml`` (``waiting``). Four of
+  them come at night: what they bring is filled in when the session is taken again.
+- Dividends, splits and the like are in the daily bundle too, some weeks ahead (ADR 0094).
+- Price bands and surveillance stages count from the next session on, and the ban list is for
+  that one only.
 - The lists of members and sectors have no date. They are read for the latest session only.
 - The last session can be taken again, for a file that came late or was corrected.
 """
@@ -17,26 +20,29 @@ transaction: when a check blocks, only the results of the checks are kept.
 from __future__ import annotations
 
 import datetime as dt
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from bt.common.calendars import TradingCalendar
 from bt.common.errors import BTError
 from bt.common.timeutil import Clock, FixedClock, ist_date, ist_datetime, to_ist
 from bt.data.adjust.config import AdjustmentConfig, load_adjustment
+from bt.data.adjust.engine import DIVIDEND_TYPES, Event
 from bt.data.adjust.factor_fill import check_against_exchange, fill_price_factors
-from bt.data.adjust.prices import PriceBook
-from bt.data.adjust.read import events_as_of
+from bt.data.adjust.prices import BAR_COLUMNS, PriceBook
 from bt.data.connectors.config import SourcesConfig, load_sources
-from bt.data.connectors.feeds import FeedError, fetch_feed_to_raw
 from bt.data.connectors.fetch import FetchStatus, fetch_to_raw
 from bt.data.connectors.http import HttpError, PoliteClient
-from bt.data.corpactions.ingest import ingest_announcements
-from bt.data.corpactions.store import CorporateActionStore, StoredCa
+from bt.data.corpactions.ingest import EX_DATE_OPEN, ingest_announcements, with_face_value
+from bt.data.corpactions.store import CaRecord, CorporateActionStore, StoredCa
+from bt.data.corpactions.subject import CaType
 from bt.data.master.attach import attach_security_ids
 from bt.data.master.fo_contract import FoContractMaster
 from bt.data.master.identifiers import Attr, IdentifierIndex
@@ -46,15 +52,18 @@ from bt.data.master.listings import Change, by_security, keep, register
 from bt.data.master.security_master import SecurityMaster
 from bt.data.parsers.cm_bhavcopy import CmFormat, parse_cm_bhavcopy, route_cm_format
 from bt.data.parsers.cm_delivery import parse_cm_delivery
-from bt.data.parsers.common import QuarantinedRow
-from bt.data.parsers.corporate_actions import parse_nse_corporate_actions
+from bt.data.parsers.common import Parsed, QuarantinedRow
+from bt.data.parsers.corporate_actions import CaAnnouncement
 from bt.data.parsers.fo_bhavcopy import FoFormat, parse_fo_bhavcopy, route_fo_format
 from bt.data.parsers.nse_daily import (
+    ActionRow,
     IndexRow,
     SizeRow,
+    parse_actions,
     parse_band_hits,
     parse_fo_ban,
     parse_index_closes,
+    parse_index_levels,
     parse_index_members,
     parse_market_cap,
     parse_price_bands,
@@ -64,7 +73,7 @@ from bt.data.portal import PortalConfig, load_portal
 from bt.data.quality.config import DqConfig, clock, load_dq
 from bt.data.quality.eq_checks import q04_calendar
 from bt.data.quality.evening_checks import q22_sequence, q23_index_levels, q24_sizes, q25_lines
-from bt.data.quality.freshness import session_deadlines
+from bt.data.quality.freshness import session_times
 from bt.data.quality.ref_checks import (
     q14_factors_confirmed,
     q15_factor_range,
@@ -95,13 +104,17 @@ from bt.live.chain import Connection
 LEVELS, DELIVERY, BUNDLE = "NSE_INDEX_CLOSE", "NSE_SEC_BHAVDATA", "NSE_PR_BUNDLE"
 BANDS, STAGES, BAN = "NSE_PRICE_BANDS", "NSE_SURVEILLANCE", "NSE_FO_BAN"
 MEMBERS, SECTORS = "NSE_MEMBERS_500", "NSE_MEMBERS_ALL"
-ACTIONS = "NSE_CA_API"
 NEXT_SESSION = (BANDS, STAGES, BAN)
 UNIVERSE = "NIFTY500"
 LOOK_BACK = dt.timedelta(days=10)  # corporate actions with an ex-date this long ago
 LOOK_AHEAD = dt.timedelta(days=7)  # the ones to decide on are named from then on
+ANNOUNCED = dt.timedelta(days=60)  # the daily bundle names none that is further ahead
+SMALL = Decimal("0.9")  # a dividend with a factor above it explains no jump of the price
 # A failed check on one of these keeps its own rows out, not the session.
 SPARE = frozenset({FO_EOD.name, "index_membership"})
+# New rows of these on a day that was in already are of a file that comes at night.
+AT_NIGHT = frozenset({FO_EOD.name, INDEX_EOD.name})
+LEVEL_FILES = (BUNDLE + " index levels", LEVELS)
 
 
 class EveningError(BTError):
@@ -133,10 +146,6 @@ class Rules:
         """A file without a time of its own counts as public from then on."""
         return self.portal.eod_known_at["NSE"]
 
-    def needed(self, session: dt.date) -> tuple[str, str]:
-        """Without these two files there is no session."""
-        return self.formats(session)[0].value, LEVELS
-
     def formats(self, session: dt.date) -> tuple[CmFormat, FoFormat]:
         switch = self.sources.routing
         return (
@@ -144,10 +153,10 @@ class Rules:
             route_fo_format(session, switch.fo_udiff_switch_date),
         )
 
-    def window(self, session: dt.date) -> tuple[dt.date, dt.date]:
-        """Ex-dates to ask for: as many days as the endpoint gives at once."""
-        start = session - LOOK_BACK
-        return start, start + dt.timedelta(days=self.sources.feeds[ACTIONS].max_window_days - 1)
+    def times(self, source: str, session: dt.date) -> tuple[dt.datetime, dt.datetime] | None:
+        """``(sla, escalate)`` of a file, when it has a deadline."""
+        rule = self.dq.freshness.session.get(source)
+        return session_times(rule, session)[1:] if rule else None
 
 
 def by_index(rows: Iterable[IndexRow], indices: IndicesConfig) -> dict[str, IndexRow]:
@@ -194,6 +203,14 @@ class Files:
     missing: dict[str, str] = field(default_factory=dict)
     unanswered: list[str] = field(default_factory=list)
 
+    @property
+    def lacking(self) -> set[str]:
+        """The missing files without which there is no session: the prices of the shares, and the
+        levels of the indices, which two files have."""
+        levels = {BUNDLE, LEVELS}
+        none = not levels & self.found.keys()
+        return {name for name in self.missing if name in CmFormat or (none and name in levels)}
+
     def must[T](self, source: str, parse: Callable[[bytes, dt.date], T]) -> T:
         if source not in self.found:
             raise EveningError(f"{source}: {self.missing[source]}")
@@ -223,65 +240,75 @@ def fetch(
     """The files of ``session``. The caller commits the catalog of the RAW store."""
     files = Files(session, rules.calendar.next_session(session))
     cash, derivatives = rules.formats(session)
-    dated = (cash.value, LEVELS, DELIVERY, derivatives.value, BUNDLE)
-    wanted: dict[str, tuple[dt.date, ...]] = dict.fromkeys(dated, (session,))
-    wanted |= dict.fromkeys((BANDS, STAGES), (files.following, session))
-    wanted[BAN] = (files.following,)
+    dated = (cash.value, BUNDLE, LEVELS, DELIVERY, derivatives.value)
+    wanted = dict.fromkeys((*dated, BANDS, STAGES), session) | {BAN: files.following}
     if latest:
-        wanted |= dict.fromkeys((MEMBERS, SECTORS), (session,))
-    for source, days in wanted.items():
-        for day in days:
-            document, why = None, f"no file for {day}"
-            try:
-                got = fetch_to_raw(
-                    client,
-                    raw,
-                    rules.sources,
-                    source=source,
-                    business_date=day,
-                    refetch=refetch,
-                    clock=clock,
-                )
-                why = got.detail or why
-                # The archive can answer with the file of the day before. For a list without
-                # a date that is a list without a change.
-                if got.status is not FetchStatus.STALE_COPY or source not in dated:
-                    document = got.document
-            except HttpError as error:
-                why = str(error)
-                files.unanswered.append(source)
-            if document is None:  # on a second look: what was there before is still good
-                document = next(iter(raw.find_by_date(source, day)[-1:]), None)
-            if document is None:
-                files.missing[source] = why
-                continue
+        wanted |= dict.fromkeys((MEMBERS, SECTORS), session)
+    for source, day in wanted.items():
+        document, why = None, f"no file for {day}"
+        try:
+            got = fetch_to_raw(
+                client,
+                raw,
+                rules.sources,
+                source=source,
+                business_date=day,
+                refetch=refetch,
+                clock=clock,
+            )
+            why = got.detail or why
+            # The archive can answer with the file of the day before. For a list without a
+            # date that is a list without a change.
+            if got.status is not FetchStatus.STALE_COPY or source not in dated:
+                document = got.document
+        except HttpError as error:
+            why = str(error)
+            files.unanswered.append(source)
+        if document is None:  # on a second look: what was there before is still good
+            document = next(iter(raw.find_by_date(source, day)[-1:]), None)
+        if document is None:
+            files.missing[source] = why
+        else:
             files.found[source] = File(document, raw.read(document), day)
-            files.missing.pop(source, None)
-            break
-        if cash.value in files.missing:
+        if source in (cash.value, LEVELS) and files.lacking:
             return files  # nothing else is of use; the next try asks for all of them
-    start, end = rules.window(session)
-    try:
-        document = fetch_feed_to_raw(
-            client, raw, rules.sources, feed=ACTIONS, start=start, end=end, clock=clock
-        )
-        files.found[ACTIONS] = File(document, raw.read(document), end)
-    except FeedError as error:
-        files.missing[ACTIONS] = str(error)
-        files.unanswered.append(ACTIONS)
     return files
 
 
 def waiting(files: Files, rules: Rules, now: dt.datetime) -> dict[str, str]:
-    """The missing files that may still come. Those without which there is no session have the
-    later deadline, after which somebody has to look at it."""
-    feeds, found = rules.dq.freshness.session, dict[str, str]()
+    """The missing files that may still come today. Those without which there is no session have
+    the later deadline, after which somebody has to look at it."""
+    found = {}
     for source, why in files.missing.items():
-        if source in feeds:
-            sla, escalate = session_deadlines(feeds[source], files.session)
-            if now < (escalate if source in rules.needed(files.session) else sla):
+        if times := rules.times(source, files.session):
+            until = times[source in files.lacking]
+            if now < until and ist_date(until) == ist_date(now):
                 found[source] = why
     return found
+
+
+def gaps(files: Files, rules: Rules, now: dt.datetime) -> dict[str, str]:
+    """The files that are missing though it is past their time, and what cannot be read."""
+    out = {}
+    for name, why in files.missing.items():
+        times = rules.times(name, files.session)
+        if times is None or name in files.found or now >= times[0]:
+            out[name] = why
+    return out
+
+
+def unfinished(raw: RawStore, rules: Rules, session: dt.date) -> bool:
+    """Whether a file of ``session`` that comes at night has not been fetched."""
+    days = {BAN: rules.calendar.next_session(session)}
+    night = {
+        source: days.get(source, session)
+        for source, rule in rules.dq.freshness.session.items()
+        if rule.next_day
+    }
+    return any(
+        rules.sources.sources[source].covers(day) and not raw.find_by_date(source, day)
+        for source, day in night.items()
+    )
 
 
 # ----------------------------------------------------------------------------- the session
@@ -291,7 +318,8 @@ class Taken(NamedTuple):
     session: dt.date
     release: Release
     rows: dict[str, int]
-    changed: dict[str, int]  # rows of a session that was in already, new or with other values
+    changed: dict[str, int]  # rows of a session that was in already, new or with other values,
+    # but not what a file that comes at night brings
     news: list[str]  # what changed in the reference data, in words
     report: DqReport
     missing: dict[str, str]
@@ -334,20 +362,25 @@ class _Session:
         self.report = DqReport()
         self.news: list[str] = []
         self.index = IdentifierIndex([])
+        self.values: Parsed[SizeRow] | None = None
 
     # ------------------------------------------------------------------- small helpers
 
+    def published(self, source: str) -> dt.datetime:
+        """When a file came out. NSE has written many old files again, years later, so its time
+        counts only when no session has opened since."""
+        at = self.files.found[source].document.published_at
+        opens = ist_datetime(self.files.following, EX_DATE_OPEN)
+        return at if at and at < opens else ist_datetime(self.day, self.rules.known_at)
+
     def origin(self, source: str) -> Origin:
         document = self.files.found[source].document
-        return Origin(document.doc_id, document.published_at, self.now)
+        return Origin(document.doc_id, self.published(source), self.now)
 
     def fact(self, source: str) -> dict[str, Any]:
         """Where a fact of the reference data comes from, and since when it is known."""
         document = self.files.found[source].document
-        return {
-            "source_doc_id": document.doc_id,
-            "published_at": document.published_at or ist_datetime(self.day, self.rules.known_at),
-        }
+        return {"source_doc_id": document.doc_id, "published_at": self.published(source)}
 
     def keep(
         self, attr: Attr, values: Mapping[int, str], source: str, *, complete: bool = True
@@ -466,55 +499,115 @@ class _Session:
             if hits:
                 self.news.append(f"{words}: {few(texts)}")
 
+    def announced(self, rows: Iterable[ActionRow]) -> list[CaAnnouncement]:
+        """The actions of each share. The file has them once for every series of it, bonds
+        too: the ones of its main series count."""
+        found: dict[str, dict[str, list[ActionRow]]] = defaultdict(lambda: defaultdict(list))
+        for row in rows:
+            if row.series in self.order:
+                found[row.symbol][row.series].append(row)
+        faces = (
+            {(r.symbol, r.series): r.face_value for r in self.values.rows} if self.values else {}
+        )
+        return [
+            CaAnnouncement(
+                "NSE",
+                row.purpose,
+                row.ex_date,
+                row.record_date,
+                symbol=symbol,
+                series=row.series,
+                company=row.company,
+                face_value=faces.get((symbol, row.series)),
+            )
+            for symbol, series in found.items()
+            for row in series[min(series, key=self.order.index)]
+            if row.ex_date is not None
+        ]
+
     def actions(self, prices: pa.Table) -> set[int]:
-        """Corporate actions up to this session; returns who has one today."""
+        """Corporate actions up to this session; returns for whom one explains a jump today."""
         store = CorporateActionStore(self.conn)
-        feed = self.files.read(ACTIONS, lambda content, _: parse_nse_corporate_actions(content))
+        feed = self.read(BUNDLE, parse_actions, " corporate actions")
         if feed is not None:
-            document = self.files.found[ACTIONS].document
             found = ingest_announcements(
                 store,
                 self.index,
-                feed.announcements,
+                self.announced(feed.rows),
                 exchange="NSE",
-                first_seen_at=document.fetched_at,
-                source_doc_id=document.doc_id,
-                window=self.rules.window(self.day),
+                first_seen_at=self.published(BUNDLE),
+                source_doc_id=self.files.found[BUNDLE].document.doc_id,
+                window=(self.day, self.day + ANNOUNCED),
+                named_on=self.day,
             )
-            lines = [
-                {"line": q.index, "problem": q.reason.value, "detail": q.detail}
-                for q in feed.quarantined
-            ]
-            self.judge(result("Q25", ACTIONS, self.day, Severity.WARN, lines, feed.source_rows))
-            gone = [ca for ca in found.withdrawn if ca.record.ex_date >= self.day]
+            soon = self.day + LOOK_AHEAD
+            gone = [ca for ca in found.withdrawn if ca.record.ex_date <= soon]
             if gone:
                 self.news.append(f"Withdrawn by NSE, still on record: {self.cases(gone)}")
             strays = [
                 f"{a.symbol} {a.subject} {a.ex_date}"
                 for a in (miss.announcement for miss in found.unattached)
-                if a.series in self.order and self.day <= a.ex_date <= self.files.following
+                if self.day <= a.ex_date <= self.files.following
             ]
             if strays:
                 self.news.append(f"Corporate actions of unknown shares: {few(strays)}")
+        self.rights(store)
         book = PriceBook.from_table(prices, series=self.rules.adjustment.price_series)
         since = self.day - LOOK_BACK
         fill_price_factors(store, book, self.rules.adjustment, ex_from=since, ex_to=self.day)
         checked = check_against_exchange(
             store, book, self.rules.adjustment, ex_from=since, ex_to=self.day
         )
+        recent = store.current(ex_from=since, ex_to=self.day)
+        usable = [one for ca in recent if (one := Event.from_stored(ca)).usable]
         self.judge(
             q14_factors_confirmed(checked, self.day),
-            q15_factor_range(events_as_of(store), self.day, self.rules.dq),
+            q15_factor_range(usable, self.day, self.rules.dq),
         )
-        near = [
-            ca
-            for ca in store.current(ex_from=since, ex_to=self.day + LOOK_AHEAD)
-            if ca.record.factor_status == "pending_review"
-        ]
+        near = store.current(ex_from=since, ex_to=self.day + LOOK_AHEAD, status="pending_review")
         if near:
             self.news.append(f"Corporate actions to decide on: {self.cases(near)}")
-        today = store.current(ex_from=self.day, ex_to=self.day)
-        return {ca.record.security_id for ca in today if ca.record.factor_status != "rejected"}
+
+        def explains(record: CaRecord) -> bool:
+            small = record.ca_type in DIVIDEND_TYPES and (record.price_factor or 1) > SMALL
+            return record.factor_status != "rejected" and not small
+
+        today = (ca.record for ca in recent if ca.record.ex_date == self.day)
+        return {record.security_id for record in today if explains(record)}
+
+    def rights(self, store: CorporateActionStore) -> None:
+        """NSE names a rights issue by the premium on the face value of the share, and that is in
+        the bundle since 2023 only. Then the ones from before get their terms and factors."""
+        if self.values is None:
+            return
+        sizes: dict[int, SizeRow] = by_security(
+            self.values.rows, self.index, self.day, series_order=self.order
+        )
+        old = dict[dt.date, list[int]]()
+        for ca in store.current(status="pending_review"):
+            record, size = ca.record, sizes.get(ca.record.security_id)
+            waits = record.ca_type is CaType.RIGHTS and not record.rights_price
+            if not waits or size is None:
+                continue
+            others = (one.record for one in store.current(record.security_id))
+            if done := with_face_value(record, size.face_value, self.day, others):
+                store.revise(ca.ca_id, done)
+                old.setdefault(record.ex_date, []).append(record.security_id)
+        if not old or self.parent is None:
+            return
+        rows = self.reader.load(
+            EQ_EOD.name,
+            self.parent.release_id,
+            start=min(old) - LOOK_BACK,
+            end=max(old),
+            columns=BAR_COLUMNS,
+            where=pc.field("security_id").isin([i for ids in old.values() for i in ids]),
+        )
+        config = self.rules.adjustment
+        book = PriceBook.from_table(rows, series=config.price_series)
+        for day in old:
+            fill_price_factors(store, book, config, ex_from=day, ex_to=day)
+            check_against_exchange(store, book, config, ex_from=day, ex_to=day)
 
     def cases(self, actions: Iterable[StoredCa]) -> str:
         return few(
@@ -524,24 +617,39 @@ class _Session:
         )
 
     def levels(self) -> pa.Table:
-        parsed, indices = self.files.must(LEVELS, parse_index_closes), self.rules.indices
-        levels = by_index(parsed.rows, indices)
-        self.judge(
-            q25_lines(LEVELS, parsed.quarantined, parsed.source_rows, self.day),
-            q23_index_levels(levels, indices.names, indices.needed, self.day),
+        """The prices of each index are in the bundle. The file that comes at night has the rest
+        about it, and a few more indices."""
+        indices = self.rules.indices
+        early = self.read(BUNDLE, parse_index_levels, " index levels")
+        late = self.read(LEVELS, parse_index_closes)
+        if early is None and late is None:
+            missing = self.files.missing
+            names = (name for name in (BUNDLE, *LEVEL_FILES) if name in missing)
+            why = "; ".join(f"{name}: {missing[name]}" for name in names)
+            raise EveningError(f"no levels of the indices: {why}")
+        prices, more = (by_index(file.rows, indices) if file else {} for file in (early, late))
+        for code in prices.keys() & more.keys():
+            row = prices[code]
+            prices[code] = more.pop(code)._replace(
+                open=row.open, high=row.high, low=row.low, close=row.close
+            )
+        found = {*prices, *more}
+        self.judge(q23_index_levels(found, indices.names, indices.needed, self.day))
+        return pa.concat_tables(
+            index_eod_table(rows, self.origin(source))
+            for source, rows in ((BUNDLE, prices), (LEVELS, more))
+            if rows
         )
-        return index_eod_table(levels, self.origin(LEVELS))
 
     def sizes(self, traded: Mapping[int, str]) -> pa.Table | None:
         """``eq_size`` of the session, with names and face values on the way."""
-        parsed = self.read(BUNDLE, parse_market_cap)
-        if parsed is None:
+        if self.values is None:
             return None
 
         def rows[R: Any](found: Iterable[R]) -> dict[int, R]:
             return by_security(found, self.index, self.day, series_order=self.order)
 
-        sizes: dict[int, SizeRow] = rows(parsed.rows)
+        sizes: dict[int, SizeRow] = rows(self.values.rows)
         self.keep(Attr.NAME, {i: r.name for i, r in sizes.items()}, BUNDLE, complete=False)
         faces = {i: f"{r.face_value.normalize():f}" for i, r in sizes.items()}
         self.keep(Attr.FACE_VALUE, faces, BUNDLE, complete=False)
@@ -655,6 +763,7 @@ class _Session:
         store.replace(UNIVERSE, history)
 
     def run(self) -> list[tuple[DatasetSpec, pa.Table]]:
+        self.values = self.read(BUNDLE, parse_market_cap, " market values")
         eq, traded = self.shares()
         tables = [(EQ_EOD, eq), (INDEX_EOD, self.levels())]
         for spec, table in ((EQ_SIZE, self.sizes(traded)), (FO_EOD, self.derivatives())):
@@ -662,8 +771,9 @@ class _Session:
                 tables.append((spec, table))
         self.lists()
         self.members()
-        missing = [{"feed": name, "problem": why} for name, why in self.files.missing.items()]
-        feeds = len(self.files.found.keys() | self.files.missing.keys())
+        late = gaps(self.files, self.rules, self.now)
+        missing = [{"feed": name, "problem": why} for name, why in late.items()]
+        feeds = len(self.files.found.keys() | late.keys())
         self.judge(result("Q20", "all", self.day, Severity.WARN, missing, feeds))
         blocking = [found for found in self.report.blocking if found.dataset not in SPARE]
         if blocking:
@@ -730,11 +840,11 @@ def take(
         release,
         {spec.name: table.num_rows for spec, table in tables},
         {
-            spec.name: done.added + done.changed
+            spec.name: done.changed + (0 if spec.name in AT_NIGHT else done.added)
             for spec, done in published
             if files.session <= (last_session(work.parent) or dt.date.min)
         },
         work.news,
         work.report,
-        dict(files.missing),
+        gaps(files, rules, now),
     )
