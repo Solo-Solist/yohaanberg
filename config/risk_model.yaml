@@ -73,9 +73,27 @@ history:
   min_sessions: 252
   vra_min_sessions: 42
 
+# Statistical model that runs beside BT-IND1 (spec 07 s5.6). Its volatilities use the
+# half-lives and the regime adjustment above; only its correlations have their own.
+challenger:
+  window_sessions: 504
+  half_life: 126
+  factors: 20
+  # ASSUMPTION: with fewer returns in the window, a name's missing days count as days
+  # without a move, which pulls its loadings towards 0.
+  min_observations: 100
+  # A higher forecast than BT-IND1's by this ratio, on this many sessions in a row.
+  alarm_ratio: 1.25
+  alarm_sessions: 3
+  # A component with more than this share of the book's variance and a correlation below
+  # this with every factor of BT-IND1.
+  alarm_risk_share: 0.20
+  alarm_correlation: 0.50
+
 validation:
   bias_window: 252
   bias_band: [0.91, 1.09]
+  comparison_sessions: 126        # 6 months
   min_stability: 0.80
   max_vif: 5.0
   candidate_sessions: 1260

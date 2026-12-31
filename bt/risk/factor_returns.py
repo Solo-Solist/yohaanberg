@@ -89,6 +89,10 @@ class FactorReturns:
     r_squared: FloatArray
     constraint: FloatArray  # cap-weighted sum of the industry returns
 
+    def columns(self, rows: slice, groups: IntArray) -> FloatArray:
+        """``(sessions, factors)`` in the order of ``Snapshot.factors``."""
+        return np.column_stack([self.country[rows], self.group[rows][:, groups], self.style[rows]])
+
 
 def factor_returns(exposures: Exposures, winsor_robust_sd: float) -> FactorReturns:
     rows, names = exposures.returns.shape

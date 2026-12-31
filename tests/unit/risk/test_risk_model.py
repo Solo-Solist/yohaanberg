@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -17,10 +17,11 @@ from bt.factors.price_volume import NO_SECTOR, PricePanel
 from bt.risk import covariance as cv
 from bt.risk import exposures as ex
 from bt.risk import validation as va
-from bt.risk.factor_returns import FactorReturns, factor_returns, fit_day
+from bt.risk.factor_returns import factor_returns, fit_day
 from bt.risk.model import Snapshot, snapshots
 from bt.risk.model_config import RiskModelConfig, load_risk_model
 from tests.conftest import CONFIG_DIR
+from tests.unit.risk.risk_fixtures import World, make_world
 from tests.unit.signals.member_fixtures import weekdays
 
 SPEC = load_risk_model(CONFIG_DIR)
@@ -443,60 +444,6 @@ def test_specific_risk_of_short_and_long_histories() -> None:
 # ---------------------------------------------------------------- acceptance: bias statistics
 
 
-@dataclass(frozen=True)
-class World:
-    """200 names, 6 industries, 3 slowly moving styles, fat-tailed returns whose
-    volatility can swing."""
-
-    exposures: ex.Exposures
-    returns: FactorReturns
-
-
-def make_world(sessions: int, swing: float) -> World:
-    """``swing``: how far the log volatility moves up and down."""
-    rng = np.random.default_rng(9)
-    t, n, k = sessions, 200, 3
-    sector = np.arange(n) % 6
-    cap = np.tile(np.exp(rng.normal(10, 1.0, n)), (t, 1))
-    style = np.empty((t, n, k))
-    style[0] = rng.standard_normal((n, k))
-    keep = 0.998
-    for row in range(1, t):
-        style[row] = keep * style[row - 1] + math.sqrt(1 - keep**2) * rng.standard_normal((n, k))
-    level = np.exp(swing * np.sin(np.arange(t) / 90))[:, None]
-
-    def shock(*shape: int) -> np.ndarray:
-        return rng.standard_t(8, shape) / math.sqrt(8 / 6)
-
-    own = rng.uniform(0.012, 0.028, n)
-    returns = np.full((t, n), np.nan)
-    country = 0.010 * level * shock(t, 1)
-    industry = 0.005 * level * shock(t, 6)
-    payoff = 0.003 * level * shock(t, k)
-    returns[1:] = (
-        country[1:]
-        + industry[1:, sector]
-        + (style[:-1] * payoff[1:, None, :]).sum(axis=2)
-        + own * (level * shock(t, n))[1:]
-    )
-    yes = np.ones((t, n), dtype=bool)
-    macro = np.array([0, 0, 1, 1, 2, 2, 3])
-    exposures = ex.Exposures(
-        tuple(range(n)),
-        ("A", "B", "C"),
-        style,
-        np.tile(sector, (t, 1)),
-        macro,
-        np.tile(sector, (t, 1)),
-        np.tile(np.array([0, 1, 2, 3, 4, 5, 10]), (t, 1)),
-        cap,
-        returns,
-        yes,
-        yes,
-    )
-    return World(exposures, factor_returns(exposures, 5.0))
-
-
 @pytest.fixture(scope="module")
 def world() -> World:
     return make_world(1100, 0.35)
@@ -524,7 +471,7 @@ def bias_of_books(world: World, forecasts: list[Snapshot]) -> dict[str, va.BiasR
         )
         for name, books in (
             ("random", fixed),
-            ("minimum variance", va.minimum_variance(s)[None]),
+            ("minimum variance", va.minimum_variance(s.covariance())[None]),
             ("mimicking", day.mimicking),
         ):
             realised.setdefault(name, []).append(books @ returns)

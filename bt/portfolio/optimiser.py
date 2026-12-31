@@ -182,7 +182,9 @@ def _solve(
         + _leg_cost(index - held.index / _UNIT, costs.index, costs.exponent)
     )
     holding = costs.hold_futures @ cp.abs(futures) + costs.hold_index @ cp.abs(index)
-    risk_weight = config.gamma_risk * (config.reduce_only_risk_multiple if reduce_only else 1.0)
+    risk_weight = config.gamma_risk / max(inputs.exposure, 0.01)
+    if reduce_only:
+        risk_weight *= config.reduce_only_risk_multiple
     gain = 0.0 if reduce_only else (_SCALE * _UNIT * inputs.alpha) @ x
     objective = (
         gain

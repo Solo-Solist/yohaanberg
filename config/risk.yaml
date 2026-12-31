@@ -39,9 +39,18 @@ long_only:
   overlay_gross_hard: 0.20
   single_name_active_abs:    {soft: 0.02,  hard: 0.03}
 
-sizing:                             # spec 07 D4, D5, s4
+sizing:                             # spec 07 D4, D5, s4; used by bt/portfolio/sizing.py
   kelly_fraction_ceiling: 0.30
   drawdown_floor_fraction_of_hwm: 0.80
+  drawdown_lowest_multiplier: 0.25  # reached at a 15% drawdown
+  # Target over the volatility of the book at full size, never above 1: the spec's 1.5
+  # would lift gross to 240% and volatility to 14%, past the hard limits above.
+  volatility_scale: {realised_sessions: 63, realised_weight: 0.5, smoothing: 0.2, lowest: 0.25}
+  sleeves:
+    window_sessions: 252
+    half_life: 126
+    max_weight_change: 0.25         # ASSUMPTION: points of capital per month
+    drawdown_floor_fraction_of_hwm: 0.85
 
 kill_ladder:                        # spec 07 s8; manual actions per README R21
   k0_ticket:

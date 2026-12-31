@@ -1,16 +1,16 @@
-"""Validation of the risk model (spec 07 s5.8): bias statistics, the Q-statistic,
-stability and collinearity of the styles, and the retention test of candidate factors."""
+"""Validation of the risk model (spec 07 s5.8): bias statistics, the Q-statistic and the
+comparison of models by it, stability and collinearity of the styles, and the retention
+test of candidate factors."""
 
 from __future__ import annotations
 
 import itertools
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
 
-from bt.risk.model import Snapshot
 from bt.risk.model_config import RiskValidationConfig
 
 FloatArray = NDArray[np.float64]
@@ -75,10 +75,22 @@ def random_long_short(portfolios: int, names: int, rng: np.random.Generator) -> 
     return np.asarray(2 * weights / np.abs(weights).sum(axis=1, keepdims=True), dtype=np.float64)
 
 
-def minimum_variance(snapshot: Snapshot) -> FloatArray:
-    """Fully invested minimum-variance weights over the modelled names."""
-    solved = np.linalg.solve(snapshot.covariance(), np.ones(len(snapshot.names)))
+def minimum_variance(covariance: FloatArray) -> FloatArray:
+    """Fully invested minimum-variance weights."""
+    solved = np.linalg.solve(covariance, np.ones(len(covariance)))
     return np.asarray(solved / solved.sum(), dtype=np.float64)
+
+
+def rank_models(
+    returns: FloatArray, forecasts: Mapping[str, FloatArray], config: RiskValidationConfig
+) -> dict[str, float]:
+    """Q-statistic of each model's volatility forecasts for one book over the last
+    ``comparison_sessions`` days, best model first. BT-IND1 must not be the last."""
+    n = config.comparison_sessions
+    if len(returns) < n:
+        raise ValueError(f"{len(returns)} days; the comparison needs {n}")
+    loss = {name: float(q_statistic(returns[-n:], v[-n:])) for name, v in forecasts.items()}
+    return dict(sorted(loss.items(), key=lambda item: item[1]))
 
 
 def exposure_stability(style: FloatArray, rows: Sequence[int]) -> FloatArray:

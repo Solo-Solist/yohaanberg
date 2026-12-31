@@ -78,9 +78,23 @@ class HistoryConfig(ConfigModel):
     vra_min_sessions: PositiveInt
 
 
+class ChallengerConfig(ConfigModel):
+    """The alarm levels can be made more sensitive than the spec, not less."""
+
+    window_sessions: PositiveInt
+    half_life: PositiveInt
+    factors: PositiveInt
+    min_observations: PositiveInt
+    alarm_ratio: Annotated[float, Field(gt=1, le=1.25)]
+    alarm_sessions: Annotated[int, Field(ge=1, le=3)]
+    alarm_risk_share: Annotated[float, Field(gt=0, le=0.20)]
+    alarm_correlation: Annotated[float, Field(ge=0.50, le=1)]
+
+
 class RiskValidationConfig(ConfigModel):
     bias_window: PositiveInt
     bias_band: tuple[float, float]
+    comparison_sessions: PositiveInt
     min_stability: Fraction
     max_vif: Positive
     candidate_sessions: PositiveInt
@@ -95,6 +109,7 @@ class RiskModelConfig(ConfigModel):
     eigenfactor: EigenConfig
     specific: SpecificConfig
     history: HistoryConfig
+    challenger: ChallengerConfig
     validation: RiskValidationConfig
 
     @property

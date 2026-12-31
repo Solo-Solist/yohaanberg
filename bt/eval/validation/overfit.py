@@ -110,8 +110,12 @@ def pbo_cscv(
     winner = is_sharpe.argmax(axis=1)
     each = np.arange(len(chosen))
     won_is, won_oos = is_sharpe[each, winner], oos_sharpe[each, winner]
-    below = (oos_sharpe < won_oos[:, None]).sum(axis=1)
-    tied = (oos_sharpe == won_oos[:, None]).sum(axis=1) - 1
+    # Two trials with the same returns can differ in the last digits: the matrix product
+    # rounds each column in its own way on some processors.
+    gap = oos_sharpe - won_oos[:, None]
+    same = np.abs(gap) < 1e-12
+    below = ((gap < 0) & ~same).sum(axis=1)
+    tied = same.sum(axis=1) - 1
     omega = (1.0 + below + 0.5 * tied) / (trials + 1.0)
     logits = np.log(omega / (1.0 - omega))
 

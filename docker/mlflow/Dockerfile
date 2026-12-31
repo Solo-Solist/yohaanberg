@@ -5,7 +5,8 @@
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    MLFLOW_DISABLE_AGENT_HINT=1
+    MLFLOW_DISABLE_AGENT_HINT=1 \
+    MLFLOW_DISABLE_TELEMETRY=true
 # Optional build secret "extra_ca": a CA bundle for building behind a TLS-inspecting
 # proxy. It is mounted for this RUN step only and never lands in a layer.
 RUN --mount=type=secret,id=extra_ca,required=false \

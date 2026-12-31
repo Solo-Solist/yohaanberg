@@ -1,0 +1,71 @@
+# VaR and stress scenarios (spec 07 s6.2 to s6.4; ticket P3-12). Schema:
+# bt/risk/scenario_config.py. The limits on the results are in config/risk.yaml.
+
+var:                              # filtered historical simulation
+  decay: 0.94                     # of the squared returns, in the volatility of each day
+  min_observations: 20            # ASSUMPTION: returns behind the first volatility
+  window_sessions: 1000
+  # Always in the sample as well, once they are past; a day counts once.
+  stressed_windows:
+    - {start: 2008-01-01, end: 2009-03-31}
+    - {start: 2013-05-15, end: 2013-09-15}
+    - {start: 2020-02-15, end: 2020-05-15}
+    - {start: 2026-02-20, end: 2026-04-15}
+  min_sessions: 250               # ASSUMPTION: no VaR from fewer days
+  long_horizon_sessions: 5
+  backtest_sessions: 250
+  amber_above: 4                  # exceptions of the 99% VaR in backtest_sessions
+  red_above: 9
+
+# Extra loss of leaving the positions, added to the VaR (LVaR) and scenario H5.
+exit:
+  adv_multiple: 0.5
+  spread_multiple: 3.0
+  locked_sessions: 504            # 2 years
+  # ASSUMPTION: a close at this share of the lower price band or beyond is "at the band".
+  at_band_share: 0.97
+
+historical:
+  # A name without a history in the window gets its factor returns and a shock at this
+  # percentile of the names of its sector and size at the time. ASSUMPTIONS: the other three.
+  unlisted: {percentile: 0.99, min_window_share: 0.8, size_groups: 3, min_names: 10}
+  # Windows and sources as in the spec: S7, S8, S12, S13 verified there, S10 partly, the
+  # others UNVERIFIED.
+  episodes:
+    - {id: S1, name: Crash of January 2008, start: 2008-01-08, end: 2008-01-25}
+    - {id: S2, name: Lehman, start: 2008-09-12, end: 2008-11-28}
+    - {id: S3, name: Taper tantrum and rupee crisis, start: 2013-05-22, end: 2013-09-04}
+    - {id: S4, name: Demonetisation, start: 2016-11-08, end: 2016-12-26}
+    - {id: S5, name: IL&FS and NBFC liquidity shock, start: 2018-09-14, end: 2018-10-26}
+    - {id: S6, name: COVID crash, start: 2020-02-20, end: 2020-03-24}
+    - {id: S7, name: Adani and Hindenburg, start: 2023-01-24, end: 2023-02-03}
+    - {id: S8, name: Small-cap froth correction, start: 2024-02-08, end: 2024-03-13}
+    - {id: S9, name: Election result day, start: 2024-06-04, end: 2024-06-04}
+    - {id: S10, name: Foreign outflow correction, start: 2024-09-27, end: 2025-03-04}
+    - {id: S11, name: US tariff shock, start: 2025-04-02, end: 2025-04-09}
+    - {id: S12, name: US-Iran war oil shock, start: 2026-02-27, end: 2026-03-30}
+    - {id: S13, name: RBI hike and oil spike, start: 2026-10-07, end: 2026-10-08}
+
+hypothetical:                     # at once, on the book as it stands
+  gap_down:                       # H1
+    index_move: -0.10
+    specific_sd: 2.0              # daily specific sd, in every F&O name against the book
+    locked_sessions: 3
+  squeeze: {shorts: 5, move: 0.20}                                         # H2
+  factor_crash: {MOMENTUM: -5.0, STREV: 5.0, RESVOL: 4.0}                  # H3, daily sd
+  margin_shock:                   # H4
+    extra_margin: 0.15
+    positions: 20
+    margin_multiple: 1.5          # the spec stretches the SPAN part only; no split exists
+    max_utilisation: 1.0
+  drought: {sessions: 10}         # H5, with the multiples of ``exit``
+  macro:                          # H6
+    moves: {USDINR: 0.05, BRENT: 0.30, GSEC10Y: 0.005}
+    factor_sd: {FII: -3.0}
+  blow_up: {long_move: -0.40, short_move: 0.25}                            # H7
+  auction: {band: 0.03}           # H8
+  contagion: {group_move: -0.25, affiliate_move: -0.10}                    # H9
+
+# A book over the soft level of VaR, stress, margin or liquidation is built again with its
+# exposure times soft level / value x safety, at most ``solves`` times a day.
+fit: {solves: 4, safety: 0.98, smallest_step: 0.5}
