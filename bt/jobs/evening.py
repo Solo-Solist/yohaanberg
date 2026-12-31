@@ -48,6 +48,7 @@ from bt.data.store import open_raw_store
 from bt.data.store.release import Release, latest_release
 from bt.jobs import WAIT
 from bt.live.chain import Connection
+from bt.live.messages import say_once
 from bt.live.notifier import Alert, Severity, send_alert
 
 SHOWN = 30  # lines of a message
@@ -217,8 +218,8 @@ def run(
             break
         taken.append(one)
         sys.stdout.write(f"{session}: release {one.release.release_id}\n")
-    if taken and (message := told(taken)):
-        out(message)
+    message = told(taken) if taken else None
+    say_once(conn, clock.now(), "evening", out, *([message] if message else []))
     return code
 
 

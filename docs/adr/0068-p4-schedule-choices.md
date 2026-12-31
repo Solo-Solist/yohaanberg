@@ -1,7 +1,7 @@
 # ADR 0068: P4 live choices (the schedule)
 
 - Status: Accepted (2026-12-30)
-- Scope: choices made while building P4-13: `config/schedule.yaml`, `bt/live/schedule.py`, `bt/jobs/{schedule,preflight,__main__}.py`, migration `0019`, the table of jobs on HLTH, the service `schedule` in `docker-compose.yml`. Decision 9 changes jobs of P4-03, P4-07, P4-08 and P4-09.
+- Scope: choices made while building P4-13: `config/schedule.yaml`, `bt/live/schedule.py`, `bt/live/messages.py`, `bt/jobs/{schedule,preflight,__main__}.py`, migrations `0019` and `0021`, the table of jobs on HLTH, the service `schedule` in `docker-compose.yml`. Decision 9 changes jobs of P4-03, P4-07, P4-08 and P4-09.
 
 ## Decisions
 
@@ -19,6 +19,7 @@
    - A second look at a session sends a message only when it changed something. When it fails, what was there stays, and that is a P2.
    - A second download that fails falls back to the file that was there before.
    - The evening waits for the bhavcopy and the index levels until 20:30, for other files as before.
+10. **What a job says only once is kept until it is out** (`ops.unsent`). The evening and the targets put their result on record and then say it, so their next start finds nothing to do and would be silent: new tickets would lie there and nobody would hear of them. Now the message goes out with the next start, with the time it is from. Until then the job counts as broken off, so the schedule starts it again and tells the title itself as soon as it can. Other jobs find the same trouble again and say it again.
 
 The timetable of the spec (11 s4.1) and where each line is:
 

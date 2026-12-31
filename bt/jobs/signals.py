@@ -47,6 +47,7 @@ from bt.eval.event.engine import EventConfig, EventEngine, MarketData, TargetPor
 from bt.jobs import WAIT
 from bt.live import nav, plans
 from bt.live.chain import Connection
+from bt.live.messages import say_once
 from bt.live.notifier import Alert, Severity, send_alert
 from bt.live.paper import PaperBook
 from bt.live.plans import Level, Made, Position, Report, Run
@@ -414,6 +415,7 @@ def run(conn: Connection, settings: Settings, clock: Clock, out: Callable[[Alert
     if broker and snapshot not in plans.made_from(conn, broker, following):
         names.append(broker)
     if not names:
+        say_once(conn, now, "signals", out)
         sys.stdout.write(f"nothing to do: {following} has its targets\n")
         return 0
     this = Run(uuid4(), now, e2.ID, config.strategy.version, git_sha(), snapshot)
@@ -453,8 +455,7 @@ def run(conn: Connection, settings: Settings, clock: Clock, out: Callable[[Alert
     except Exception as error:
         conn.rollback()
         problems |= {name: known(error) for name in names if name not in problems}
-    if done:
-        out(told(following, done, weak))
+    say_once(conn, now, "signals", out, *([told(following, done, weak)] if done else []))
     if problems:
         out(untold(following, problems, {name: plans.last(conn, name) for name in problems}))
         for name, problem in problems.items():

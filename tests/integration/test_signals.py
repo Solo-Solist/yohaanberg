@@ -41,7 +41,7 @@ from bt.live import plans
 from bt.live.alarms import Alarm, record
 from bt.live.chain import LOGS, verify_chain
 from bt.live.executions import Trade, adopt, log_fill, override
-from bt.live.notifier import Alert
+from bt.live.notifier import Alert, Outcome
 from bt.live.reconcile import by_hand
 from bt.live.tickets import given
 from bt.signals.linear import ICHistory
@@ -106,6 +106,7 @@ class Desk:
     market: Market
     kite: Broker = field(default_factory=Broker)
     sent: list[Alert] = field(default_factory=list)
+    deaf: bool = False  # Telegram does not answer
 
     @property
     def lake(self) -> Path:
@@ -128,8 +129,9 @@ class Desk:
         assert release is not None
         return release
 
-    def note(self, alert: Alert, _: Settings) -> None:
+    def note(self, alert: Alert, _: Settings) -> Outcome:
         self.sent.append(alert)
+        return Outcome.FAILED if self.deaf else Outcome.SENT
 
     def query(self, sql: str, *values: Any) -> list[tuple[Any, ...]]:
         with psycopg.connect(self.dsn) as conn:
@@ -652,6 +654,22 @@ def test_an_error_leaves_nothing_behind(desk: Desk, monkeypatch: pytest.MonkeyPa
     assert tickets(desk, TUE) == {}
     code, [alert] = evening(desk, MON, "21:30")
     assert (code, alert.title) == (0, "Tue 22 Dec: 20 tickets for E2")
+
+
+def test_a_message_that_does_not_go_out_is_sent_with_the_next_start(desk: Desk) -> None:
+    """The plans are on record by then, so without that nobody would hear of the tickets."""
+    started(desk)
+    desk.deaf = True
+    _, [first] = evening(desk, MON)
+    late = replace(first, body=f"{first.body}\nFrom Mon 21 Dec 20:45, when it could not be sent.")
+    assert evening(desk, MON, "20:55") == (0, [late])
+    desk.deaf = False
+    trading_day(desk, TUE)
+    desk.data(TUE)
+    code, sent = evening(desk, TUE)
+    assert (code, sent[0], len(sent)) == (0, late, 2)
+    assert sent[1].title.startswith("Wed 23 Dec: ")
+    assert evening(desk, TUE, "22:00") == (0, [])
 
 
 # ------------------------------------------------------------------- the check in the morning

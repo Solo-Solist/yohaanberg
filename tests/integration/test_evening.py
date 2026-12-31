@@ -27,7 +27,7 @@ from bt.data.parsers.common import read_csv_payload
 from bt.data.quality.store import RevisionLog
 from bt.data.store.release import LakeReader, latest_release, list_releases
 from bt.jobs import check_files, corporate_actions, evening
-from bt.live.notifier import Alert, Severity
+from bt.live.notifier import Alert, Outcome, Severity
 from tests.conftest import CONFIG_DIR
 from tests.integration.test_core_stack import _dsn
 from tests.integration.test_signal_log import new_database
@@ -78,17 +78,22 @@ class Desk:
     sent: list[Alert] = field(default_factory=list)
     pauses: list[float] = field(default_factory=list)
     meanwhile: dict[int, Callable[[], object]] = field(default_factory=dict)  # by their number
+    deaf: bool = False  # Telegram does not answer
 
     def pause(self, seconds: float) -> None:
         self.pauses.append(seconds)
         self.meanwhile.pop(len(self.pauses), lambda: None)()
+
+    def note(self, alert: Alert, _: Settings) -> Outcome:
+        self.sent.append(alert)
+        return Outcome.FAILED if self.deaf else Outcome.SENT
 
     def run(self, day: dt.date, *argv: str, at: str = "20:45") -> int:
         now = dt.datetime.combine(day, dt.time.fromisoformat(at), IST)
         return evening.main(
             list(argv),
             self.settings,
-            lambda alert, _: self.sent.append(alert),
+            self.note,
             FixedClock(now),
             self.nse.client,
             self.pause,
@@ -1209,6 +1214,25 @@ def test_the_history_waits_two_hours_at_most(desk: Desk) -> None:
     desk.nse.status.clear()
     assert desk.run(WED, "--from", str(MON)) == 0
     assert list(desk.closes("SHAREA")) == [MON, TUE, WED]
+
+
+def test_a_message_that_does_not_go_out_is_sent_with_the_next_start(started: Desk) -> None:
+    """The next start finds nothing to do, so it would be silent."""
+    started.publish(TUE, WED)
+    started.nse.drop("NSE_SEC_BHAVDATA", TUE)
+    started.deaf = True
+    assert started.run(TUE) == 0
+    first = started.last
+    assert (first.severity, first.title) == ("P2", "2026-06-02: the data is in, with gaps")
+    assert first.source == "evening"
+    assert started.run(TUE, at="20:55") == 0
+    started.deaf = False
+    assert started.run(TUE, at="21:05") == 0
+    late = "\nFrom Tue 02 Jun 20:45, when it could not be sent."
+    assert started.sent[-2:] == [replace(first, body=first.body + late)] * 2
+    count = len(started.sent)
+    assert started.run(TUE, at="21:15") == 0
+    assert len(started.sent) == count
 
 
 def test_a_long_history_is_told_in_sum(desk: Desk) -> None:
