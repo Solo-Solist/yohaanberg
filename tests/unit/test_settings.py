@@ -56,13 +56,25 @@ def test_docker_and_the_programs_outside_of_it_use_the_same_folder() -> None:
         "anchors": settings.anchor_root,
     }
     assert folders == {name: Path("/srv/bt") / name for name in folders}
+    compose = yaml.safe_load(COMPOSE.read_text())
     mounts = {
         mount.removesuffix(":ro")
-        for service in yaml.safe_load(COMPOSE.read_text())["services"].values()
+        for service in compose["services"].values()
         for mount in service.get("volumes", ())
         if ":/data/" in mount
     }
-    assert mounts == {f"${{BT_DATA_DIR:+$BT_DATA_DIR/}}{name}:/data/{name}" for name in folders}
+    assert mounts == {f"{name}:/data/{name}" for name in folders}
+    devices = {name: compose["volumes"][name]["driver_opts"]["device"] for name in folders}
+    assert devices == {name: f"${{BT_DATA_DIR:+$BT_DATA_DIR/{name}}}" for name in folders}
+
+
+def test_the_folder_of_the_copies_is_a_volume_too() -> None:
+    """When its disk is not there, nothing may start. Docker would make a folder that a service
+    names, empty (ADR 0089)."""
+    compose = yaml.safe_load(COMPOSE.read_text())
+    mounts = [mount for one in compose["services"].values() for mount in one.get("volumes", ())]
+    assert [mount for mount in mounts if mount.endswith(":/backup")] == ["backup:/backup"] * 3
+    assert compose["volumes"]["backup"]["driver_opts"]["device"] == "${BT_BACKUP_DIR:-}"
 
 
 def test_the_address_of_the_sign_of_life() -> None:

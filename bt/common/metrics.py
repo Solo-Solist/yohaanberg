@@ -19,7 +19,8 @@ ALERTS_TOTAL = Counter("bt_alerts_total", "Alerts handled by the notifier", ["se
 HEARTBEAT = Gauge(
     "bt_heartbeat_timestamp_seconds", "Last sign of life, 0 if there was none", ["name"]
 )
-DISK_FREE = Gauge("bt_disk_free_ratio", "Free share of the disk that a folder is on", ["folder"])
+DISK_FREE = Gauge("bt_disk_free_bytes", "Free room on the disk that a folder is on", ["folder"])
+DISK_SHARE = Gauge("bt_disk_free_ratio", "Free share of the disk that a folder is on", ["folder"])
 
 # Outbound HTTP to data sources (P1-02). `host` is the config name, never a URL.
 HTTP_REQUESTS = Counter(

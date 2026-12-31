@@ -10,7 +10,7 @@ What is copied, all of it by the services `wal` and `backup` (`docker/backup/bac
 
 Not copied: the program (it is on GitHub), `.env`, the secrets, the history of Prometheus and Grafana, and the files of MLflow.
 
-When `BT_DATA_DIR` is set, the lake, the raw files and the heads of the logs are the folders `lake`, `raw` and `anchors` in it and not volumes. Wherever `docker volume rm` below names these three, move the folders away instead and make them new and empty.
+When `BT_DATA_DIR` is set, the lake, the raw files and the heads of the logs are in its folders `lake`, `raw` and `anchors`, and `docker volume rm` does not delete them. Wherever it names these three below, move the folders away as well and make them new and empty.
 
 **Get this ready before you need it:**
 
@@ -20,7 +20,7 @@ When `BT_DATA_DIR` is set, the lake, the raw files and the heads of the logs are
 ## The machine or its disk is gone
 
 1. The old machine has to stay off. Two that run at the same time would send every message twice, and each would know only its own tickets.
-2. On the new machine: install Docker, clone the repository, bring `.env`, the secrets (`docs/secrets.md`) and the folder with the copies, and name the folder in `BT_BACKUP_DIR`.
+2. On the new machine: install Docker, clone the repository, bring `.env`, the secrets (`docs/secrets.md`) and the folder with the copies, and name the folder in `BT_BACKUP_DIR`. When `BT_DATA_DIR` is set, make its three folders.
 3. **Before anything else is started:**
 
    ```bash
@@ -56,7 +56,7 @@ A wrong fill, amount or note is never a reason for this: take it back on its pag
 | "The database is not copied" (P1) | `docker compose logs wal` says why. Mostly the disk of the folder is full or not there. When that is repaired it goes on by itself within seconds. After more than 10 GB of changes it begins anew by itself. |
 | "Check of the copy: not done" (P2) | `docker compose logs backup` says why. Then `docker compose exec backup bash /backup.sh now`, which has to end with "read back", and `python -m bt.jobs.backup`. |
 | "The copy of the night is not good" (P1): `FILE ... differ` | One of the two is damaged. The name of a raw file is the SHA-256 of its content; for a file of the lake it is in the newest file of `lake/releases`. Compare with `docker compose exec backup sha256sum /data/FILE /backup/files/FILE`. Is it the copy, delete it: a minute later there is a new one. Is it the original: `docker compose run --rm --entrypoint cp restore /backup/files/FILE /data/FILE`. |
-| the same: "on the disk of the database" | The disk of `BT_BACKUP_DIR` is not mounted, and Docker has made an empty folder in its place. Mount it, then `docker compose restart wal backup`. |
+| the same: "on the disk of the database" | The disk of `BT_BACKUP_DIR` is not mounted, and the copies go into the empty folder in its place. Mount it, then `docker compose stop wal backup && docker compose start wal backup` (after `restart` they would still write into that folder). |
 | the same: rows are missing, or a log is not what was written | Compare with the check of the logs in the database itself: the button on HLTH, or `python -m bt.jobs.anchor_logs`. If that is good, only the copy is not: make one with `now`. |
 
 ## Drill

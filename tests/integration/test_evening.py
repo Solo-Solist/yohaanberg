@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal as D
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -148,6 +149,18 @@ class Desk:
             "ORDER BY result_id",
             check_id,
         )
+
+
+@pytest.fixture(autouse=True)
+def disk(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[float]]:
+    """The gigabytes that are free before each session of a history; the last number stays."""
+    free = [100.0]
+
+    def usage(_: Path) -> SimpleNamespace:
+        return SimpleNamespace(total=600e9, free=1e9 * (free.pop(0) if free[1:] else free[0]))
+
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    return free
 
 
 @pytest.fixture
@@ -1213,6 +1226,30 @@ def test_the_history_waits_two_hours_at_most(desk: Desk) -> None:
     # The same command goes on with the rest, whatever the reason for the stop was
     desk.nse.status.clear()
     assert desk.run(WED, "--from", str(MON)) == 0
+    assert list(desk.closes("SHAREA")) == [MON, TUE, WED]
+
+
+def test_the_history_stops_before_the_disk_is_full(desk: Desk, disk: list[float]) -> None:
+    """Of the disk of the lake as of that of the raw files; both are asked before each session."""
+    for day, following in ((MON, TUE), (TUE, WED), (WED, THU)):
+        desk.publish(day, following)
+    disk[:] = [30, 30, 30, 29.9, 30]
+    assert desk.run(WED, "--from", str(MON)) == 1
+    stopped, taken = desk.sent
+    assert (stopped.severity, stopped.title) == (
+        Severity.P2, "The history stopped before 2026-06-02: the disk is filling up",
+    )  # fmt: skip
+    assert stopped.body.splitlines() == [
+        f"29.9 GB (5%) free for {desk.settings.raw_root}.",
+        "1. Make room, or move the data to another disk (docs/first-run.md).",
+        "2. python -m bt.jobs.evening --from 2026-06-01 goes on where it stopped.",
+    ]
+    assert taken.title == "2026-06-01: the data is in"
+    disk[:] = [29.9]
+    assert desk.run(WED, "--from", str(MON)) == 1
+    assert desk.last.title == "The history stopped before 2026-06-02: the disk is filling up"
+    # an evening takes little, and there is Prometheus to tell of it
+    assert desk.run(WED) == 0
     assert list(desk.closes("SHAREA")) == [MON, TUE, WED]
 
 

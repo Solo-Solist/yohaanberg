@@ -11,12 +11,12 @@ from contextlib import suppress
 from dataclasses import dataclass
 from functools import cached_property
 from importlib import metadata
-from pathlib import Path
 from typing import Any
 
 import httpx2 as httpx
 from pydantic import AnyHttpUrl
 
+from bt.common.disk import ENOUGH, GB, SHARE, Room
 from bt.common.metrics import git_sha
 from bt.common.numbers import grouped, percent
 from bt.common.settings import Settings
@@ -44,7 +44,6 @@ Query = Mapping[str, str]
 PLANNED = dt.time(21)  # by then the evening run has the targets of the next session
 NIGHT = dt.time(23, 50)  # and by then the heads of the logs are stored
 COPYING = dt.timedelta(minutes=30)  # what the copy of the night may take
-ROOM = 0.25  # of a disk that should be free (spec 11 s4.1)
 AHEAD = dt.timedelta(days=30)
 STOP: Mapping[str, Do] = {  # what each level asks for
     "K1": "reduce",
@@ -601,13 +600,6 @@ def _at_the_broker(at: Context) -> Sequence[Check]:
     )
 
 
-def room(folder: Path) -> float:
-    """The free share of the disk that ``folder`` is on, or will be."""
-    there = next(path for path in (folder, *folder.parents) if path.exists())
-    disk = shutil.disk_usage(there)
-    return disk.free / disk.total
-
-
 def _monitoring(url: AnyHttpUrl | None) -> tuple[bool | None, str]:
     """Whether Prometheus and all it asks are at work, and with them whoever passes its messages
     on."""
@@ -628,7 +620,8 @@ def _monitoring(url: AnyHttpUrl | None) -> tuple[bool | None, str]:
 def _set_up(at: Context) -> Sequence[Check]:
     kite, end = shutil.which("kite"), at.desk.calendar.coverage_end
     folders = (at.settings.lake_root, at.settings.raw_root, at.settings.anchor_root)
-    free, folder = min((room(folder), folder) for folder in folders)
+    rooms = ((Room.of(folder), folder) for folder in folders)
+    room, folder = min(rooms, key=lambda found: (not found[0].low, found[0].free))
     telegram = bool(at.settings.telegram_bot_token and at.settings.telegram_chat_id)
     revision = data.rows(at.conn, "SELECT version_num FROM alembic_version")[0]["version_num"]
     messages = "messages go out" if telegram else "no bot is set up"
@@ -670,9 +663,9 @@ def _set_up(at: Context) -> Sequence[Check]:
         ),
         Check(
             "Room on the disk",
-            free >= ROOM,
-            f"{free:.0%} free for {folder}",
-            f"at least {ROOM:.0%} should be",
+            not room.low,
+            f"{room} for {folder}",
+            f"at least {SHARE:.0%} or {ENOUGH // GB} GB should be",
         ),
         Check(
             "Calendar",

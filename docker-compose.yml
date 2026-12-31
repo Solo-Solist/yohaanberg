@@ -10,13 +10,15 @@
 # Secrets are files under BT_SECRETS_DIR, mounted at /run/secrets/<name>. On the ops host
 # that directory is tmpfs filled by scripts/secrets-decrypt.sh; locally `make dev-secrets`.
 # Nothing binds to a public interface: ports publish on BT_BIND_ADDR (default loopback).
-# Prices, raw files and heads of the logs are in volumes, or in the folder BT_DATA_DIR.
+# Prices, raw files and heads of the logs are in volumes, or in the folder BT_DATA_DIR (at the
+# end of this file).
 name: bharatterminal
 
 x-hardening: &hardening
   restart: unless-stopped
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
+  logging: {driver: local, options: {max-size: 10m, max-file: "5"}}  # Docker keeps all otherwise
 
 x-app: &app
   <<: *hardening
@@ -28,6 +30,7 @@ x-app: &app
       GIT_SHA: ${BT_GIT_SHA:-unknown}
   # Who owns what the programs write. The number is that of the image's own user.
   user: "${BT_USER:-10001:10001}"
+  oom_score_adj: 500  # when memory runs out, before the database and before other programs
   read_only: true
   tmpfs: [/tmp]
   environment: &app-env
@@ -82,7 +85,7 @@ services:
     stop_signal: SIGTERM  # the image says SIGINT, for the server
     entrypoint: ["bash", "/backup.sh", "wal"]
     volumes:
-      - ${BT_BACKUP_DIR:-backup}:/backup
+      - backup:/backup
       - ./docker/backup/backup.sh:/backup.sh:ro
     depends_on:
       postgres: {condition: service_healthy}
@@ -101,11 +104,11 @@ services:
     stop_signal: SIGTERM
     entrypoint: ["bash", "/backup.sh", "nightly"]
     volumes:
-      - ${BT_BACKUP_DIR:-backup}:/backup
+      - backup:/backup
       - restored:/var/lib/postgresql/data
-      - ${BT_DATA_DIR:+$BT_DATA_DIR/}lake:/data/lake:ro
-      - ${BT_DATA_DIR:+$BT_DATA_DIR/}raw:/data/raw:ro
-      - ${BT_DATA_DIR:+$BT_DATA_DIR/}anchors:/data/anchors:ro
+      - lake:/data/lake:ro
+      - raw:/data/raw:ro
+      - anchors:/data/anchors:ro
       - ./docker/backup/backup.sh:/backup.sh:ro
       - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_RESTORED_PORT:-5433}:5432"]
@@ -128,11 +131,11 @@ services:
     environment:
       OWNER: "${BT_USER:-10001:10001}"
     volumes:
-      - ${BT_BACKUP_DIR:-backup}:/backup
+      - backup:/backup
       - pgdata:/var/lib/postgresql/data
-      - ${BT_DATA_DIR:+$BT_DATA_DIR/}lake:/data/lake
-      - ${BT_DATA_DIR:+$BT_DATA_DIR/}raw:/data/raw
-      - ${BT_DATA_DIR:+$BT_DATA_DIR/}anchors:/data/anchors
+      - lake:/data/lake
+      - raw:/data/raw
+      - anchors:/data/anchors
       - ./docker/backup/backup.sh:/backup.sh:ro
     shm_size: 256m
 
@@ -172,7 +175,7 @@ services:
       BT_ALIVE_URL: ${BT_ALIVE_URL:-}
       BT_PROMETHEUS_URL: http://prometheus:9090
     secrets: [bt_postgres_dsn, bt_telegram_bot_token, bt_login_key]
-    volumes: ["${BT_DATA_DIR:+$BT_DATA_DIR/}anchors:/data/anchors:ro"]  # the page HLTH says when the last heads were stored
+    volumes: ["anchors:/data/anchors:ro"]  # the page HLTH says when the last heads were stored
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -401,6 +404,7 @@ services:
     <<: *app
     profiles: [live]
     init: true
+    mem_limit: ${BT_MEMORY_LIMIT:-0}  # for each job by hand too (scripts/job)
     command: ["python", "-m", "bt.jobs.schedule"]
     environment:
       <<: *app-env
@@ -410,9 +414,9 @@ services:
       BT_PROMETHEUS_URL: http://prometheus:9090
     secrets: [bt_postgres_dsn, bt_telegram_bot_token]
     volumes:
-      - ${BT_DATA_DIR:+$BT_DATA_DIR/}lake:/data/lake
-      - ${BT_DATA_DIR:+$BT_DATA_DIR/}raw:/data/raw
-      - ${BT_DATA_DIR:+$BT_DATA_DIR/}anchors:/data/anchors
+      - lake:/data/lake
+      - raw:/data/raw
+      - anchors:/data/anchors
     depends_on:
       migrate: {condition: service_completed_successfully}
 
@@ -432,14 +436,30 @@ secrets:
   bt_login_key:
     file: ${BT_SECRETS_DIR:-./.secrets}/bt_login_key
 
+# With BT_DATA_DIR and BT_BACKUP_DIR four of them are folders. When one is not there, because its
+# disk is not, nothing starts that needs it. As a path in a service Docker would make it, empty.
 volumes:
   pgdata:
   backup:
+    driver_opts:
+      type: ${BT_BACKUP_DIR:+none}
+      o: ${BT_BACKUP_DIR:+bind}
+      device: ${BT_BACKUP_DIR:-}
+  lake:
+    driver_opts: &folder
+      type: ${BT_DATA_DIR:+none}
+      o: ${BT_DATA_DIR:+bind}
+      device: ${BT_DATA_DIR:+$BT_DATA_DIR/lake}
+  raw:
+    driver_opts:
+      <<: *folder
+      device: ${BT_DATA_DIR:+$BT_DATA_DIR/raw}
+  anchors:
+    driver_opts:
+      <<: *folder
+      device: ${BT_DATA_DIR:+$BT_DATA_DIR/anchors}
   restored:
   redisdata:
-  lake:
-  raw:
-  anchors:
   caddydata:
   promdata:
   amdata:

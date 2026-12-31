@@ -1,7 +1,7 @@
 # ADR 0089: P4 choices (the first evening)
 
 - Status: Accepted (2026-12-31)
-- Scope: what stands between this repository and P4-16 (start of paper trading) on a machine in India: `docs/first-run.md`, `python -m bt.jobs.check_files`, `--from` of `python -m bt.jobs.evening`, `BT_DATA_DIR`, `scripts/job`. ADR 0066 has the evening job itself, ADR 0068 the schedule.
+- Scope: what stands between this repository and P4-16 (start of paper trading) on a machine in India: `docs/first-run.md`, `python -m bt.jobs.check_files`, `--from` of `python -m bt.jobs.evening`, `BT_DATA_DIR`, `BT_MEMORY_LIMIT`, `scripts/job`. ADR 0066 has the evening job itself, ADR 0068 the schedule.
 
 The way there was rehearsed: a fresh clone in Docker with an empty database, and a made-up NSE and BSE that answer at their real addresses over HTTPS. What came out of it is below.
 
@@ -19,6 +19,14 @@ The way there was rehearsed: a fresh clone in Docker with an empty database, and
 10. **No alarm about the time before the start.** Prometheus runs with the terminal, the notifier only with the schedule. So the first message to the phone was a P1, "The schedule does not run", a minute before all was well. An alarm about a program that starts together with the notifier now waits until the notifier is there.
 11. **TGT says that its limits are against the index.** The text above them has the VaR of the whole book, the table that of its difference to the index (07 s6.1), and both were called VaR.
 
+The rest is about a computer that is used for other work as well, which is where paper trading begins:
+
+12. **A folder that is not there stops the start.** Docker makes a missing folder that a service names as a path, empty and owned by root. After a start without its disk the program would find no history and begin a new one, and the disk could not even be mounted at its place. So the folders of `BT_DATA_DIR` and `BT_BACKUP_DIR` are volumes that point to them: Docker makes nothing, the container does not start and says why. The folders have to be made by hand once.
+13. **Of a large disk 30 GB are enough.** The spec wants a quarter of the disk free. That is right for a small server; on a disk of 600 GB it is an alarm for good. So the disk is low when less than a quarter **and** less than 30 GB are free, and nearly full below a tenth **and** 10 GB (`bt/common/disk.py`, `docker/prometheus/rules.yml`). The advice is no longer `docker system prune`: it would delete the stopped containers of other projects.
+14. **A history leaves that room.** It is the only thing here that can fill a disk in a night. Before each session it looks, stops with a message when the disk is low, and goes on with the same command. The evening always goes on: it takes little, and without it there are no targets.
+15. **When memory runs out, the jobs go first.** They can be started again; the database and what else runs on the computer cannot, or not so easily (`oom_score_adj`). `BT_MEMORY_LIMIT` is the most that they may take. Docker keeps 50 MB of what each container says and no longer all of it.
+16. **A job by hand keeps the computer awake** (`systemd-inhibit` in `scripts/job`), where the system allows it without a password. Hours of history would otherwise end when nobody touches the keyboard for a quarter of an hour. Closing the lid still means sleep: in a bag the computer would get hot.
+
 ## What is left
 
 - **No real file has been read.** That is what `check_files` is for, and it needs a machine in India.
@@ -32,4 +40,4 @@ The way there was rehearsed: a fresh clone in Docker with an empty database, and
 - A second clone with `BT_DATA_DIR` and another owner: files of Docker and of programs outside of it are in one folder and belong to the same user, and the jobs work from both sides.
 - The evening job takes the first three sessions of each year from 2011 to 2022, each in a new database.
 - Schedule, notifier and announcements stopped for nine minutes and started again: no alarm about the time without them. Before the change the first message was "The schedule does not run", also on the very first start.
-- Tests: `tests/integration/test_evening.py` (the look at the files, the patience, the way on after a stop, the message in sum), `tests/unit/test_settings.py`, `tests/unit/test_notifier.py`, `tests/unit/strategies/test_e2.py`, `docker/prometheus/rules_test.yml`, and the way back with a folder and an owner of its own in `tests/integration/test_core_stack.py`. Of 51 deliberate errors 50 are caught. The other one, no commit after each day in `check_files`, only keeps others waiting while it runs.
+- Tests: `tests/integration/test_evening.py` (the look at the files, the patience, the way on after a stop, the message in sum), `tests/unit/test_settings.py`, `tests/unit/test_notifier.py`, `tests/unit/strategies/test_e2.py`, `docker/prometheus/rules_test.yml`, `tests/unit/test_disk.py`, `tests/unit/test_scripts.py`, and the way back with a folder and an owner of its own, at first without its disk, in `tests/integration/test_core_stack.py`. Of 51 deliberate errors 50 are caught. The other one, no commit after each day in `check_files`, only keeps others waiting while it runs.

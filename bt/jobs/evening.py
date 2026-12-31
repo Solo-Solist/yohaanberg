@@ -33,6 +33,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 import psycopg
 
+from bt.common.disk import Room
 from bt.common.errors import BTError, ConfigError
 from bt.common.logging import configure_logging, get_logger
 from bt.common.metrics import git_sha
@@ -154,6 +155,22 @@ def told(taken: Sequence[Taken]) -> Alert | None:
     return Alert(f"evening:{last.session}", severity, title, "\n".join(lines), "evening")
 
 
+def full(settings: Settings, session: dt.date, first: dt.date) -> Alert | None:
+    """The message that a history stops before ``session``, when the disk has little room left. A
+    history must not fill up a disk on which there is other work. An evening takes little, so it
+    goes on, and Prometheus tells (docker/prometheus/rules.yml)."""
+    for folder in (settings.lake_root, settings.raw_root):
+        if (room := Room.of(folder)).low:
+            steps = (
+                f"{room} for {folder}.",
+                "1. Make room, or move the data to another disk (docs/first-run.md).",
+                f"2. python -m bt.jobs.evening --from {first} goes on where it stopped.",
+            )
+            title = f"The history stopped before {session}: the disk is filling up"
+            return Alert(f"evening:{session}", Severity.P2, title, "\n".join(steps), "evening")
+    return None
+
+
 def run(
     conn: Connection,
     client: PoliteClient,
@@ -178,6 +195,10 @@ def run(
     code = pauses = 0
     for session in todo:
         latest = session == todo[-1]
+        if args.first and (message := full(settings, session, args.first)):
+            out(message)
+            code = 1
+            break
         try:
             while True:
                 files = evening.fetch(

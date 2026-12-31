@@ -18,14 +18,22 @@ from fastapi import APIRouter, FastAPI, Response, status
 from prometheus_client import make_asgi_app
 from pydantic import BaseModel
 
+from bt.common.disk import Room
 from bt.common.logging import configure_logging, get_logger
-from bt.common.metrics import DEP_LATENCY, DEP_UP, DISK_FREE, HEARTBEAT, git_sha, set_build_info
+from bt.common.metrics import (
+    DEP_LATENCY,
+    DEP_UP,
+    DISK_FREE,
+    DISK_SHARE,
+    HEARTBEAT,
+    git_sha,
+    set_build_info,
+)
 from bt.common.settings import Settings, get_settings
 from bt.common.timeutil import SystemClock, format_ist
 from bt.jobs.backup import LAST_CHANGE
 from bt.live.schedule import LAST_SIGN
 from bt.terminal.app import create_terminal
-from bt.terminal.views import room
 
 SERVICE = "api"
 REQUIRED_EXTENSIONS = frozenset({"btree_gist", "vector"})
@@ -149,7 +157,9 @@ def create_app(
         every 15 seconds, which keeps the metrics up to date."""
         deps = {name: await _run_check(name, check) for name, check in checks.items()}
         for folder in ("lake", "raw", "anchor"):
-            DISK_FREE.labels(folder=folder).set(room(getattr(settings, f"{folder}_root")))
+            room = Room.of(getattr(settings, f"{folder}_root"))
+            DISK_FREE.labels(folder=folder).set(room.free)
+            DISK_SHARE.labels(folder=folder).set(room.share)
         healthy = all(dep.status == "ok" for dep in deps.values())
         if not healthy:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

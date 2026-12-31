@@ -52,21 +52,22 @@ groups:
           summary: The database is not copied
           description: What was written in the last ten minutes is only on its own disk.
           action: "`docker compose logs wal` says why. What to do: docs/recovery.md."
+      # A share alone would call a large disk full that has room for years (bt/common/disk.py).
       - alert: BtDiskLow
-        expr: min without (folder) (bt_disk_free_ratio) < 0.25 and min without (folder) (bt_disk_free_ratio) >= 0.10
+        expr: min without (folder) (bt_disk_free_bytes < 30e9 and bt_disk_free_ratio < 0.25) unless min without (folder) (bt_disk_free_bytes < 10e9 and bt_disk_free_ratio < 0.10)
         for: 10m
         labels:
           severity: P2
         annotations:
-          summary: "The disk is filling up: {{ $value | humanizePercentage }} free"
-          description: Below 10% this comes again as a P1.
-          action: "`docker system prune` removes what no container uses. If that is not enough, get a larger disk: lake and raw are kept for good."
+          summary: "The disk is filling up: {{ $value | humanize }}B free"
+          description: Below 10 GB and 10% this comes again as a P1.
+          action: "`docker builder prune` and `docker image prune` remove what building left behind. If that is not enough, get a larger disk: lake and raw are kept for good."
       - alert: BtDiskFull
-        expr: min without (folder) (bt_disk_free_ratio) < 0.10
+        expr: min without (folder) (bt_disk_free_bytes < 10e9 and bt_disk_free_ratio < 0.10)
         for: 1m
         labels:
           severity: P1
         annotations:
-          summary: "The disk is nearly full: {{ $value | humanizePercentage }} free"
+          summary: "The disk is nearly full: {{ $value | humanize }}B free"
           description: On a full disk the database stops, and with it every alarm.
-          action: "Make room now: `docker system prune` removes what no container uses. Then get a larger disk: lake and raw are kept for good."
+          action: "Make room now: `docker builder prune` and `docker image prune` remove what building left behind. Then get a larger disk: lake and raw are kept for good."

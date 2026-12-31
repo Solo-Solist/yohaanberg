@@ -36,6 +36,7 @@ COMPOSE_ONLY_VARS: frozenset[str] = frozenset(
         "BT_HTTP_PORT",
         "BT_POSTGRES_PORT",
         "BT_BACKUP_DIR",
+        "BT_MEMORY_LIMIT",
         "BT_USER",
         "BT_RESTORED_PORT",
         "BT_PREFECT_PORT",

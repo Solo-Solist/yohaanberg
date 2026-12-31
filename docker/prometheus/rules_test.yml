@@ -15,7 +15,11 @@ tests:
       # a sign of life every minute
       - {series: 'bt_heartbeat_timestamp_seconds{name="schedule"}', values: 0+15x240}
       - {series: 'bt_heartbeat_timestamp_seconds{name="backup"}', values: 0+15x240}
-      - {series: 'bt_disk_free_ratio{folder="lake"}', values: 0.25x240}
+      # a share that would be little on a small disk, room that would be little on a large one
+      - {series: 'bt_disk_free_bytes{folder="lake"}', values: 30e9x240}
+      - {series: 'bt_disk_free_ratio{folder="lake"}', values: 0.05x240}
+      - {series: 'bt_disk_free_bytes{folder="raw"}', values: 5e9x240}
+      - {series: 'bt_disk_free_ratio{folder="raw"}', values: 0.25x240}
     alert_rule_test:
       - {eval_time: 1h, alertname: BtApiDown}
       - {eval_time: 1h, alertname: BtDependencyDown}
@@ -145,7 +149,9 @@ tests:
   - name: one of the disks fills up
     interval: 1m
     input_series:
+      - {series: 'bt_disk_free_bytes{folder="lake"}', values: 29.9e9x20 9.9e9x20}
       - {series: 'bt_disk_free_ratio{folder="lake"}', values: 0.249x20 0.099x20}
+      - {series: 'bt_disk_free_bytes{folder="raw"}', values: 8e9x40}
       - {series: 'bt_disk_free_ratio{folder="raw"}', values: 0.5x40}
     alert_rule_test:
       - {eval_time: 9m, alertname: BtDiskLow}
@@ -154,9 +160,9 @@ tests:
         exp_alerts:
           - exp_labels: {severity: P2}
             exp_annotations:
-              summary: "The disk is filling up: 24.9% free"
-              description: Below 10% this comes again as a P1.
-              action: "`docker system prune` removes what no container uses. If that is not enough, get a larger disk: lake and raw are kept for good."
+              summary: "The disk is filling up: 29.9GB free"
+              description: Below 10 GB and 10% this comes again as a P1.
+              action: "`docker builder prune` and `docker image prune` remove what building left behind. If that is not enough, get a larger disk: lake and raw are kept for good."
       - {eval_time: 20m, alertname: BtDiskFull}
       - {eval_time: 22m, alertname: BtDiskLow}
       - eval_time: 22m
@@ -164,6 +170,6 @@ tests:
         exp_alerts:
           - exp_labels: {severity: P1}
             exp_annotations:
-              summary: "The disk is nearly full: 9.9% free"
+              summary: "The disk is nearly full: 9.9GB free"
               description: On a full disk the database stops, and with it every alarm.
-              action: "Make room now: `docker system prune` removes what no container uses. Then get a larger disk: lake and raw are kept for good."
+              action: "Make room now: `docker builder prune` and `docker image prune` remove what building left behind. Then get a larger disk: lake and raw are kept for good."

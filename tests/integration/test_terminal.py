@@ -1051,22 +1051,22 @@ def test_the_jobs_of_the_day(own: str) -> None:
 
 
 def test_what_the_machine_needs(own: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    kite, folder = begin(own), tmp_path / "lake" / "not" / "there"
-    free = {tmp_path: 75}
+    kite, folder, raw = begin(own), tmp_path / "lake" / "not" / "there", Path("/raw")
+    free = {tmp_path: 32.0}
 
-    def usage(path: Path) -> Any:
-        return SimpleNamespace(total=100, free=free.get(path, 90))
+    def usage(path: Path) -> Any:  # in the other folders is less, but on a smaller disk
+        total, room = (400, free[path]) if path in free else (40, 28)
+        return SimpleNamespace(total=total * 1e9, free=room * 1e9)
 
     monkeypatch.setattr(shutil, "disk_usage", usage)
 
     def look(name: str, now: dt.datetime = OPEN) -> list[str]:
-        return Terminal(own, kite, now, lake_root=folder).open("/E1/HLTH").row(name)[1:3]
+        folders = {"lake_root": folder, "raw_root": raw, "anchor_root": raw}
+        return Terminal(own, kite, now, **folders).open("/E1/HLTH").row(name)[1:3]
 
-    assert look("Room on the disk") == ["good", f"75% free for {folder}"]
-    free[tmp_path] = 25
-    assert look("Room on the disk")[0] == "good"
-    free[tmp_path] = 24
-    assert look("Room on the disk") == ["look at it", f"24% free for {folder}"]
+    assert look("Room on the disk") == ["good", f"28.0 GB (70%) free for {raw}"]
+    free[tmp_path] = 29.9
+    assert look("Room on the disk") == ["look at it", f"29.9 GB (7%) free for {folder}"]
     # a month before the end of the calendar
     assert look("Calendar", clock(8, day=dt.date(2027, 11, 30))) == ["good", "to Fri 31 Dec 2027"]
     assert look("Calendar", clock(8, day=dt.date(2027, 12, 1)))[0] == "look at it"

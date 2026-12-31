@@ -343,11 +343,19 @@ def test_the_way_back(tmp_path: Path) -> None:
         "BT_POSTGRES_PORT": "0",
     }
     moment = f"{to_ist(before[0]):%Y-%m-%d %H:%M:%S}"
-    folder = {"BT_DATA_DIR": tmp_path / "data", "BT_USER": "1234:1234"}
+    data = tmp_path / "data"
+    folder = {"BT_DATA_DIR": data, "BT_USER": "1234:1234"}
     try:
+        # its disk is not there, and Docker makes no empty folder in its place
+        said = _compose("run", "--rm", "-T", "restore", code=1, **machine, **folder)
+        assert f"{data}/" in said
+        assert "no such file or directory" in said
+        assert not data.exists()
+        for name in ("lake", "raw", "anchors"):
+            (data / name).mkdir(parents=True)
         said = _compose("run", "--rm", "-T", "restore", **machine, **folder)
         assert said.partition("The last change that came back: ")[2][:19] >= moment
-        came = [path.stat() for path in (tmp_path / "data" / "lake" / "a folder").iterdir()]
+        came = [path.stat() for path in (data / "lake" / "a folder").iterdir()]
         assert [(stat.st_uid, stat.st_gid) for stat in came] == [(1234, 1234)] * 2
         _compose("--profile", "restore", "down", "-v", **machine)
         for wrong, why in (

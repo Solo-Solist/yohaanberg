@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -93,14 +94,17 @@ async def test_default_checks_report_unreachable_services_as_exceptions() -> Non
         await redis_check(settings)()
 
 
-def test_metrics_endpoint_exposes_build_and_dependency_metrics(tmp_path: Path) -> None:
+def test_metrics_endpoint_exposes_build_and_dependency_metrics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    room = SimpleNamespace(free=4e9, total=32e9)
+    monkeypatch.setattr(shutil, "disk_usage", lambda folder: {tmp_path: room}[folder])
     folders = {f"{name}_root": tmp_path / name for name in ("lake", "raw", "anchor")}
     client = TestClient(create_app(_settings(**folders), dep_checks={"postgres": _ok}))
     client.get("/api/v1/health/deps")
     text = client.get("/metrics/").text
-    free = dict(re.findall(r'^bt_disk_free_ratio\{folder="(\w+)"\} (\S+)$', text, re.MULTILINE))
-    assert free.keys() == {"lake", "raw", "anchor"}
-    disk = shutil.disk_usage(tmp_path)
-    assert all(abs(float(share) - disk.free / disk.total) < 0.01 for share in free.values())
+    for name, value in (("bytes", "4e+09"), ("ratio", "0.125")):
+        free = re.findall(rf'^bt_disk_free_{name}\{{folder="(\w+)"\}} (\S+)$', text, re.MULTILINE)
+        assert sorted(free) == [("anchor", value), ("lake", value), ("raw", value)]
     assert 'bt_build_info{git_sha="' in text
     assert 'bt_dependency_up{dependency="postgres",service="api"} 1.0' in text

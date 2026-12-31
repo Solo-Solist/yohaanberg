@@ -6,6 +6,7 @@ Nothing here costs money, and nothing here reaches a broker: an order on paper i
 
 - A computer in India, because NSE turns away most addresses abroad. Linux with Docker Compose, git and make, and 8 GB of memory.
 - On trading days it has to be on from 17:45 to 19:30. When it was off, the next morning from 08:10 to 08:55 does as well. All times are IST.
+- It may have other work to do. The settings below keep this program from taking its memory or its disk.
 
 ## 1. The program
 
@@ -19,15 +20,20 @@ In `.env`:
 
 | Setting | What it is |
 |---|---|
-| `BT_DATA_DIR=/path/to/data` | Where prices and the files of the exchanges go |
+| `BT_DATA_DIR=/path/to/data` | Where prices and the files of the exchanges go: the folder with the three from above |
 | `BT_USER=1000:1000` | Who owns them: what `echo $(id -u):$(id -g)` says |
-| `BT_BACKUP_DIR=/another/disk/copies` | Where the copies of everything go. Without another disk leave it out, HLTH then says so |
+| `BT_BACKUP_DIR=/another/disk/copies` | Where the copies of everything go. Without another disk leave it out: they are beside the originals then and take as much room again, and HLTH says so |
+| `BT_MEMORY_LIMIT=4g` | The most memory that the jobs may take, if the computer has other work. An evening needs 1.5 to 2.5 GB |
+
+The disks of these folders have to be there whenever the computer starts, so not one that has to be opened by hand first. When a folder is not there, nothing starts that needs it.
 
 ```bash
 make build
 docker compose --profile core up -d --wait
 docker compose exec api python -m bt.jobs.login
 ```
+
+With `--scale grafana=0` in the second line it takes 270 MB less. Nothing here needs Grafana; it draws what the monitoring measures.
 
 The last line shows a picture for an authenticator app. The terminal at http://127.0.0.1:8080 asks for its six digits. "A new book" there is for an account at the broker, so there is nothing to fill in now.
 
@@ -63,10 +69,10 @@ nohup ./scripts/job evening --from 2017-01-02 >> history.log 2>&1 &
 tail -f history.log
 ```
 
-One line for each session. The computer must not go to sleep.
+One line for each session. As long as a job runs that was started like this, the computer does not go to sleep by itself. Closing its lid still sends it to sleep; the job goes on afterwards.
 
 - NSE does not answer: it waits, for up to two hours, and goes on by itself.
-- It stops with a message: the message says what to do, and with which command it goes on.
+- It stops with a message: the message says what to do, and with which command it goes on. One reason is a disk of which less than a quarter and less than 30 GB are free.
 - Anything else has stopped it: the same line again. It goes on where it was.
 
 At the end a message says "the data is in", with what was missing or odd on how many of the days. Then:
@@ -95,3 +101,4 @@ docker compose --profile core --profile live up -d --wait
 
 - A new version: `git pull && make build`, then the line above.
 - To stop it: `docker compose --profile core --profile live stop`. Nothing is lost.
+- The data to another disk: `docker compose --profile core --profile live down`, move the three folders, change `BT_DATA_DIR`, start it again. Docker asks whether to make the volumes new and says that data will be lost. Yes: only the old place is forgotten, the files are in the folders. (No, if there was no `BT_DATA_DIR` before. Then they are in the volumes.)

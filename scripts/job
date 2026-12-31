@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # A job by hand, in Docker: `./scripts/job signals` for `python -m bt.jobs.signals`.
+# A computer that goes to sleep when nobody uses it stays awake until the job is done.
 set -o pipefail
 cd "$(dirname "$0")/.."
-docker compose --progress quiet --profile core run --rm --no-deps schedule \
+awake=(systemd-inhibit --what=idle:sleep --who=BharatTerminal "--why=$1")
+"${awake[@]}" true 2> /dev/null || awake=()
+"${awake[@]}" docker compose --progress quiet --profile core run --rm --no-deps schedule \
   python -m "bt.jobs.$1" "${@:2}" | sed -u 's/\\n/\n/g'  # a message has several lines
