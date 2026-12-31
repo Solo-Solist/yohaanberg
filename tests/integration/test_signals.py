@@ -331,6 +331,7 @@ def test_a_week_of_evenings(desk: Desk, capsys: pytest.CaptureFixture[str]) -> N
     for book in ("E2", "E2-paper-1"):
         page = terminal.open(f"/{book}/TGT")
         assert "The plan of the week, made Fri 25 Dec 10:00 for a value of" in page.text
+        assert "is that of the difference between the book and the index" in page.text
         report = plan(desk, book, NEXT_MON)[3]
         lines = {row[0]: row for row in page.rows if len(row) == 8 and row[0][1:].isdigit()}
         assert lines.keys() == {position.symbol for position in report.positions}

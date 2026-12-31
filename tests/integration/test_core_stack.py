@@ -343,9 +343,12 @@ def test_the_way_back(tmp_path: Path) -> None:
         "BT_POSTGRES_PORT": "0",
     }
     moment = f"{to_ist(before[0]):%Y-%m-%d %H:%M:%S}"
+    folder = {"BT_DATA_DIR": tmp_path / "data", "BT_USER": "1234:1234"}
     try:
-        said = _compose("run", "--rm", "-T", "restore", **machine)
+        said = _compose("run", "--rm", "-T", "restore", **machine, **folder)
         assert said.partition("The last change that came back: ")[2][:19] >= moment
+        came = [path.stat() for path in (tmp_path / "data" / "lake" / "a folder").iterdir()]
+        assert [(stat.st_uid, stat.st_gid) for stat in came] == [(1234, 1234)] * 2
         _compose("--profile", "restore", "down", "-v", **machine)
         for wrong, why in (
             ("yesterday", "the time has to look like this"),

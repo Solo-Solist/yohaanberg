@@ -10,6 +10,8 @@ What is copied, all of it by the services `wal` and `backup` (`docker/backup/bac
 
 Not copied: the program (it is on GitHub), `.env`, the secrets, the history of Prometheus and Grafana, and the files of MLflow.
 
+When `BT_DATA_DIR` is set, the lake, the raw files and the heads of the logs are the folders `lake`, `raw` and `anchors` in it and not volumes. Wherever `docker volume rm` below names these three, move the folders away instead and make them new and empty.
+
 **Get this ready before you need it:**
 
 - `BT_BACKUP_DIR` in `.env`: a folder on another disk, better on another machine. Without it the copies are on the disk of the database and are lost with it; HLTH says so. The folder is not encrypted, so the disk should be.
@@ -22,7 +24,7 @@ Not copied: the program (it is on GitHub), `.env`, the secrets, the history of P
 3. **Before anything else is started:**
 
    ```bash
-   docker compose build
+   make build
    docker compose run --rm restore
    ```
 

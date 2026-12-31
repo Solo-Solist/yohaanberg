@@ -45,6 +45,7 @@ class IndicesConfig(ConfigModel):
     default_announcement_time_ist: dt.time
     replication_tolerance_bps: Annotated[float, Field(gt=0)]
     names: dict[str, tuple[str, ...]]
+    needed: tuple[str, ...]
 
     @model_validator(mode="after")
     def _one_code_per_name(self) -> Self:
@@ -52,6 +53,8 @@ class IndicesConfig(ConfigModel):
         twice = {name for name in names if names.count(name) > 1}
         if twice:
             raise ValueError(f"names of two indices: {sorted(twice)}")
+        if unnamed := set(self.needed) - self.names.keys():
+            raise ValueError(f"needed, but without a name: {sorted(unnamed)}")
         return self
 
     def code_of(self, name: str) -> str | None:

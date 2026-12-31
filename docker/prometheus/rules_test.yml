@@ -116,6 +116,15 @@ tests:
           - exp_labels: {severity: P1, name: schedule}
             exp_annotations: *silent
 
+  - name: after an hour both of them are started, for the first time or again
+    interval: 1m
+    input_series:
+      - {series: 'up{job="notifier"}', values: 0x59 1x20}
+      - {series: 'bt_heartbeat_timestamp_seconds{name="schedule"}', values: 0x60 3660+60x20}
+    alert_rule_test:
+      - {eval_time: 59m, alertname: BtScheduleSilent}
+      - {eval_time: 62m, alertname: BtScheduleSilent}
+
   - name: from the tenth minute on nobody copies the database
     interval: 1m
     input_series:

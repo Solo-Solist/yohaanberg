@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import queue
 import threading
 from collections.abc import Iterator
@@ -247,6 +248,7 @@ def outside() -> Iterator[tuple[str, queue.Queue[str]]]:
 def test_a_sign_of_life(
     outside: tuple[str, queue.Queue[str]], capsys: pytest.CaptureFixture[str]
 ) -> None:
+    logging.getLogger("httpx2").setLevel(logging.NOTSET)  # as in a program that has just started
     configure_logging(level="INFO", json=True)
     address, asked = outside
     settings = Settings(_env_file=None, env="test")  # type: ignore[call-arg]

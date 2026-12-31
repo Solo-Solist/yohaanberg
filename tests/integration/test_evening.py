@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import datetime as dt
 import shutil
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal as D
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -25,13 +26,19 @@ from bt.data.master.security_master import SecurityMaster
 from bt.data.parsers.common import read_csv_payload
 from bt.data.quality.store import RevisionLog
 from bt.data.store.release import LakeReader, latest_release, list_releases
-from bt.jobs import corporate_actions, evening
+from bt.jobs import check_files, corporate_actions, evening
 from bt.live.notifier import Alert, Severity
 from tests.conftest import CONFIG_DIR
 from tests.integration.test_core_stack import _dsn
 from tests.integration.test_signal_log import new_database
 from tests.unit.corpactions.ca_fixtures import nse_record
-from tests.unit.data.bhavcopy_fixtures import Truth, delivered_qty, make_isin, zipped
+from tests.unit.data.bhavcopy_fixtures import (
+    Truth,
+    delivered_qty,
+    make_isin,
+    udiff_csv,
+    zipped,
+)
 from tests.unit.data.exchange_fixtures import LEVELS, Exchange, isin, trade
 from tests.unit.data.fo_fixtures import future, option
 from tests.unit.data.nse_fixtures import Share, members_csv
@@ -69,6 +76,12 @@ class Desk:
     settings: Settings
     nse: Exchange = field(default_factory=Exchange)
     sent: list[Alert] = field(default_factory=list)
+    pauses: list[float] = field(default_factory=list)
+    meanwhile: dict[int, Callable[[], object]] = field(default_factory=dict)  # by their number
+
+    def pause(self, seconds: float) -> None:
+        self.pauses.append(seconds)
+        self.meanwhile.pop(len(self.pauses), lambda: None)()
 
     def run(self, day: dt.date, *argv: str, at: str = "20:45") -> int:
         now = dt.datetime.combine(day, dt.time.fromisoformat(at), IST)
@@ -78,6 +91,7 @@ class Desk:
             lambda alert, _: self.sent.append(alert),
             FixedClock(now),
             self.nse.client,
+            self.pause,
         )
 
     def publish(
@@ -148,6 +162,11 @@ def desk(dsn: str, tmp_path: Path) -> Desk:
     )
 
 
+def without(index: str) -> dict[str, float]:
+    """NSE's file of the indices without one of them."""
+    return {name: level for name, level in LEVELS.items() if name != index}
+
+
 def market(day: dt.date, but: Mapping[str, Truth | None] | None = None) -> list[Truth]:
     """Ten shares; each closes at 100 on the Monday and one rupee higher every day."""
     price = 100 + (day - MON).days
@@ -162,6 +181,137 @@ def started(desk: Desk) -> Desk:
     desk.publish(MON, TUE)
     assert desk.run(MON, "--from", str(MON)) == 0
     return desk
+
+
+# ---------------------------------------------------------------- before the very first one
+
+
+@pytest.fixture
+def look(desk: Desk, capsys: pytest.CaptureFixture[str]) -> Callable[..., tuple[int, list[str]]]:
+    """The check of the files on the evening of a day: its exit status and its lines."""
+
+    def run(day: dt.date, *argv: str) -> tuple[int, list[str]]:
+        now = FixedClock(dt.datetime.combine(day, dt.time(20, 45), IST))
+        capsys.readouterr()
+        code = check_files.main(argv, desk.settings, now, desk.nse.client)
+        return code, capsys.readouterr().out.splitlines()
+
+    return run
+
+
+def test_the_files_are_looked_at_before_the_history_is_filled(
+    desk: Desk, look: Callable[..., tuple[int, list[str]]]
+) -> None:
+    """And they are fetched only once."""
+    desk.publish(TUE, WED, banned=["SHARED"])
+    assert look(TUE) == (0, [
+        "2026-06-02  11 files",
+        "",
+        "Lines that were read      days    fewest      most",
+        "NSE_CM_UDIFF                 1        10        10",
+        "NSE_INDEX_CLOSE              1         4         4",
+        "NSE_SEC_BHAVDATA             1        10        10",
+        "NSE_FO_UDIFF                 1         3         3",
+        "NSE_PR_BUNDLE                1        10        10",
+        "NSE_PR_BUNDLE band hits      1         1         1",
+        "NSE_PRICE_BANDS              1        10        10",
+        "NSE_SURVEILLANCE             1        10        10",
+        "NSE_FO_BAN                   1         1         1",
+        "NSE_CA_API                   1         0         0",
+        "NSE_MEMBERS_500              1         8         8",
+        "NSE_MEMBERS_ALL              1         8         8",
+        "INDIAVIX                     1         1         1",
+        "NIFTY50                      1         1         1",
+        "NIFTY500                     1         1         1",
+        "",
+        "All is as it was expected.",
+    ])  # fmt: skip
+    desk.nse.asked.clear()
+    assert desk.run(TUE, "--from", str(TUE)) == 0
+    assert desk.nse.asked == ["/", "/api/corporates-corporateActions"]
+    # Monday's files are not there, and three of Wednesday's are not as they should be
+    desk.publish(WED, THU)
+    bad = udiff_csv(WED, market(WED)).replace("102.00", "many", 1)
+    desk.nse.put("NSE_CM_UDIFF", WED, zipped("cm.csv", bad))
+    desk.nse.put("NSE_INDEX_CLOSE", WED, "Index;Close")
+    desk.nse.drop("NSE_PR_BUNDLE", WED)
+    code, said = look(WED, "--from", str(MON))
+    assert code == 1
+    assert [line[:58] for line in said if line.startswith(("20", "  "))] == [
+        "2026-06-01  0 files",
+        "  NSE_CM_UDIFF: no file for 2026-06-01",
+        "2026-06-02  9 files",
+        "2026-06-03  10 files",
+        "  NSE_PR_BUNDLE: no file for 2026-06-03",
+        "  NSE_INDEX_CLOSE: cannot be read: missing columns ['Index",
+        "  NSE_CM_UDIFF: 1 of 10 lines cannot be read, the first: B",
+    ]
+    assert "NSE_CM_UDIFF                 2         9        10" in said
+    assert said[-2:] == [
+        "NSE_CM_UDIFF: not until 2026-06-01, but on 2026-06-02. There is no session without it.",
+        "4 problems",
+    ]
+    # as many as were asked for, with the first and the last of the time
+    _, said = look(WED, "--from", "2026-05-04", "--number", "3")
+    days = [line.split()[0] for line in said if line.startswith("20")]
+    assert days == ["2026-05-04", "2026-05-19", "2026-06-03"]
+    with pytest.raises(SystemExit):
+        look(WED, "--from", str(THU))
+
+
+def test_the_history_does_without_a_file_that_begins_later(
+    desk: Desk, look: Callable[..., tuple[int, list[str]]]
+) -> None:
+    desk.publish(MON, TUE, levels=without("India VIX"))
+    desk.publish(TUE, WED)
+    desk.nse.drop("NSE_SEC_BHAVDATA", MON)
+    desk.nse.put("NSE_PR_BUNDLE", MON, zipped("other.csv", ""))
+    code, said = look(TUE, "--from", str(MON))
+    assert code == 0
+    when = "not until 2026-06-01, but on 2026-06-02. The history goes without it."
+    assert said[-6:] == [
+        "",
+        f"NSE_SEC_BHAVDATA: {when}",
+        f"NSE_PR_BUNDLE: {when}",
+        f"NSE_PR_BUNDLE band hits: {when}",
+        f"INDIAVIX: {when}",
+        "All else is as it was expected.",
+    ]
+    desk.nse.status = {"/": 503}  # now nobody knows whether there is a file
+    code, said = look(TUE, "--from", str(MON))
+    assert (code, said[-1]) == (1, "3 problems")  # deliveries, and twice the corporate actions
+
+
+def test_a_file_that_never_comes_and_a_bad_line_on_the_first_day_are_problems(
+    desk: Desk, look: Callable[..., tuple[int, list[str]]]
+) -> None:
+    for day, following in ((MON, TUE), (TUE, WED)):
+        desk.publish(day, following)
+        desk.nse.drop("NSE_FO_UDIFF", day)
+    delivered = desk.nse.drop("NSE_SEC_BHAVDATA", MON)
+    desk.nse.put("NSE_SEC_BHAVDATA", MON, delivered.replace(b", 1000, ", b", many, ", 1))
+    code, said = look(TUE, "--from", str(MON))
+    assert (code, said[-2:]) == (1, ["", "3 problems"])
+
+
+def test_an_index_by_another_name_is_a_problem(
+    desk: Desk, look: Callable[..., tuple[int, list[str]]]
+) -> None:
+    desk.publish(MON, TUE, levels={"Nifty 50": 24000.0, "India Vix Index": 14.5})
+    desk.publish(TUE, WED, levels=without("India VIX"))
+    code, said = look(TUE, "--from", str(MON))
+    assert code == 1
+    why = "not in NSE_INDEX_CLOSE by a name of config/indices.yaml"
+    assert [line for line in said if line.startswith("  ")] == [
+        f"  INDIAVIX: {why}",
+        f"  NIFTY500: {why}",
+        f"  INDIAVIX: {why}",
+    ]
+    assert "NIFTY50                      2         1         1" in said
+    assert said[-2:] == [
+        "NIFTY500: not until 2026-06-01, but on 2026-06-02. There is no session without it.",
+        "3 problems",
+    ]
 
 
 # ------------------------------------------------------------------------ a normal evening
@@ -652,10 +802,21 @@ def test_lines_that_cannot_be_read_are_reported(started: Desk) -> None:
 
 
 def test_an_index_without_a_level_stops_the_evening(started: Desk) -> None:
-    started.publish(TUE, WED, levels={k: v for k, v in LEVELS.items() if k != "Nifty 50"})
+    started.publish(TUE, WED, levels=without("Nifty 50"))
     assert started.run(TUE) == 1
-    assert "Q23 indices without a level, 1 of 3 (index_eod)" in started.last.body
+    assert "Q23 indices without a level, 1 of 3 (index_eod): NIFTY50" in started.last.body
     assert "  index_code NIFTY50" in started.last.body
+
+
+@pytest.mark.parametrize("levels", [{}, {"India VIX": 0.0}])
+def test_an_evening_goes_without_an_index_that_it_can_spare(
+    started: Desk, levels: dict[str, float]
+) -> None:
+    started.publish(TUE, WED, levels=without("India VIX") | levels)
+    assert started.run(TUE) == 0
+    assert "Q23 indices without a level, 1 of 3 (index_eod): INDIAVIX" in started.last.body
+    codes = [(row["trade_date"], row["index_code"]) for row in started.rows("index_eod")]
+    assert [code for day, code in codes if day == TUE] == ["NIFTY50", "NIFTY500"]
 
 
 def test_no_answer_about_corporate_actions(started: Desk) -> None:
@@ -1010,6 +1171,74 @@ def test_an_unexpected_error_keeps_nothing_but_the_files(
     assert not [path for path in started.nse.asked if "BhavCopy" in path]
 
 
+def test_the_history_waits_for_an_exchange_that_does_not_answer(
+    desk: Desk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nobody starts that run again, and a session that was taken without a file stays so."""
+    for day, following in ((MON, TUE), (TUE, WED)):
+        desk.publish(day, following)
+    delivery, actions = desk.nse.sources.url_for("NSE_SEC_BHAVDATA", MON)[1], "/api/"
+    desk.nse.status = {delivery: 503, actions: 503}
+    desk.meanwhile = {2: lambda: desk.nse.status.pop(delivery), 3: desk.nse.status.clear}
+    assert desk.run(TUE, "--from", str(MON)) == 0
+    assert desk.pauses == [600] * 3
+    assert "2026-06-01: no answer for NSE_SEC_BHAVDATA, NSE_CA_API\n" in capsys.readouterr().out
+    assert "Without" not in desk.last.body
+    assert all(row["deliv_qty"] for row in desk.rows("eq_eod"))
+    # In the evening the schedule comes back by itself
+    desk.publish(WED, THU)
+    desk.nse.status = {desk.nse.sources.url_for("NSE_SEC_BHAVDATA", WED)[1]: 503}
+    assert desk.run(WED, at="18:05") == evening.WAIT
+    assert len(desk.pauses) == 3
+
+
+def test_the_history_waits_two_hours_at_most(desk: Desk) -> None:
+    for day, following in ((MON, TUE), (TUE, WED), (WED, THU)):
+        desk.publish(day, following)
+    desk.nse.status = {"/api/": 503}  # for good
+    desk.nse.status[desk.nse.sources.url_for("NSE_CM_UDIFF", WED)[1]] = 503
+    assert desk.run(WED, "--from", str(MON), at="23:30") == 1
+    assert len(desk.pauses) == 12
+    stopped, taken = desk.sent
+    assert (stopped.title, taken.title) == (
+        "2026-06-03: the data is not in",
+        "2026-06-02: the data is in, with gaps (2 sessions from 2026-06-01)",
+    )
+    assert "2026-06-01: Without NSE_CA_API: " in taken.body
+    # The same command goes on with the rest, whatever the reason for the stop was
+    desk.nse.status.clear()
+    assert desk.run(WED, "--from", str(MON)) == 0
+    assert list(desk.closes("SHAREA")) == [MON, TUE, WED]
+
+
+def test_a_long_history_is_told_in_sum(desk: Desk) -> None:
+    days = [MON + dt.timedelta(days=n) for n in (0, 1, 2, 3, 4, 7, 8)]
+    for n, (day, following) in enumerate(pairwise(days)):
+        desk.publish(day, following, [trade(name, str(100 + n), str(99 + n)) for name in NAMES])
+    for day in [*days[:3], days[-2]]:
+        desk.nse.drop("NSE_SEC_BHAVDATA", day)
+    levels = desk.nse.drop("NSE_INDEX_CLOSE", TUE).decode()
+    desk.nse.put("NSE_INDEX_CLOSE", TUE, levels + "Nifty Odd,02-06-2026,x,x,x,x,x,x,x,x,x,x,x\n")
+    assert desk.run(days[-2], "--from", str(MON)) == 0
+    assert desk.last.title == f"{days[-2]}: the data is in, with gaps (6 sessions from {MON})"
+    assert desk.last.body.splitlines()[1:] == [
+        f"Without NSE_SEC_BHAVDATA: no file for {days[-2]}",
+        f"Q25 lines that cannot be read: 1 of the sessions before, the last {TUE}",
+        f"Without NSE_SEC_BHAVDATA: 3 of the sessions before, the last {WED}",
+    ]
+
+
+def test_the_very_first_session_is_tried_again_as_the_message_says(desk: Desk) -> None:
+    twice = replace(market(MON)[1], isin=isin("SHAREA"))
+    desk.publish(MON, TUE, market(MON, {"SHAREB": twice}))
+    assert desk.run(MON, "--from", str(MON)) == 1
+    [_, command] = desk.last.body.split("2. ")
+    assert command.startswith(f"python -m bt.jobs.evening --from {MON} --again downloads the files")
+    desk.publish(MON, TUE)  # the exchange has corrected it
+    assert desk.run(MON, "--from", str(MON), "--again") == 0
+    assert len(desk.closes("SHAREB")) == 1
+
+
 def test_only_one_run_at_a_time(started: Desk, capsys: pytest.CaptureFixture[str]) -> None:
     started.publish(TUE, WED)
     with psycopg.connect(str(started.settings.postgres_dsn)) as other:
@@ -1023,9 +1252,13 @@ def test_the_first_session_is_named_once_and_a_check_needs_a_reason(desk: Desk) 
     with pytest.raises(ConfigError, match="--from"):
         desk.run(MON)
     desk.publish(MON, TUE)
+    desk.publish(TUE, WED)
     assert desk.run(MON, "--from", "2026-05-30") == 0  # a Saturday: the Monday after
-    with pytest.raises(ConfigError, match="very first time"):
-        desk.run(TUE, "--from", str(MON))
+    for other in ("2026-05-29", str(TUE)):  # the Friday before
+        with pytest.raises(ConfigError, match="the history begins with 2026-06-01"):
+            desk.run(TUE, "--from", other)
+    assert desk.run(TUE, "--from", "2026-05-30") == 0  # the same command again
+    assert list(desk.closes("SHAREA")) == [MON, TUE]
     for argv in (["--accept", "Q22"], ["--because", "x"], ["--accept", "Q22", "--because", " "]):
         with pytest.raises(SystemExit):
             desk.run(TUE, *argv)

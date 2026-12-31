@@ -10,6 +10,7 @@
 # Secrets are files under BT_SECRETS_DIR, mounted at /run/secrets/<name>. On the ops host
 # that directory is tmpfs filled by scripts/secrets-decrypt.sh; locally `make dev-secrets`.
 # Nothing binds to a public interface: ports publish on BT_BIND_ADDR (default loopback).
+# Prices, raw files and heads of the logs are in volumes, or in the folder BT_DATA_DIR.
 name: bharatterminal
 
 x-hardening: &hardening
@@ -25,6 +26,8 @@ x-app: &app
     dockerfile: docker/Dockerfile
     args:
       GIT_SHA: ${BT_GIT_SHA:-unknown}
+  # Who owns what the programs write. The number is that of the image's own user.
+  user: "${BT_USER:-10001:10001}"
   read_only: true
   tmpfs: [/tmp]
   environment: &app-env
@@ -35,6 +38,7 @@ x-app: &app
     BT_LAKE_ROOT: /data/lake
     BT_RAW_ROOT: /data/raw
     BT_ANCHOR_ROOT: /data/anchors
+    USER: ${USER:-bt}  # who decided it, in bt.jobs.corporate_actions
 
 x-postgres: &postgres
   <<: *hardening
@@ -99,9 +103,9 @@ services:
     volumes:
       - ${BT_BACKUP_DIR:-backup}:/backup
       - restored:/var/lib/postgresql/data
-      - lake:/data/lake:ro
-      - raw:/data/raw:ro
-      - anchors:/data/anchors:ro
+      - ${BT_DATA_DIR:+$BT_DATA_DIR/}lake:/data/lake:ro
+      - ${BT_DATA_DIR:+$BT_DATA_DIR/}raw:/data/raw:ro
+      - ${BT_DATA_DIR:+$BT_DATA_DIR/}anchors:/data/anchors:ro
       - ./docker/backup/backup.sh:/backup.sh:ro
       - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_RESTORED_PORT:-5433}:5432"]
@@ -121,12 +125,14 @@ services:
     profiles: [restore]
     restart: "no"
     entrypoint: ["bash", "/backup.sh", "restore"]
+    environment:
+      OWNER: "${BT_USER:-10001:10001}"
     volumes:
       - ${BT_BACKUP_DIR:-backup}:/backup
       - pgdata:/var/lib/postgresql/data
-      - lake:/data/lake
-      - raw:/data/raw
-      - anchors:/data/anchors
+      - ${BT_DATA_DIR:+$BT_DATA_DIR/}lake:/data/lake
+      - ${BT_DATA_DIR:+$BT_DATA_DIR/}raw:/data/raw
+      - ${BT_DATA_DIR:+$BT_DATA_DIR/}anchors:/data/anchors
       - ./docker/backup/backup.sh:/backup.sh:ro
     shm_size: 256m
 
@@ -166,7 +172,7 @@ services:
       BT_ALIVE_URL: ${BT_ALIVE_URL:-}
       BT_PROMETHEUS_URL: http://prometheus:9090
     secrets: [bt_postgres_dsn, bt_telegram_bot_token, bt_login_key]
-    volumes: ["anchors:/data/anchors:ro"]  # the page HLTH says when the last heads were stored
+    volumes: ["${BT_DATA_DIR:+$BT_DATA_DIR/}anchors:/data/anchors:ro"]  # the page HLTH says when the last heads were stored
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -403,7 +409,10 @@ services:
       BT_ALIVE_URL: ${BT_ALIVE_URL:-}
       BT_PROMETHEUS_URL: http://prometheus:9090
     secrets: [bt_postgres_dsn, bt_telegram_bot_token]
-    volumes: ["lake:/data/lake", "raw:/data/raw", "anchors:/data/anchors"]
+    volumes:
+      - ${BT_DATA_DIR:+$BT_DATA_DIR/}lake:/data/lake
+      - ${BT_DATA_DIR:+$BT_DATA_DIR/}raw:/data/raw
+      - ${BT_DATA_DIR:+$BT_DATA_DIR/}anchors:/data/anchors
     depends_on:
       migrate: {condition: service_completed_successfully}
 

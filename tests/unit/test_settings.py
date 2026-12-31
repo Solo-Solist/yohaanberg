@@ -4,12 +4,14 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from bt.common.settings import COMPOSE_ONLY_VARS, Settings
 from tests.conftest import REPO
 
 ENV_EXAMPLE = REPO / ".env.example"
+COMPOSE = REPO / "docker-compose.yml"
 
 
 def _example_keys(*, include_commented: bool) -> set[str]:
@@ -43,7 +45,24 @@ def test_the_copy_of_the_night_is_looked_for_where_docker_publishes_it() -> None
     settings = Settings(_env_file=None, _secrets_dir=None)  # type: ignore[call-arg]
     host, _, port = settings.backup_host.rpartition(":")
     assert host == "127.0.0.1"
-    assert f"${{BT_RESTORED_PORT:-{port}}}:5432" in (REPO / "docker-compose.yml").read_text()
+    assert f"${{BT_RESTORED_PORT:-{port}}}:5432" in COMPOSE.read_text()
+
+
+def test_docker_and_the_programs_outside_of_it_use_the_same_folder() -> None:
+    settings = Settings(_env_file=None, _secrets_dir=None, data_dir="/srv/bt")  # type: ignore[call-arg, arg-type]
+    folders = {
+        "lake": settings.lake_root,
+        "raw": settings.raw_root,
+        "anchors": settings.anchor_root,
+    }
+    assert folders == {name: Path("/srv/bt") / name for name in folders}
+    mounts = {
+        mount.removesuffix(":ro")
+        for service in yaml.safe_load(COMPOSE.read_text())["services"].values()
+        for mount in service.get("volumes", ())
+        if ":/data/" in mount
+    }
+    assert mounts == {f"${{BT_DATA_DIR:+$BT_DATA_DIR/}}{name}:/data/{name}" for name in folders}
 
 
 def test_the_address_of_the_sign_of_life() -> None:
@@ -67,7 +86,7 @@ def test_every_env_example_key_is_a_setting_or_a_compose_variable() -> None:
 
 
 def test_compose_variables_are_all_listed_in_env_example_and_allow_list() -> None:
-    compose = set(re.findall(r"\$\{(BT_[A-Z0-9_]+)", (REPO / "docker-compose.yml").read_text()))
+    compose = set(re.findall(r"\$\{(BT_[A-Z0-9_]+)", COMPOSE.read_text()))
     assert compose - _field_vars() <= COMPOSE_ONLY_VARS
     assert compose <= _example_keys(include_commented=True)
 
@@ -83,7 +102,8 @@ def test_environment_overrides_dotenv_and_secrets_stay_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = tmp_path / ".env"
-    env.write_text("BT_ENV=dev\nBT_TELEGRAM_BOT_TOKEN=from-dotenv\nBT_SECRETS_DIR=/x\n")
+    lines = "BT_ENV=dev", "BT_TELEGRAM_BOT_TOKEN=from-dotenv", "BT_SECRETS_DIR=/x"
+    env.write_text("\n".join([*lines, "COMPOSE_PROFILES=core"]))
     monkeypatch.setenv("BT_ENV", "paper")
     settings = Settings(_env_file=env)  # type: ignore[call-arg]
     assert settings.env == "paper"

@@ -293,8 +293,9 @@ def test_it_looks_back_only_so_far(market: Market, monkeypatch: pytest.MonkeyPat
 def test_no_signal(
     market: Market, panels: Panels, outlook: e2.Outlook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with pytest.raises(e2.NoSignal, match="no share can be scored"):
-        e2.prepare(market.view(500), CONFIG)
+    for row in (1, 10, 100, 500):  # the first evenings of a new database
+        with pytest.raises(e2.NoSignal, match="no share can be scored"):
+            e2.prepare(market.view(row), CONFIG)
     monkeypatch.setattr(e2, "read_panels", lambda *_: panels)
     monkeypatch.setattr(e2, "work_out", lambda *_: outlook.signals)
     history = CONFIG.model.history.model_copy(update={"min_sessions": 2 * ROWS})

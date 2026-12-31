@@ -32,8 +32,10 @@ groups:
           summary: Telegram delivery is failing
           description: The notifier could not deliver at least one alert in the last 10 minutes.
           action: Check the bot token, chat id and outbound network on the ops host.
+      # The notifier starts together with the schedule. What it was not there to pass on would
+      # be its first message, when both run again.
       - alert: BtScheduleSilent
-        expr: time() - bt_heartbeat_timestamp_seconds{name="schedule"} > 300
+        expr: time() - bt_heartbeat_timestamp_seconds{name="schedule"} > 300 unless on() up{job="notifier"} == 0
         for: 2m
         labels:
           severity: P1

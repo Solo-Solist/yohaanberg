@@ -162,17 +162,17 @@ def test_a_failed_check_is_shown_with_its_rows() -> None:
         result("Q01", "eq_eod", FRI, Level.BLOCK, rows, 2000),
         result("Q23", "index_eod", FRI, Level.BLOCK, [{"index_code": "NIFTY50"}], 3),
     ]
-    text = what_to_do(FRI, DqBlocked(failed), again=False).splitlines()
+    text = what_to_do(FRI, DqBlocked(failed), again=False, first=None).splitlines()
     assert text[:7] == [
         "Q01 prices that contradict each other, 4 of 2,000 (eq_eod): S0, S1, S2, S3",
         "  symbol S0, high 1",
         "  symbol S1, high 1",
         "  symbol S2, high 1",
-        "Q23 indices without a level, 1 of 3 (index_eod)",
+        "Q23 indices without a level, 1 of 3 (index_eod): NIFTY50",
         "  index_code NIFTY50",
         "There are no new signals and tickets until this session is in.",
     ]
-    second = what_to_do(FRI, DqBlocked(failed), again=True).splitlines()
+    second = what_to_do(FRI, DqBlocked(failed), again=True, first=None).splitlines()
     assert second[6] == "What is there of this session stays as it is."
     assert second[:6] + second[7:] == text[:6] + text[7:]
     assert text[-1].startswith("3. ")

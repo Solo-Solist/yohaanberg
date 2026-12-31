@@ -400,6 +400,7 @@ def test_targets_against_what_is_held(shared: str) -> None:
         "Data release-00000007:abc, program aaaaaaaaaaaa, version 1 of E2.",
     ):
         assert text in page.text
+    assert "difference between the book and the index" not in page.text  # of no index
     html = desk.client.get("/AIMS/TGT").text
     assert '<span class="loss">\N{MINUS SIGN}1.20%</span>' in html
     assert '<span class="">0.00%</span>' in html  # neither a gain nor a loss

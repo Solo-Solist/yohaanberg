@@ -50,6 +50,7 @@ from bt.data.parsers.common import QuarantinedRow
 from bt.data.parsers.corporate_actions import parse_nse_corporate_actions
 from bt.data.parsers.fo_bhavcopy import FoFormat, parse_fo_bhavcopy, route_fo_format
 from bt.data.parsers.nse_daily import (
+    IndexRow,
     SizeRow,
     parse_band_hits,
     parse_fo_ban,
@@ -132,6 +133,10 @@ class Rules:
         """A file without a time of its own counts as public from then on."""
         return self.portal.eod_known_at["NSE"]
 
+    def needed(self, session: dt.date) -> tuple[str, str]:
+        """Without these two files there is no session."""
+        return self.formats(session)[0].value, LEVELS
+
     def formats(self, session: dt.date) -> tuple[CmFormat, FoFormat]:
         switch = self.sources.routing
         return (
@@ -145,10 +150,19 @@ class Rules:
         return start, start + dt.timedelta(days=self.sources.feeds[ACTIONS].max_window_days - 1)
 
 
+def by_index(rows: Iterable[IndexRow], indices: IndicesConfig) -> dict[str, IndexRow]:
+    """The levels that are read every day, by the code of the index."""
+    return {code: row for row in rows if row.close and (code := indices.code_of(row.name))}
+
+
 def last_session(release: Release | None) -> dt.date | None:
     """The last session that a release holds."""
     files = release.dataset(EQ_EOD.name) if release else ()
     return max((file.max_date for file in files if file.max_date), default=None)
+
+
+def first_session(release: Release) -> dt.date:
+    return min(file.min_date for file in release.dataset(EQ_EOD.name) if file.min_date)
 
 
 def due(rules: Rules, last: dt.date, now: dt.datetime) -> tuple[dt.date, ...]:
@@ -171,12 +185,14 @@ class File(NamedTuple):
 
 @dataclass(slots=True)
 class Files:
-    """What there is for one session. ``missing`` says of every other source why it is not."""
+    """What there is for one session. ``missing`` says of every other source why it is not, and
+    ``unanswered`` are those that may still be there: the exchange did not say."""
 
     session: dt.date
     following: dt.date
     found: dict[str, File] = field(default_factory=dict)
     missing: dict[str, str] = field(default_factory=dict)
+    unanswered: list[str] = field(default_factory=list)
 
     def must[T](self, source: str, parse: Callable[[bytes, dt.date], T]) -> T:
         if source not in self.found:
@@ -233,6 +249,7 @@ def fetch(
                     document = got.document
             except HttpError as error:
                 why = str(error)
+                files.unanswered.append(source)
             if document is None:  # on a second look: what was there before is still good
                 document = next(iter(raw.find_by_date(source, day)[-1:]), None)
             if document is None:
@@ -251,6 +268,7 @@ def fetch(
         files.found[ACTIONS] = File(document, raw.read(document), end)
     except FeedError as error:
         files.missing[ACTIONS] = str(error)
+        files.unanswered.append(ACTIONS)
     return files
 
 
@@ -258,11 +276,10 @@ def waiting(files: Files, rules: Rules, now: dt.datetime) -> dict[str, str]:
     """The missing files that may still come. Those without which there is no session have the
     later deadline, after which somebody has to look at it."""
     feeds, found = rules.dq.freshness.session, dict[str, str]()
-    needed = (rules.formats(files.session)[0].value, LEVELS)
     for source, why in files.missing.items():
         if source in feeds:
             sla, escalate = session_deadlines(feeds[source], files.session)
-            if now < (escalate if source in needed else sla):
+            if now < (escalate if source in rules.needed(files.session) else sla):
                 found[source] = why
     return found
 
@@ -507,13 +524,11 @@ class _Session:
         )
 
     def levels(self) -> pa.Table:
-        parsed = self.files.must(LEVELS, parse_index_closes)
-        levels = {
-            code: row for row in parsed.rows if (code := self.rules.indices.code_of(row.name))
-        }
+        parsed, indices = self.files.must(LEVELS, parse_index_closes), self.rules.indices
+        levels = by_index(parsed.rows, indices)
         self.judge(
             q25_lines(LEVELS, parsed.quarantined, parsed.source_rows, self.day),
-            q23_index_levels(levels, self.rules.indices.names, self.day),
+            q23_index_levels(levels, indices.names, indices.needed, self.day),
         )
         return index_eod_table(levels, self.origin(LEVELS))
 

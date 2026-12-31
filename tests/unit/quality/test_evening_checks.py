@@ -9,7 +9,7 @@ import pytest
 
 from bt.common.errors import ConfigError
 from bt.data.parsers.common import QuarantinedRow, Reason
-from bt.data.parsers.nse_daily import IndexRow, SizeRow
+from bt.data.parsers.nse_daily import SizeRow
 from bt.data.quality import evening_checks as q
 from bt.data.quality.config import load_dq
 from bt.data.quality.result import CheckResult, Severity
@@ -36,16 +36,18 @@ def test_q22_says_nothing_about_the_first_session() -> None:
     assert (found.failed, found.judged, found.note) == (False, False, "no earlier session")
 
 
-def level(close: str) -> IndexRow:
-    return IndexRow(DAY, "Nifty", None, None, None, D(close), *[None] * 5, line=2)
-
-
-def test_q23_every_index_needs_a_level() -> None:
-    levels = {"A": level("100"), "B": level("0"), "X": level("7")}
-    found = q.q23_index_levels(levels, ("A", "B", "C"), DAY)
-    assert (found.n_fail, found.n_checked, found.severity) == (2, 3, Severity.BLOCK)
+@pytest.mark.parametrize(
+    ("needed", "severity"), [("AB", Severity.BLOCK), ("AC", Severity.BLOCK), ("A", Severity.WARN)]
+)
+def test_q23_an_index_without_a_level(needed: str, severity: Severity) -> None:
+    found = q.q23_index_levels({"A", "X"}, ("A", "B", "C"), needed, DAY)
+    assert (found.n_fail, found.n_checked, found.severity) == (2, 3, severity)
     assert list(found.sample) == [{"index_code": "B"}, {"index_code": "C"}]
-    assert not q.q23_index_levels(levels, ("A",), DAY).failed
+
+
+def test_q23_all_are_there() -> None:
+    found = q.q23_index_levels({"A", "X"}, ("A",), "A", DAY)
+    assert (found.failed, found.severity) == (False, Severity.BLOCK)
 
 
 def size(mcap: str) -> SizeRow:

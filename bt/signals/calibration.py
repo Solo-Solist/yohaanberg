@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Literal
 
 import numpy as np
@@ -304,8 +305,7 @@ def calibrate(
     expected = {h: np.full(shape, np.nan) for h in targets}
     refits: list[Refit] = []
 
-    ends = month_end_rows(sessions)
-    for end, following in zip(ends, [*ends[1:], len(sessions) - 1], strict=True):
+    for end, following in pairwise([*month_end_rows(sessions), len(sessions) - 1]):
         day = sessions[end]
         serve = slice(int(end) + 1, int(following) + 1)
         ics = {h: score_ic(past.as_of(day), linear, returns.min_ic_months)

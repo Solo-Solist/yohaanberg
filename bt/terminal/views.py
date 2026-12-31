@@ -444,6 +444,7 @@ def tgt(at: Context, query: Query) -> dict[str, Any]:
         "invested": math.fsum(one.goal for one in report.positions),
         "away": math.fsum(abs(row["gap"] or 0.0) for row in lines),
         "limits": limits,
+        "against_index": any(each.name == "tracking_error_annual" for each in report.limits),
     }
 
 
@@ -521,7 +522,7 @@ def _ran(at: Context) -> Sequence[Check]:
             f"{checks['warnings']} warn"
             if checks
             else never,
-            "part of the run above",
+            "part of bt.jobs.evening",
         ),
         Check(
             "Targets",
@@ -530,7 +531,7 @@ def _ran(at: Context) -> Sequence[Check]:
             f"{_when(plan['created_at'])}"
             if plan
             else never,
-            "python -m bt.jobs.signals, after the run above and at 08:30",
+            "python -m bt.jobs.signals, after bt.jobs.evening and at 08:30",
         ),
         Check(
             "Heads of the logs stored",

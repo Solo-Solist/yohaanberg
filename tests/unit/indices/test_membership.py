@@ -346,3 +346,10 @@ def test_a_name_belongs_to_one_index(tmp_path: Path) -> None:
     (tmp_path / "indices.yaml").write_text(text.replace("[India VIX]", "[cnx nifty]"))
     with pytest.raises(ConfigError, match=r"names of two indices: .*CNX NIFTY"):
         load_indices(tmp_path)
+
+
+def test_an_index_that_is_needed_has_a_name(tmp_path: Path) -> None:
+    text = (CONFIG_DIR / "indices.yaml").read_text()
+    (tmp_path / "indices.yaml").write_text(text.replace("[NIFTY50, NIFTY500]", "[NIFTY5O]"))
+    with pytest.raises(ConfigError, match=r"needed, but without a name: \['NIFTY5O'\]"):
+        load_indices(tmp_path)

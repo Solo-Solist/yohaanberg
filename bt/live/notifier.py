@@ -4,15 +4,14 @@ Dedupe: the same alert key is suppressed for 5 minutes. Rate limit: at most one 
 per second per chat (Telegram's limit). Dry run (the default) logs the alert instead of
 calling Telegram, so the stack works before a bot token exists.
 
-The bot token is part of the Telegram URL. It is never logged: httpx's own request
-logging is silenced and errors are reported by type and status code only.
+The bot token is part of the Telegram URL. It is never logged: ``configure_logging`` silences
+httpx's own lines, and errors are reported by type and status code only.
 """
 
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import logging
 import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -94,8 +93,6 @@ class TelegramNotifier:
                 "live mode needs BT_TELEGRAM_BOT_TOKEN and BT_TELEGRAM_CHAT_ID; "
                 "set BT_TELEGRAM_DRY_RUN=true to run without them"
             )
-        # httpx2 logs full request URLs at INFO, and the URL contains the bot token.
-        logging.getLogger("httpx2").setLevel(logging.WARNING)
 
     async def send(self, alert: Alert) -> Outcome:
         async with self._lock:

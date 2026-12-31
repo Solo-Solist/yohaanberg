@@ -198,7 +198,7 @@ if [ "$(id -u)" = 0 ]; then  # a new volume belongs to root
   cd /backup/files
   find . -type f ${2:+! -newermt "$2"} \
     -exec cp --parents --no-clobber --preserve=timestamps --target-directory /data {} +
-  chown -R 10001:10001 /data/*
+  chown -R "$OWNER" /data/*
   echo "Files of the lake, raw files and heads of the logs: $(find /data -type f | wc -l)"
   exit
 fi

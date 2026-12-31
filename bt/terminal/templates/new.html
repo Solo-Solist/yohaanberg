@@ -11,6 +11,7 @@
 <main id="main" class="alone">
 <h1>A new book</h1>
 <p>A book is one account at the broker. It begins with the value of everything in the account: cash, and shares at their last close.</p>
+<p>A paper book is not made here: it begins by itself with its first targets.</p>
 {% if problem %}{{ parts.problem_of(problem) }}{% endif %}
 <form method="post" action="/new" class="fields">
   <label>Name <input name="book" size="8" required autocomplete="off" autocapitalize="characters" value="{{ typed.get('book', 'E1') }}"></label>

@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Any
 
 from bt.data.parsers.common import QuarantinedRow
-from bt.data.parsers.nse_daily import IndexRow, SizeRow
+from bt.data.parsers.nse_daily import SizeRow
 from bt.data.quality.config import EqEodChecks, EqSizeChecks
 from bt.data.quality.result import CheckResult, Severity, result
 
@@ -28,11 +28,15 @@ def q22_sequence(q05: CheckResult, config: EqEodChecks) -> CheckResult:
 
 
 def q23_index_levels(
-    levels: Mapping[str, IndexRow], wanted: Collection[str], day: dt.date
+    levels: Collection[str], wanted: Collection[str], needed: Collection[str], day: dt.date
 ) -> CheckResult:
-    """Every index of ``config/indices.yaml`` has a level."""
-    bad = [{"index_code": code} for code in wanted if code not in levels or not levels[code].close]
-    return result("Q23", "index_eod", day, Severity.BLOCK, bad, len(wanted))
+    """Every index of ``config/indices.yaml`` has a level. The day can do without those that
+    are not ``needed``."""
+    missing = [code for code in wanted if code not in levels]
+    spare = missing and not set(missing) & set(needed)
+    severity = Severity.WARN if spare else Severity.BLOCK
+    bad = [{"index_code": code} for code in missing]
+    return result("Q23", "index_eod", day, severity, bad, len(wanted))
 
 
 def q24_sizes(
