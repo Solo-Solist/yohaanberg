@@ -36,7 +36,7 @@ from tests.unit.quality.dq_fixtures import (
     eq_table,
 )
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 NOW = dt.datetime(2024, 3, 6, 14, 0, tzinfo=UTC)
 SHA = "c" * 40
 

@@ -49,4 +49,5 @@ down:  ## stop everything (volumes are kept)
 	docker compose --profile core --profile research --profile batch --profile live down
 
 integration:  ## integration tests against the running core and research profiles
-	uv run pytest -m integration
+	uv run pytest -m "integration and not shared" -n auto --dist worksteal
+	uv run pytest -m "integration and shared"

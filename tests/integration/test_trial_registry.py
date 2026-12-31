@@ -22,7 +22,7 @@ from bt.eval.registry.mlflow_store import MlflowRegistry
 from bt.eval.vector import BacktestError, Weights, vector_backtest
 from tests.conftest import TEST_REGISTERED_ON, test_hypothesis
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 
 SERVER = f"http://127.0.0.1:{os.environ.get('BT_MLFLOW_PORT', '5000')}"
 DAYS = tuple(dt.date(2026, 4, d) for d in (6, 7, 8, 9))

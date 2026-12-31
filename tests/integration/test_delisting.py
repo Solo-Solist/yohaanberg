@@ -23,7 +23,7 @@ from bt.data.master.security_master import SecurityMaster
 from tests.integration.test_core_stack import _dsn
 from tests.unit.adjust.adjust_fixtures import CONFIG, eod, row
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 
 D = Decimal
 EFFECTIVE = dt.date(2020, 3, 20)

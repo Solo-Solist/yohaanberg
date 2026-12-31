@@ -33,7 +33,7 @@ from bt.live.notifier import Alert
 from bt.terminal.login import STEP, code
 from tests.conftest import CALENDARS_DIR, CONFIG_DIR, REPO
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 
 HTTP = f"http://127.0.0.1:{os.environ.get('BT_HTTP_PORT', '8080')}"
 SECRETS = Path(os.environ.get("BT_SECRETS_DIR", REPO / ".secrets"))

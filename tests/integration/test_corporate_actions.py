@@ -49,7 +49,7 @@ from tests.unit.corpactions.ca_fixtures import (
     nse_record,
 )
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 
 D = Decimal
 LISTED = dt.datetime(2011, 1, 3, 3, 45, tzinfo=UTC)

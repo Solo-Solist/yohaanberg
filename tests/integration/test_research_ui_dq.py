@@ -20,7 +20,7 @@ from bt.data.quality.store import DqStore
 from bt.research_ui import data
 from tests.integration.test_core_stack import _dsn
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 # Far in the future, so that no other test's rows share these dates.
 DAY, NEXT = dt.date(2099, 3, 6), dt.date(2099, 3, 9)
 EARLY = dt.datetime(2099, 3, 6, 14, 0, tzinfo=UTC)

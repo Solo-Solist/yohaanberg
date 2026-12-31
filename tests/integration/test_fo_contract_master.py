@@ -38,7 +38,7 @@ from tests.unit.data.fo_fixtures import (
     option,
 )
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 
 AFTER_REVISION = dt.date(2024, 12, 27)
 
