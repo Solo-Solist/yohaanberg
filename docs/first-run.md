@@ -21,7 +21,7 @@ In `.env`:
 | Setting | What it is |
 |---|---|
 | `BT_DATA_DIR=/path/to/data` | Where prices and the files of the exchanges go: the folder with the three from above |
-| `BT_USER=1000:1000` | Who owns them: what `echo $(id -u):$(id -g)` says |
+| `BT_USER=1000:1000` | Who owns them: what `echo $(id -u):$(id -g)` says. After a change of it `make build` has to run again |
 | `BT_BACKUP_DIR=/another/disk/copies` | Where the copies of everything go. Without another disk leave it out: they are beside the originals then and take as much room again, and HLTH says so |
 | `BT_MEMORY_LIMIT=4g` | The most memory that the jobs may take, if the computer has other work. An evening needs 1.5 to 2.5 GB |
 
@@ -105,6 +105,6 @@ docker compose --profile core --profile live up -d --wait
 
 A normal evening sends three messages: the data is in, the trades on paper, the logs.
 
-- A new version: `git pull && make build`, then the line above.
+- A new version: `git pull && make dev-secrets build`, then the line above.
 - To stop it: `docker compose --profile core --profile live stop`. Nothing is lost.
 - The data to another disk: `docker compose --profile core --profile live down`, move the three folders, change `BT_DATA_DIR`, start it again. Docker asks whether to make the volumes new and says that data will be lost. Yes: only the old place is forgotten, the files are in the folders. (No, if there was no `BT_DATA_DIR` before. Then they are in the volumes.)

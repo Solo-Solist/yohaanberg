@@ -40,8 +40,10 @@ COPY --from=build /app/.venv /app/.venv
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY config ./config
-# A new volume takes over who owns the directory it is mounted on.
-RUN install -d -o bt -g bt /data/lake /data/raw /data/anchors
+# A new volume takes over who owns the directory it is mounted on, and so does a folder of
+# BT_DATA_DIR as long as it is empty. That has to be whom the programs run as (BT_USER).
+ARG OWNER=10001:10001
+RUN mkdir -p /data/lake /data/raw /data/anchors && chown "$OWNER" /data/*
 ARG GIT_SHA=unknown
 ENV PATH=/app/.venv/bin:$PATH \
     BT_GIT_SHA=$GIT_SHA \
