@@ -60,6 +60,14 @@ RULES: tuple[Rule, ...] = (
         ),
     ),
     Rule(
+        "R21-order-cli",
+        "command of Zerodha's Kite CLI that changes something",
+        _rx(
+            r"--confirm\b|\b(orders|gtt|alerts|portfolio|request)[\"',\s]+(place|modify|cancel|"
+            r"create|delete|enable|disable|convert|post|put)\b"
+        ),
+    ),
+    Rule(
         "R17-market-order",
         "market order type",
         _rx(

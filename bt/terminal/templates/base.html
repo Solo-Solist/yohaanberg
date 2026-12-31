@@ -1,0 +1,72 @@
+{% import "_parts.html" as parts %}
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>{% block title %}{{ page.name }}{% endblock %} - {{ book }}</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/anek-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/terminal.css?{{ version }}">
+  <script src="/static/terminal.js?{{ version }}" defer></script>
+</head>
+<body data-address="{{ address }}" data-refresh="{{ refresh }}">
+<a class="skip" href="#main">Go to the page</a>
+<header>
+  <div class="bar" id="bar">
+    <nav class="books" aria-label="Books">
+      {% for name in books %}
+      <a href="/{{ name|urlencode }}/{{ page.code }}"{% if name == book %} aria-current="true"{% endif %}>{{ name }}</a>
+      {% endfor %}
+    </nav>
+    <p class="worth">
+      {% if seen.nav is none %}
+      No close on record yet
+      {% else %}
+      <b>₹{{ seen.nav|grouped }}</b>
+      {% if seen.today is not none %}
+      {{ parts.signed(seen.today|grouped(plus=True) ~ " (" ~ seen.share|percent(plus=True) ~ ") today") }}
+      {% endif %}
+      <span>{{ seen.drawdown|percent }} below the highest close</span>
+      {% endif %}
+    </p>
+    <p class="prices{{ ' late' if seen.late }}"{% if seen.fresh %} data-at="{{ seen.at.isoformat() }}"{% endif %}>
+      {% if seen.late %}
+      No new prices{% if seen.at %} since {{ seen.at|time }}{% if seen.today is none %}, {{ seen.at|ist_date|day }}{% endif %}{% endif %}
+
+      {% elif seen.at %}
+      {{ "Prices of" if seen.today is not none else "Close of " ~ seen.at|ist_date|day ~ "," }} {{ seen.at|time }}
+      {% endif %}
+    </p>
+  </div>
+  <form class="command" action="/go">
+    <label for="q">Go to</label>
+    <input id="q" name="q" list="commands" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="TKT or SIG INFY">
+    <input type="hidden" name="book" value="{{ book }}">
+    <datalist id="commands">
+      {% for entry in pages.values() %}
+      <option value="{{ entry.code }}">{{ entry.text }}</option>
+      {% endfor %}
+    </datalist>
+  </form>
+  <p class="clock" id="clock"><time datetime="{{ now.isoformat() }}">{{ now|time }}</time> IST, {{ at.market }}</p>
+</header>
+<nav class="tabs" id="tabs" aria-label="Pages">
+  {% for entry in pages.values() if entry.paper or not at.paper %}
+  <a href="/{{ book|urlencode }}/{{ entry.code }}"{% if entry.code == page.code %} aria-current="page"{% endif %}><b>{{ entry.code }}</b> {{ entry.name }}
+    {%- if entry.code == "TKT" and at.tickets and at.tickets.open %} <span class="count">{{ at.tickets.open|length }} open</span>{% endif %}</a>
+  {% endfor %}
+</nav>
+<div id="stops">
+  {% for stop in stops %}
+  <p class="stop" role="alert"><b>{{ stop.level }} stop since {{ stop.created_at|time }}{% if stop.created_at|ist_date != at.day %}, {{ stop.created_at|ist_date|day }}{% endif %}</b>
+    {{ stop.detail }}. {{ "There are no tickets until you go on." if stop.level == "K5" else "Only trades that make a position smaller." }}
+    <a href="/{{ book|urlencode }}/RISK">What to do</a></p>
+  {% endfor %}
+</div>
+<main id="main" tabindex="-1">
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

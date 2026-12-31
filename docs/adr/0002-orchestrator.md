@@ -15,3 +15,5 @@ Prefect 3 self-hosted for batch flows only; live services are supervised contain
 ## Where it is enforced
 
 `docker-compose.yml` profile `batch` (prefect-server, prefect-worker). Live services are plain supervised containers.
+
+The jobs of a trading day (P4-13) do not use Prefect: ADR 0068 says why, and what the way back is. Nothing runs in the profile `batch` yet.

@@ -248,3 +248,13 @@ holiday_date,evidence,source
 2026-11-10,HOLIDAY_MASTER,exchange_calendars 4.13.4 XBOM + pandas_market_calendars 5.7.1 NSE
 2026-11-24,HOLIDAY_MASTER,exchange_calendars 4.13.4 XBOM + pandas_market_calendars 5.7.1 NSE
 2026-12-25,HOLIDAY_MASTER,exchange_calendars 4.13.4 XBOM + pandas_market_calendars 5.7.1 NSE
+2027-01-26,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+2027-03-10,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+2027-03-22,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+2027-03-26,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+2027-04-14,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+2027-04-15,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+2027-04-19,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+2027-05-17,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+2027-06-16,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf
+2027-10-29,CIRCULAR,https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf

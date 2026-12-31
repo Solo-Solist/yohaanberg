@@ -82,6 +82,7 @@ class Inputs:
     collateral: FloatArray | None = None  # margin credit per unit of pledged shares
     benchmark: FloatArray | None = None  # weights, for the long-only book
     band: FloatArray | None = None  # daily price band (0.05: 5%); F&O names have none
+    sell_only: BoolArray | None = None  # its shares must not be bought
     exposure: float = 1.0  # share of the full size the book may have (``sizing.py``)
 
     def __post_init__(self) -> None:
@@ -89,7 +90,7 @@ class Inputs:
         for name in ("alpha", "beta", "adv", "sector", "fno", "restricted", "frozen", "margin"):
             if getattr(self, name).shape != (n,):
                 raise ValueError(f"{name} needs one entry per name of the risk model")
-        for name in ("business_group", "collateral", "benchmark", "band"):
+        for name in ("business_group", "collateral", "benchmark", "band", "sell_only"):
             values = getattr(self, name)
             if values is not None and values.shape != (n,):
                 raise ValueError(f"{name} needs one entry per name of the risk model")
@@ -336,6 +337,10 @@ def build_constraints(
     # Where the bound cannot be reached today: most of the way a day allows.
     high = np.maximum(high, now - config.forced_share * trade_max)
     low = np.minimum(low, now + config.forced_share * trade_max)
+    cash_high = np.full(n, np.inf)
+    if inputs.sell_only is not None:
+        cash_high = np.where(inputs.sell_only, held.cash, cash_high)
+        low = np.where(inputs.sell_only, np.minimum(low, now), low)
 
     net: list[tuple[str, FloatArray, float]] = []
     gross: list[tuple[str, FloatArray, float, float]] = []
@@ -376,7 +381,7 @@ def build_constraints(
     return Constraints(
         long_only=long_only,
         cash_low=np.zeros(n),
-        cash_high=np.full(n, np.inf),
+        cash_high=cash_high,
         futures_low=futures_low,
         futures_high=futures_high,
         name_low=low,

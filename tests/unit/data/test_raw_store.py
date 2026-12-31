@@ -14,7 +14,7 @@ from bt.common import manifest as m
 from bt.common.errors import ConfigError, NaiveDatetimeError
 from bt.common.hashing import sha256_hex
 from bt.common.settings import Settings
-from bt.common.timeutil import IST, UTC
+from bt.common.timeutil import IST, UTC, SystemClock
 from bt.data.store import open_raw_store
 from bt.data.store.raw import (
     FetchOutcome,
@@ -91,6 +91,25 @@ def test_refetch_of_same_file_dedupes(tmp_path: Path) -> None:
     log = catalog.read_fetch_log(D0)
     assert [e["outcome"] for e in log] == ["STORED", "DUPLICATE"]
     assert {e["sha256"] for e in log} == {first.document.sha256}
+
+
+def test_a_file_that_was_lost_with_a_disk_is_stored_again(tmp_path: Path) -> None:
+    """The catalog comes back as it was in the last second, the files in the last minute."""
+    store, _ = make_store(tmp_path)
+    first = put(store).document
+    blob = tmp_path / first.storage_key
+    meta = next(blob.parent.glob("*.meta.json"))
+    said = meta.read_bytes()
+    blob.unlink()
+    assert store.find_by_date("NSE_CM_UDIFF", D0) == []
+    meta.unlink()
+
+    again = put(store, fetched_at=T0 + dt.timedelta(hours=1))
+
+    assert (again.document, again.deduplicated) == (first, True)
+    assert store.read(first) == BODY
+    assert meta.read_bytes() == said
+    assert store.find_by_date("NSE_CM_UDIFF", D0) == [first]
 
 
 def test_stale_copy_for_another_date_is_flagged_not_stored(tmp_path: Path) -> None:
@@ -322,6 +341,23 @@ def test_s3_backend_is_write_once(tmp_path: Path) -> None:
     assert store.uri(first.document) == f"s3://bucket/{key}"
     assert store.read(first.document) == BODY
     assert S3Backend(client, "b").uri("A/x") == "s3://b/A/x"
+
+
+def test_s3_backend_locks_what_must_be_kept() -> None:
+    calls: list[dict[str, Any]] = []
+
+    class Recorder(FakeS3):
+        def put_object(self, **kw: Any) -> Any:
+            calls.append(kw)
+            return super().put_object(**kw)
+
+    S3Backend(Recorder(), "b").write_new("A/x", b"1")
+    S3Backend(Recorder(), "b", retention=dt.timedelta(days=10)).write_new("A/x", b"1")
+    plain, locked = calls
+    assert plain == {"Bucket": "b", "Key": "A/x", "Body": b"1", "IfNoneMatch": "*"}
+    until = locked.pop("ObjectLockRetainUntilDate") - SystemClock().now()
+    assert dt.timedelta(days=9, hours=23) < until <= dt.timedelta(days=10)
+    assert locked == plain | {"ObjectLockMode": "COMPLIANCE", "ChecksumAlgorithm": "SHA256"}
 
 
 def test_s3_backend_surfaces_real_errors() -> None:

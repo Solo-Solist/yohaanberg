@@ -1,5 +1,7 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup fmt lint type gate test pitfalls cov check up down integration dev-secrets
+.PHONY: help setup fmt lint type gate test pitfalls cov check build up down integration dev-secrets
+# Every signal keeps the version of the code that made it, so the image has to know it.
+export BT_GIT_SHA := $(shell git rev-parse HEAD)
 
 help:  ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-14s %s\n", $$1, $$2}'
@@ -37,6 +39,9 @@ check: lint type gate cov  ## everything CI runs except integration
 dev-secrets:  ## generate throwaway local secrets into .secrets/ (never for the ops host)
 	./scripts/dev-secrets.sh
 
+build:  ## build the image of the terminal and its jobs
+	docker compose --profile core build
+
 up: dev-secrets  ## start the core and research profiles and wait until healthy
 	docker compose --profile core --profile research up -d --build --wait
 
@@ -44,4 +49,5 @@ down:  ## stop everything (volumes are kept)
 	docker compose --profile core --profile research --profile batch --profile live down
 
 integration:  ## integration tests against the running core and research profiles
-	uv run pytest -m integration
+	uv run pytest -m "integration and not shared" -n auto --dist worksteal
+	uv run pytest -m "integration and shared"

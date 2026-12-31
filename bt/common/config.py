@@ -6,6 +6,7 @@ fails at load time with ``<file>: <dotted.field.path>: <reason>``.
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Hashable
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
@@ -173,6 +174,8 @@ class K1SleeveIntraday(ConfigModel):
     position_mismatch_seconds: PositiveInt
     stale_quote_seconds: PositiveInt
     stale_quote_held_fraction: Fraction
+    urgent_fill_fraction: Fraction
+    urgent_fill_from: dt.time
 
 
 class K2BookIntraday(ConfigModel):
@@ -192,6 +195,7 @@ class K4Drawdown(ConfigModel):
 
 
 class KillLadder(ConfigModel):
+    warning_loss_nav: Fraction
     k0_ticket: K0Ticket
     k1_sleeve_intraday: K1SleeveIntraday
     k2_book_intraday: K2BookIntraday
@@ -202,7 +206,18 @@ class KillLadder(ConfigModel):
     def _escalating(self) -> Self:
         if self.k3_drawdown.drawdown_from_hwm >= self.k4_drawdown.drawdown_from_hwm:
             raise ValueError("k3_drawdown must trigger before k4_drawdown")
+        if self.warning_loss_nav >= self.k2_book_intraday.loss_nav:
+            raise ValueError("the warning must come before k2_book_intraday")
         return self
+
+
+class TicketConfig(ConfigModel):
+    max_per_day: PositiveInt
+    max_price_deviation_futures: Fraction
+    crossing: Fraction
+    max_order_inr: PositiveInt
+    max_order_nav: Fraction
+    max_order_shares: PositiveInt
 
 
 class RiskConfig(ConfigModel):
@@ -210,6 +225,7 @@ class RiskConfig(ConfigModel):
     limits: Limits
     long_only: LongOnlyLimits
     sizing: SizingConfig
+    tickets: TicketConfig
     kill_ladder: KillLadder
 
     @model_validator(mode="after")
@@ -223,8 +239,9 @@ class RiskConfig(ConfigModel):
 # ----------------------------------------------------------------------------- loader
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """SafeLoader that rejects duplicate mapping keys instead of keeping the last one."""
+class _UniqueKeyLoader(yaml.CSafeLoader):
+    """SafeLoader that rejects duplicate mapping keys instead of keeping the last one. The one
+    in C is ten times as fast, and a job reads thirty files."""
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, Any]:
         seen: set[Hashable] = set()

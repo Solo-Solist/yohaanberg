@@ -112,6 +112,10 @@ def factor_returns(exposures: Exposures, winsor_robust_sd: float) -> FactorRetur
         inside = exposures.estimation[before] & (group != NO_GROUP) & np.isfinite(returns)
         if inside.sum() <= len(np.unique(group[inside])) + k + 1:
             continue
+        # At first the history is too short for some styles. Returns of 0 for them would
+        # look like a factor without any risk.
+        if not exposures.style[before, inside].any(axis=0).all():
+            continue
         cap = exposures.cap[before]
         day = fit_day(
             winsorise_returns(returns[inside], winsor_robust_sd),

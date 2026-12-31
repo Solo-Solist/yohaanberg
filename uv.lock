@@ -153,6 +153,7 @@ dependencies = [
     { name = "duckdb" },
     { name = "fastapi" },
     { name = "httpx2" },
+    { name = "jinja2" },
     { name = "mlflow-skinny" },
     { name = "numpy" },
     { name = "prometheus-client" },
@@ -160,9 +161,11 @@ dependencies = [
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "python-multipart" },
     { name = "pyyaml" },
     { name = "redis" },
     { name = "scipy" },
+    { name = "segno" },
     { name = "sqlalchemy" },
     { name = "structlog" },
     { name = "uvicorn" },
@@ -207,6 +210,7 @@ requires-dist = [
     { name = "duckdb", specifier = ">=1.1" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx2", specifier = ">=2.18" },
+    { name = "jinja2", specifier = ">=3.1" },
     { name = "lightgbm", marker = "extra == 'ml'", specifier = ">=4.5" },
     { name = "mlflow-skinny", specifier = ">=3.1" },
     { name = "numpy", specifier = ">=2.1" },
@@ -215,9 +219,11 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=18.0" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.6" },
+    { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "redis", specifier = ">=5.2" },
     { name = "scipy", specifier = ">=1.14" },
+    { name = "segno", specifier = ">=1.6" },
     { name = "sqlalchemy", specifier = ">=2.0.36" },
     { name = "streamlit", marker = "extra == 'research-ui'", specifier = ">=1.50" },
     { name = "structlog", specifier = ">=24.4" },
@@ -1756,6 +1762,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/59/59/d786bf6f5c02b43f733a9875c3f17d04df057b479fd9d5f333d5499a0640/scs-3.4.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:4d915ad59d7a4639a2905e8a1d6073d490e856058e34d5f04756f6a588326a22", size = 12342742, upload-time = "2026-12-17T21:12:28.844Z" },
     { url = "https://files.pythonhosted.org/packages/4d/96/10be6190493a5f55fc3f4c7f85cfee4a564c80fea617a750f36329c45b0a/scs-3.4.0-cp312-cp312-win_amd64.whl", hash = "sha256:efa664aa8b7d8baa166a33999540a974a8c536f3151cd384bd832553ef7d1ff5", size = 12909825, upload-time = "2026-12-17T21:12:31.052Z" },
     { url = "https://files.pythonhosted.org/packages/a4/e9/b669ba25219702859ab97fde38c73eac798df38987966c5cb9fdd0d4a9c0/scs-3.4.0-cp312-cp312-win_arm64.whl", hash = "sha256:1baf32766fbf2332f55fd2f53d6e154f28b3ac2090031ea72b47a5a3225ea03b", size = 4780985, upload-time = "2026-12-17T21:12:32.878Z" },
+]
+
+[[package]]
+name = "segno"
+version = "1.6.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/2e/b396f750c53f570055bf5a9fc1ace09bed2dff013c73b7afec5702a581ba/segno-1.6.6.tar.gz", hash = "sha256:e60933afc4b52137d323a4434c8340e0ce1e58cec71439e46680d4db188f11b3", size = 1628586, upload-time = "2025-03-12T22:12:53.324Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d6/02/12c73fd423eb9577b97fc1924966b929eff7074ae6b2e15dd3d30cb9e4ae/segno-1.6.6-py3-none-any.whl", hash = "sha256:28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7", size = 76503, upload-time = "2025-03-12T22:12:48.106Z" },
 ]
 
 [[package]]

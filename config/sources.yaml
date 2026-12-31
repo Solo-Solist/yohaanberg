@@ -28,6 +28,7 @@ hosts:
   nse_archives:
     base_url: https://nsearchives.nseindia.com
     rate_limit: nse_static
+    allowed_redirect_hosts: [nsearchives.nseindia.in]   # used by a public library (Dec 2026)
   nse_archives_legacy:            # older static host, still serves some paths
     base_url: https://archives.nseindia.com
     rate_limit: nse_static
@@ -88,6 +89,52 @@ sources:
     path: "/content/fo/BhavCopy_NSE_FO_0_0_0_{yyyymmdd}_F_0000.csv.zip"
     ext: csv.zip
     available_from: 2024-07-08
+    available_to: null
+  # The small daily files (P4-03). Paths as used by at least one public download library
+  # (nselib, NseKit, nse, nse_archives, all read 2026-12-30); how far back each archive
+  # goes is unknown.
+  NSE_PR_BUNDLE:                  # a zip of many files; read: market cap, band hits
+    host: nse_archives
+    path: "/archives/equities/bhavcopy/pr/PR{ddmmyy}.zip"
+    ext: zip
+    available_from: null
+    available_to: null
+  NSE_INDEX_CLOSE:
+    host: nse_archives
+    path: "/content/indices/ind_close_all_{ddmmyyyy}.csv"
+    ext: csv
+    available_from: null
+    available_to: null
+  NSE_PRICE_BANDS:
+    host: nse_archives
+    path: "/content/equities/sec_list_{ddmmyyyy}.csv"
+    ext: csv
+    available_from: null
+    available_to: null
+  NSE_SURVEILLANCE:               # ASM, GSM and ESM stages
+    host: nse_archives
+    path: "/content/cm/REG1_IND{ddmmyy}.csv"
+    ext: csv
+    available_from: null
+    available_to: null
+  NSE_FO_BAN:                     # the date is the session the ban is for
+    host: nse_archives
+    path: "/archives/fo/sec_ban/fo_secban_{ddmmyyyy}.csv"
+    ext: csv
+    available_from: null
+    available_to: null
+  # Members and industries as they are today: no date in the name, no history.
+  NSE_MEMBERS_500:
+    host: nse_archives
+    path: "/content/indices/ind_nifty500list.csv"
+    ext: csv
+    available_from: null
+    available_to: null
+  NSE_MEMBERS_ALL:                # Nifty Total Market, about 750 names
+    host: nse_archives
+    path: "/content/indices/ind_niftytotalmarket_list.csv"
+    ext: csv
+    available_from: null
     available_to: null
   BSE_CM_LEGACY:                  # BSE equity bhavcopy with ISIN, legacy layout (P1-08)
     host: bse_www

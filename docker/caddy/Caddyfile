@@ -8,15 +8,15 @@
 :8080 {
 	encode zstd gzip
 
-	handle /api/* {
-		reverse_proxy api:8000
-	}
-
 	handle /grafana* {
 		reverse_proxy grafana:3000
 	}
 
+	handle /metrics* {
+		respond 404
+	}
+
 	handle {
-		respond "BharatTerminal: UI arrives with ticket P4-12. API under /api/v1, dashboards under /grafana." 200
+		reverse_proxy api:8000
 	}
 }

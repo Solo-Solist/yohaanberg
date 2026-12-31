@@ -1,4 +1,5 @@
-# Data-quality checks (spec 02 s8; ticket P1-18). Rule ids Q01 to Q21 are the spec's.
+# Data-quality checks (spec 02 s8; ticket P1-18). Rule ids Q01 to Q21 are the spec's, Q22 to
+# Q25 are ours (P4-03, ADR 0066).
 
 eq_eod:
   # Q01: a few bad price rows are a warning; more than this share of the day blocks it.
@@ -21,6 +22,9 @@ eq_eod:
     tolerance: 0.02
     series:
       NSE: [EQ]
+  # Q22: when more previous closes than this are not the last closes held, a session is
+  # missing in between: one that the calendar does not know.
+  sequence_fraction: 0.10
 
 fo_eod:
   # Q12: futures close against the underlying close.
@@ -32,6 +36,9 @@ fo_eod:
   parity:
     tolerance: 0.01
     annual_rate: 0.065
+
+eq_size:
+  tolerance: 0.01                 # Q24: market cap against shares issued times close
 
 corporate_action:
   max_factor: 50                  # Q15
@@ -53,6 +60,9 @@ freshness:
     NSE_CM_UDIFF:      {expected: "17:45", sla: "19:30", escalate: "20:30"}
     NSE_SEC_BHAVDATA:  {expected: "17:45", sla: "19:30", escalate: "20:30"}
     NSE_FO_UDIFF:      {expected: "18:00", sla: "20:00", escalate: "21:00"}
+    # ASSUMPTION: with the bhavcopy.
+    NSE_INDEX_CLOSE:   {expected: "17:45", sla: "19:30", escalate: "20:30"}
+    NSE_PR_BUNDLE:     {expected: "17:45", sla: "19:30", escalate: "20:30"}
     PARTICIPANT_OI:    {expected: "19:00", sla: "22:00", escalate: "08:30", escalate_next_day: true}
   poll:
     NSE_CA_API:        {max_age_minutes: 690, active_from: "00:00", active_to: "24:00"}

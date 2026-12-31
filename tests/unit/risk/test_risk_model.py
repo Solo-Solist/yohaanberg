@@ -288,14 +288,17 @@ def test_p1_the_model_does_not_need_later_days(market: Market) -> None:
         return {"style": exposures.style, "country": returns.country, "risk": risk}
 
     full = compute(market.ROWS)
-    assert np.isfinite(full["risk"]).sum() > 200
+    assert np.isfinite(full["risk"]).sum() > 100
     assert audit_causal_features(compute, market.ROWS, samples=2, shortest=450) == []
 
 
 def test_factor_returns_of_the_market(market: Market, exposures: ex.Exposures) -> None:
     got = factor_returns(exposures, 5.0)
     valid = np.isfinite(got.country)
-    assert np.flatnonzero(valid)[0] in (120, 121)
+    # The first day after one on which every style is known; BETA takes longest.
+    known = np.nan_to_num(exposures.style).any(axis=1).all(axis=1)
+    assert valid.argmax() == known.argmax() + 1 == 222
+    assert valid[222:].all()
     assert np.abs(got.constraint[valid]).max() < 1e-10  # T10
     index = ex.market_return(exposures.returns, market.panel.mcap, exposures.estimation)
     assert np.corrcoef(got.country[valid], index[valid])[0, 1] > 0.98

@@ -12,6 +12,8 @@ dependencies = [
     "prometheus-client>=0.21",
     "fastapi>=0.115",
     "uvicorn>=0.32",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.20",
     "httpx2>=2.18",
     "psycopg[binary]>=3.2",
     "sqlalchemy>=2.0.36",
@@ -24,6 +26,7 @@ dependencies = [
     "arch>=7.2",
     "mlflow-skinny>=3.1",
     "cvxpy>=1.6",
+    "segno>=1.6",
 ]
 
 [project.optional-dependencies]
@@ -124,6 +127,7 @@ testpaths = ["tests"]
 addopts = "-q --strict-markers --strict-config -m 'not integration'"
 markers = [
     "integration: needs running services (docker compose --profile core)",
+    "shared: an integration test on the running stack or its own database: one at a time",
     "contract: checks a live external source; never run in CI by default",
     "pitfall(id, catches=False): a test of the backtest pitfall suite (spec 08 s7); catches: it shows a broken fixture being caught",
 ]

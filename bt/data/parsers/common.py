@@ -107,6 +107,24 @@ def read_csv_payload(content: bytes) -> str:
         raise BhavcopyFormatError(f"not UTF-8 text: {exc}") from exc
 
 
+def read_member(bundle: bytes, name: str) -> bytes:
+    """The one file of a zip archive whose name fits the pattern ``name``. Reading stops at
+    the size limit, which the next step then refuses."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+            found = [
+                n
+                for n in archive.namelist()
+                if re.fullmatch(name, n.rsplit("/", 1)[-1], re.IGNORECASE)
+            ]
+            if len(found) != 1:
+                raise BhavcopyFormatError(f"{len(found)} files like {name} in the archive")
+            with archive.open(found[0]) as fh:
+                return fh.read(MAX_UNCOMPRESSED_BYTES + 1)
+    except zipfile.BadZipFile as exc:
+        raise BhavcopyFormatError(f"corrupt zip archive: {exc}") from exc
+
+
 def read_table(content: bytes) -> tuple[list[str], list[tuple[int, list[str]]]]:
     """Header names and ``(line number, fields)`` for every non-blank data line."""
     text = read_csv_payload(content)

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -86,6 +86,11 @@ class Release:
     @property
     def manifest_sha256(self) -> str:
         return sha256_hex(self.to_bytes())
+
+    @property
+    def snapshot_id(self) -> str:
+        """Its name in the logs, with its content."""
+        return f"release-{self.release_id:08d}:{self.manifest_sha256[:16]}"
 
     def dataset(self, name: str) -> tuple[ReleaseFile, ...]:
         return tuple(f for f in self.files if f.dataset == name)
@@ -405,7 +410,10 @@ class ReleaseBuilder:
         self._written.clear()
         self._done = True
 
-    def commit(self) -> Release:
+    def commit(self, save: Callable[[Release], None] | None = None) -> Release:
+        """Write the release. Readers see it with the last step, the name of its manifest.
+        ``save`` runs just before that: a caller with more to write to the database does it
+        there and commits, so no reader finds a release that the database does not know."""
         self._open()
         release = Release(
             release_id=self.release_id,
@@ -423,6 +431,8 @@ class ReleaseBuilder:
         temporary = path.with_suffix(".json.tmp")
         temporary.write_bytes(release.to_bytes())
         self.catalog.record(release)
+        if save is not None:
+            save(release)
         temporary.rename(path)
         self._done = True
         return release
@@ -480,8 +490,10 @@ class LakeReader:
         columns: Sequence[str] | None = None,
         date_column: str | None = "trade_date",
         sort_by: Iterable[str] = (),
+        where: pc.Expression | None = None,
     ) -> pa.Table:
-        """Rows of ``dataset`` in the release, with ``start <= date <= end``.
+        """Rows of ``dataset`` in the release, with ``start <= date <= end``, and only those
+        that fit ``where``.
 
         Files are read in manifest order; ``sort_by`` gives a stable order across them.
         """
@@ -489,7 +501,13 @@ class LakeReader:
         if not files:
             raise ReleaseError(f"release {release_id} has no dataset {dataset!r}")
         return self.read_files(
-            files, start=start, end=end, columns=columns, date_column=date_column, sort_by=sort_by
+            files,
+            start=start,
+            end=end,
+            columns=columns,
+            date_column=date_column,
+            sort_by=sort_by,
+            where=where,
         )
 
     def read_files(
@@ -501,6 +519,7 @@ class LakeReader:
         columns: Sequence[str] | None = None,
         date_column: str | None = "trade_date",
         sort_by: Iterable[str] = (),
+        where: pc.Expression | None = None,
     ) -> pa.Table:
         """The rows of ``files`` (of one dataset), each file checked against its hash."""
         if not files:
@@ -513,7 +532,7 @@ class LakeReader:
         for file in files:
             if ranged and not file.overlaps(start, end):
                 continue
-            table = pq.read_table(self._check(file), columns=wanted)
+            table = pq.read_table(self._check(file), columns=wanted, filters=where)
             if ranged:
                 dates = table.column(str(date_column))
                 mask = pc.true_unless_null(dates)

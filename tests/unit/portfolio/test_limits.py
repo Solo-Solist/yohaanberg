@@ -2,78 +2,34 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
 import bt.portfolio.limits as module
-from bt.common.config import Limits, LongOnlyLimits, RiskConfig, SoftHard
-from bt.portfolio.limits import RiskDay, RiskReport, blocked, plan_day
+from bt.common.config import Limits, LongOnlyLimits, SoftHard
+from bt.portfolio.limits import WORDS, RiskReport, blocked, in_words, plan_day
 from bt.portfolio.optimiser import optimise
-from bt.portfolio.problem import NO_GROUP, Holdings, Inputs, build_constraints
-from bt.portfolio.sizing import Exposure
+from bt.portfolio.problem import NO_GROUP, Holdings, build_constraints
 from bt.portfolio.stress import Market, Shock, leave, locked_share
-from bt.risk.replay import Episode
-from bt.risk.scenario_config import load_scenarios
-from bt.risk.var import Scenarios
-from tests.conftest import CONFIG_DIR
 from tests.unit.portfolio.optimiser_fixtures import (
     CONFIG,
+    FULL,
     LONG_ONLY,
     RISK,
+    SCENARIOS,
+    N,
     cost_model,
     day,
     lot_sizes,
-    with_book,
+    ready,
+    sample_of,
 )
 
-SCENARIOS = load_scenarios(CONFIG_DIR)
 RULE = RISK.limits.liquidation
-FULL = Exposure(1.0, 1.0, 1.0)
-N = 60
 NOTHING = Holdings(np.zeros(N), np.zeros(N), np.zeros(1))
-
-
-def sample_of(inputs: Inputs, wider: float = 1.0) -> Scenarios:
-    """400 days drawn from the risk model, ``wider`` times as volatile."""
-    rng, risk = np.random.default_rng(3), inputs.risk
-    root = np.linalg.cholesky(risk.factor_covariance)
-    factor = wider * rng.standard_normal((400, len(root))) @ root.T
-    own = wider * rng.standard_normal((400, len(risk.ids))) * np.sqrt(risk.specific_variance)
-    return Scenarios(factor, own, factor, own, np.zeros(400, dtype=int))
-
-
-def ready(seed: int = 0, risk: RiskConfig = RISK, **changes: object) -> RiskDay:
-    """A day on which every measure can be taken, with a book in place."""
-    rng = np.random.default_rng(seed)
-    inputs = with_book(day(N, seed), seed, size=0.05)
-    held = inputs.current
-    inputs = replace(inputs, current=replace(held, index=0.6 * held.index))
-    names = (*inputs.risk.factors[:-3], "MOMENTUM", "STREV", "RESVOL")
-    inputs = replace(
-        inputs, risk=replace(inputs.risk, factors=names),
-        band=np.where(inputs.fno, np.nan, rng.choice([0.05, 0.1, 0.2], N)),
-        business_group=np.where(np.arange(N) % 3 == 0, np.arange(N) // 3 % 4, NO_GROUP),
-    )  # fmt: skip
-    if risk.book_mode == "long_only":
-        weights = inputs.index_weights[:, 0]
-        inputs = replace(
-            inputs, benchmark=weights, current=Holdings(weights * 0.97, np.zeros(N), np.zeros(1))
-        )
-    market = Market(
-        np.full(N, 3e-4), np.ones(N), 1.5, np.full(1, 5e-5), locked=rng.uniform(0, 0.05, N),
-        open_interest=np.where(inputs.fno, rng.uniform(0, 1, N), 0.0),
-        macro_beta={k: rng.normal(0, 0.2, N) for k in SCENARIOS.hypothetical.macro.moves},
-    )  # fmt: skip
-    against = -0.003 * np.sign(held.net)
-    growth = np.cumprod(1 + rng.normal(against, 0.02, (12, N)), axis=0) - 1
-    episodes = {"S6": Episode(growth, np.zeros(N), np.zeros(N))}
-    values = {
-        "inputs": inputs, "market": market, "sample": sample_of(inputs), "episodes": episodes,
-        "config": SCENARIOS, "risk": risk, **changes,
-    }  # fmt: skip
-    return RiskDay(**values)  # type: ignore[arg-type]
 
 
 def value_of(report: RiskReport, name: str) -> float:
@@ -294,6 +250,35 @@ def test_t16_the_long_only_limits() -> None:
         rules = LONG_ONLY.long_only.model_copy(update={name: new})
         got = replace(base, risk=LONG_ONLY.model_copy(update={"long_only": rules})).report(book)
         assert name in {limit.name for limit in got.limits if limit.action == "block"}
+
+
+def test_each_limit_can_be_said_in_words() -> None:
+    names = [f"SHARE{i}" for i in range(N)]
+    sectors = [f"Sector {i}" for i in range(20)]
+    said = dict[str, str]()
+    for risk in (RISK, LONG_ONLY):
+        base = ready(5, risk, symbols=names, sectors=sectors)
+        for limit in base.report(base.inputs.current).limits:
+            said.setdefault(limit.name, in_words(limit.name, limit.where, limit.value, 0.05))
+            asks = "{}" in WORDS[limit.name][0]
+            assert asks == bool(limit.where)
+            if limit.name.startswith("sector_"):
+                assert limit.where in sectors
+            elif limit.name.startswith("business_group_"):
+                assert limit.where.isdigit()
+            elif "name" in limit.name:
+                assert limit.where in names
+    assert said.keys() == WORDS.keys()
+    assert re.fullmatch(
+        r"net weight of Sector \d+ [\d.]+% \(at most 5\.0%\)", said["sector_net_abs"]
+    )
+    assert in_words("days_to_liquidate_name", "INFY", float("inf"), 3.0) == (
+        "days to sell INFY without end (at most 3.0)"
+    )
+    assert (
+        in_words("active_beta_abs_hard", "", 0.123, 0.1)
+        == "beta against the index 0.12 (at most 0.10)"
+    )
 
 
 def test_a_long_only_book_is_measured_against_its_benchmark() -> None:

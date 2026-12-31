@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 
 from bt.common.calendars import TradingCalendar
 from bt.common.errors import ConfigError
+from bt.common.timeutil import IST
 from bt.data.master.index_membership import (
     Change,
     CountBreak,
@@ -18,6 +19,7 @@ from bt.data.master.index_membership import (
     MembershipError,
     breaches,
     count_breaks,
+    follow,
     load_indices,
     members_on,
     rebuild,
@@ -267,6 +269,55 @@ def test_replication_is_not_computed_from_partial_data() -> None:
     assert zero.replicated is None
 
 
+# --- the list of each day ---------------------------------------------------------------
+
+MON, TUE, WED = D(2026, 6, 1), D(2026, 6, 2), D(2026, 6, 3)
+
+
+def evening(day: dt.date) -> dt.datetime:
+    return dt.datetime.combine(day, dt.time(19), IST)
+
+
+def daily(*lists: tuple[dt.date, set[int]]) -> list[Interval]:
+    history: list[Interval] = []
+    for day, members in lists:
+        history = follow("X", history, members, day, known_at=evening(day), source_doc_id=day.day)
+    return history
+
+
+def test_the_first_list_does_not_say_since_when() -> None:
+    assert daily((MON, {2, 1})) == [
+        Interval(
+            "X", n, MON, None, entry_observed=False, announced_at=None, source="SEED",
+            source_doc_id=1,
+        )
+        for n in (1, 2)
+    ]  # fmt: skip
+
+
+def test_who_comes_and_who_goes_is_dated_by_the_list() -> None:
+    history = daily((MON, {1, 2}), (TUE, {2, 3}), (WED, {1, 2, 3}))
+    assert [ids(history, day) for day in (MON, TUE, WED)] == [{1, 2}, {2, 3}, {1, 2, 3}]
+    left = next(i for i in history if i.security_id == 1)
+    assert (left.start, left.end, left.exit_announced_at) == (MON, TUE, evening(TUE))
+    came = next(i for i in history if i.security_id == 3)
+    assert (came.entry_observed, came.announced_at, came.source_doc_id) == (True, evening(TUE), 2)
+    assert len(history) == 4  # number 1 has two stays
+
+
+def test_the_list_of_a_day_can_be_taken_again() -> None:
+    right = daily((MON, {1, 2}), (TUE, {1, 3}))
+    # First 1 was missing from the list and 4 was on it.
+    assert daily((MON, {1, 2}), (TUE, {2, 3, 4}), (TUE, {1, 3})) == right
+    assert daily((MON, {1, 2}), (TUE, {1, 3}), (TUE, {1, 3})) == right
+    assert daily((MON, {1, 5}), (MON, {1, 2})) == daily((MON, {1, 2}))
+
+
+def test_what_a_press_release_said_about_the_day_stays() -> None:
+    entered = Interval("X", 1, MON, None, entry_observed=True, announced_at=evening(MON))
+    assert follow("X", [entered], {1}, MON, known_at=evening(MON)) == [entered]
+
+
 # --- config -----------------------------------------------------------------------------
 
 
@@ -280,4 +331,25 @@ def test_bad_config_fails_with_the_field(tmp_path: Path) -> None:
     text = (CONFIG_DIR / "indices.yaml").read_text()
     (tmp_path / "indices.yaml").write_text(text.replace("NIFTY50: 50", "NIFTY50: 0"))
     with pytest.raises(ConfigError, match=r"indices.yaml: target_count.NIFTY50"):
+        load_indices(tmp_path)
+
+
+def test_an_index_is_found_by_the_name_of_any_year() -> None:
+    names = {"Nifty 50", "CNX Nifty", "S&P CNX Nifty", "NIFTY 50"}
+    assert {CONFIG.code_of(name) for name in names} == {"NIFTY50"}
+    assert CONFIG.code_of("CNX 500") == "NIFTY500"
+    assert CONFIG.code_of("Nifty Bank") is None
+
+
+def test_a_name_belongs_to_one_index(tmp_path: Path) -> None:
+    text = (CONFIG_DIR / "indices.yaml").read_text()
+    (tmp_path / "indices.yaml").write_text(text.replace("[India VIX]", "[cnx nifty]"))
+    with pytest.raises(ConfigError, match=r"names of two indices: .*CNX NIFTY"):
+        load_indices(tmp_path)
+
+
+def test_an_index_that_is_needed_has_a_name(tmp_path: Path) -> None:
+    text = (CONFIG_DIR / "indices.yaml").read_text()
+    (tmp_path / "indices.yaml").write_text(text.replace("[NIFTY50, NIFTY500]", "[NIFTY5O]"))
+    with pytest.raises(ConfigError, match=r"needed, but without a name: \['NIFTY5O'\]"):
         load_indices(tmp_path)

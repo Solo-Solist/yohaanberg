@@ -25,7 +25,9 @@ from bt.common.errors import (
 )
 from bt.common.timeutil import UTC, FixedClock, ist_date, to_utc
 from bt.data.corpactions.subject import CaType
+from bt.data.master.identifiers import Attr
 from bt.data.master.index_membership import Interval
+from bt.data.master.timeline import Period
 from bt.data.portal import (
     KNOWLEDGE,
     DataPortal,
@@ -35,11 +37,13 @@ from bt.data.portal import (
     knowledge_times,
     load_portal,
 )
+from bt.data.store.canonical import INDEX_EOD_SCHEMA
 from bt.data.store.release import LakeReader, LocalReleaseCatalog, ReleaseBuilder
 from tests.conftest import CONFIG_DIR
 from tests.unit.adjust.adjust_fixtures import event
 from tests.unit.portal.portal_fixtures import (
     ADJUSTMENT,
+    DECISION,
     END,
     INDEX,
     PORTAL,
@@ -48,6 +52,8 @@ from tests.unit.portal.portal_fixtures import (
     at,
     eq_rows,
     events,
+    fact,
+    facts,
     fo_rows,
     interval,
     known_at,
@@ -55,8 +61,12 @@ from tests.unit.portal.portal_fixtures import (
     memberships,
     poison_eq,
     poison_events,
+    poison_facts,
     poison_members,
+    poison_sizes,
     price,
+    size_rows,
+    size_table,
     table_bytes,
 )
 from tests.unit.quality.dq_fixtures import eq_row, eq_table
@@ -150,10 +160,10 @@ def test_future_poisoning_leaves_the_signal_bit_identical_on_50_decision_dates(
 def test_the_poisoning_test_catches_a_universe_that_ignores_announcement_times(
     nse: TradingCalendar, rows: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def by_effective_date_only(self: PortalView, item: Interval) -> bool:
-        return item.covers(self.session)
+    def by_effective_date_only(self: PortalView, name: str) -> list[Interval]:
+        return list(self._portal._memberships[name])
 
-    monkeypatch.setattr(PortalView, "_member", by_effective_date_only)
+    monkeypatch.setattr(PortalView, "members", by_effective_date_only)
     with pytest.raises(AssertionError):
         poisoning_check(nse, rows, make_portal(nse, rows))
 
@@ -184,6 +194,65 @@ def test_a_portal_that_takes_the_trade_date_as_knowledge_time_fails_the_poisonin
         if signal(make_portal(nse, leaky_rows), decision) != signal(portal, decision):
             failures += 1
     assert failures >= 10
+
+
+def dated(portal: DataPortal, decision: dt.datetime) -> tuple[Any, ...]:
+    """Everything a strategy can read beside prices and the option chain."""
+    view = portal.at(decision)
+    assert view.sessions()[-1] == view.session < view.following
+    return (
+        table_bytes(view.daily("eq_size", LOOKBACK)),
+        view.facts(Attr.SECTOR),
+        view.members(INDEX),
+    )
+
+
+def dated_poisoning_check(nse: TradingCalendar) -> None:
+    rng = random.Random(9)
+    sizes, sectors = size_rows(nse), facts(nse)
+    rows = [one(START), one(END)]
+    portal = make_portal(nse, rows, sizes=size_table(sizes), dated=sectors)
+    late = pending = 0
+    for decision in decisions(nse):
+        noisy = make_portal(
+            nse,
+            rows,
+            members=poison_members(memberships(), decision, rng),
+            sizes=poison_sizes(sizes, decision, rng),
+            dated=poison_facts(sectors, decision, portal.at(decision).following, rng),
+        )
+        # An entry nobody had heard of yet and an exit told later are not there in either.
+        assert dated(noisy, decision) == dated(portal, decision)
+        day = ist_date(decision)
+        late += any(row["trade_date"] <= day and known_at(row) > to_utc(decision) for row in sizes)
+        pending += any(
+            fact.period.start <= day and fact.published_at > to_utc(decision) for fact in sectors
+        )
+    assert late >= 10
+    assert pending >= 10
+
+
+@pytest.mark.pitfall("P1")
+def test_further_tables_facts_and_index_history_are_unchanged_by_poisoning(
+    nse: TradingCalendar,
+) -> None:
+    dated_poisoning_check(nse)
+
+
+@pytest.mark.pitfall("P1", catches=True)
+@pytest.mark.parametrize("method", ["facts", "daily", "members"])
+def test_the_poisoning_test_catches_what_is_read_with_hindsight(
+    nse: TradingCalendar, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    honest = getattr(PortalView, method)
+
+    def with_hindsight(self: PortalView, *args: Any) -> Any:
+        later = PortalView(self._portal, at(END) + dt.timedelta(days=30), self.session)
+        return honest(later, *args)
+
+    monkeypatch.setattr(PortalView, method, with_hindsight)
+    with pytest.raises(AssertionError):
+        dated_poisoning_check(nse)
 
 
 def test_option_chain_is_unchanged_by_poisoning(nse: TradingCalendar, portal: DataPortal) -> None:
@@ -355,6 +424,17 @@ def test_adjustment_uses_only_corporate_actions_published_by_the_decision_time(
     assert later["cpf"] == pytest.approx([0.245, 0.49, 1.0])
 
 
+def test_the_corporate_actions_announced_so_far(nse: TradingCalendar) -> None:
+    """Also those that are still to come, and those nobody has decided on."""
+    told = at(DAY, dt.time(18))
+    past = event(1, CaType.SPLIT, dt.date(2024, 3, 1), r="0.5", m="2")
+    coming = event(2, CaType.DIVIDEND, dt.date(2024, 4, 2), r="0.98", cash="1", published_at=told)
+    open_ = event(3, CaType.DEMERGER, NEXT, status="pending_review")
+    portal = make_portal(nse, [one(DAY)], corporate_actions=[past, coming, open_])
+    assert portal.at(told).events() == [past, coming, open_]
+    assert portal.at(told - dt.timedelta(minutes=1)).events() == [past, open_]
+
+
 def test_one_row_per_security_and_date_by_exchange_priority_and_series(
     nse: TradingCalendar,
 ) -> None:
@@ -424,6 +504,102 @@ def test_a_change_announced_after_it_took_effect_is_not_seen_before(nse: Trading
 def test_an_index_without_history_is_not_available(portal: DataPortal) -> None:
     with pytest.raises(DataNotAvailable, match="no membership history loaded for 'NIFTY 50'"):
         portal.at(at(DAY)).universe("NIFTY 50")
+
+
+def test_the_history_of_an_index_as_announced_by_then(portal: DataPortal) -> None:
+    before = {i.security_id: i for i in portal.at(at(dt.date(2023, 8, 31))).members(INDEX)}
+    assert sorted(before) == [1, 2, 3, 4, 5]
+    assert (before[4].end, before[4].exit_announced_at) == (None, None)
+    after = {i.security_id: i for i in portal.at(at(dt.date(2023, 9, 1))).members(INDEX)}
+    assert sorted(after) == [1, 2, 3, 4, 5, 6, 99]
+    assert after[4].end == dt.date(2023, 10, 3)
+    assert after[5].end is None
+    assert after[99].is_dummy
+
+
+# ------------------------------------------------------------------ dates, facts, tables
+
+
+def test_the_sessions_run_from_the_first_price_to_the_decision(nse: TradingCalendar) -> None:
+    first = dt.date(2024, 2, 27)
+    portal = make_portal(nse, [one(DAY, 2), one(first), one(NEXT)])
+    view = portal.at(at(DAY))
+    assert view.sessions() == nse.sessions_in_range(first, DAY)
+    assert view.following == NEXT
+    assert portal.at(at(dt.date(2024, 3, 9), dt.time(12))).following == dt.date(2024, 3, 11)
+    assert portal.at(at(first)).sessions() == (first,)
+    assert portal.at(at(dt.date(2024, 2, 26))).sessions() == ()
+
+
+def test_the_evening_of_a_session_seen_from_the_next_morning(nse: TradingCalendar) -> None:
+    morning = at(NEXT, dt.time(8, 10))
+    told = [fact(1, "I", NEXT, attr=Attr.SURV_GSM, told=morning)]
+    portal = make_portal(nse, [one(DAY), one(NEXT)], dated=told)
+    view = portal.at(morning, DAY)
+    assert (view.session, view.following, view.decision_ts) == (DAY, NEXT, to_utc(morning))
+    assert view.facts(Attr.SURV_GSM) == told
+    assert portal.at(at(DAY), DAY).facts(Attr.SURV_GSM) == []
+    late = portal.at(at(NEXT), DAY)
+    assert late.sessions() == (DAY,)
+    assert late.bars([1], ["close"], 1).column("trade_date").to_pylist() == [DAY]
+    with pytest.raises(LookaheadError, match="is no session that was over"):
+        portal.at(morning, dt.date(2024, 3, 11))
+    with pytest.raises(LookaheadError, match="is no session that was over"):
+        portal.at(at(dt.date(2024, 3, 11)), dt.date(2024, 3, 9))  # a Saturday
+
+
+def test_a_fact_is_seen_from_the_time_it_was_told_until_its_end_is_near(
+    nse: TradingCalendar,
+) -> None:
+    def seen(day: dt.date, clock: dt.time = DECISION) -> list[tuple[str, Period]]:
+        return [(f.value, f.period) for f in portal.at(at(day, clock)).facts(Attr.SECTOR)]
+
+    tuesday, thursday, friday = dt.date(2024, 3, 5), NEXT, dt.date(2024, 3, 8)
+    portal = make_portal(
+        nse,
+        [one(DAY)],
+        dated=[
+            fact(1, "Power", START, thursday, told=at(START)),
+            fact(1, "Services", thursday, told=at(DAY, dt.time(18))),
+            fact(1, "I", thursday, told=at(START), attr=Attr.SURV_GSM),
+        ],
+    )
+    power, open_end = Period(START, thursday), Period(START)
+    assert seen(dt.date(2023, 1, 1)) == []
+    assert seen(tuesday) == [("Power", open_end)]  # that it ends is not known yet
+    assert seen(DAY, dt.time(17, 59)) == [("Power", power)]
+    assert seen(DAY) == [("Power", power), ("Services", Period(thursday))]
+    assert seen(friday) == [("Power", power), ("Services", Period(thursday))]
+    # Told long before, but it starts after the next session.
+    assert portal.at(at(tuesday)).facts(Attr.SURV_GSM) == []
+    assert [f.security_id for f in portal.at(at(DAY)).facts(Attr.SURV_GSM)] == [1]
+    assert portal.at(at(DAY)).facts(Attr.SURV_ESM) == []
+
+
+def test_another_daily_table_over_the_last_sessions(nse: TradingCalendar) -> None:
+    sizes = size_rows(nse)
+    portal = make_portal(nse, [one(DAY)], sizes=size_table(sizes))
+    rows = portal.at(at(DAY)).daily("eq_size", 3)
+    due = [row for row in sizes if dt.date(2024, 3, 4) <= row["trade_date"] <= DAY]
+    known = [row["shares"] for row in due if known_at(row) <= to_utc(at(DAY))]
+    assert len(known) < len(due) == 24
+    assert sorted(rows.column("shares").to_pylist()) == sorted(known)
+    assert set(rows.schema.names) == {
+        "trade_date", "exchange", "security_id", "face_value", "shares", "mcap_inr",
+        "upper_band_hit", "lower_band_hit",
+    }  # fmt: skip
+    morning = portal.at(at(DAY, dt.time(9))).daily("eq_size", 1)
+    assert morning.num_rows == 0
+    with pytest.raises(DataNotAvailable, match="no index_eod table"):
+        portal.at(at(DAY)).daily("index_eod", 3)
+
+
+def test_a_daily_table_inside_the_vault_is_refused(nse: TradingCalendar) -> None:
+    vault = VaultWindow(dt.date(2024, 2, 1), dt.date(2024, 3, 4))
+    portal = make_portal(nse, [one(DAY)], sizes=size_table(size_rows(nse)), vault=vault)
+    assert portal.at(at(DAY)).daily("eq_size", 2).num_rows
+    with pytest.raises(VaultAccessError, match="2024-03-04"):
+        portal.at(at(DAY)).daily("eq_size", 3)
 
 
 # ------------------------------------------------------------------ option chain
@@ -560,6 +736,51 @@ def test_a_portal_built_from_a_release_carries_the_release_as_its_snapshot(
     ]
     with pytest.raises(DataNotAvailable):
         view.option_chain("NIFTY")
+
+
+def test_a_portal_holds_the_securities_and_tables_that_were_asked_for(
+    tmp_path: Path, nse: TradingCalendar
+) -> None:
+    days = nse.sessions_in_range(dt.date(2024, 3, 1), DAY)
+    sizes = [row for row in size_rows(nse) if row["trade_date"] in days]
+    clock = FixedClock(dt.datetime(2024, 3, 8, 13, 0, tzinfo=UTC))
+    with ReleaseBuilder(
+        tmp_path,
+        LocalReleaseCatalog(tmp_path),
+        parent=None,
+        kind="daily",
+        code_sha="a" * 40,
+        clock=clock,
+    ) as builder:
+        rows = [one(day, security_id) for day in days for security_id in (1, 2, 3)]
+        builder.add("eq_eod", {"exchange": "NSE", "year": 2024}, eq_table(rows))
+        builder.add("eq_size", {"exchange": "NSE", "year": 2024}, size_table(sizes))
+        same = {"exchange": "NSE", "index_code": INDEX, "close": D(22000)}
+        levels = [{"trade_date": day, "ingested_at": at(day), **same} for day in days]
+        index = pa.Table.from_pylist(levels, schema=INDEX_EOD_SCHEMA)
+        builder.add("index_eod", {"exchange": "NSE", "year": 2024}, index)
+        builder.commit()
+
+    def portal(**more: Any) -> DataPortal:
+        return DataPortal.from_release(
+            LakeReader(tmp_path), 1, calendar=nse, config=PORTAL, adjustment=ADJUSTMENT, **more
+        )
+
+    told = [fact(1, "Power", START, told=at(START))]
+    tables = ["eq_size", "index_eod"]
+    view = portal(security_ids={1, 3}, daily=tables, facts=told, start=days[1]).at(at(DAY))
+    bars = view.bars([1, 2, 3], ["close"], len(days))
+    assert set(bars.column("security_id").to_pylist()) == {1, 3}
+    assert view.sessions() == days[1:]
+    asked = view.daily("eq_size", 9)
+    assert days[0] not in asked.column("trade_date").to_pylist()
+    assert set(asked.column("security_id").to_pylist()) == {1, 3}
+    assert view.daily("index_eod", 9).column("trade_date").to_pylist() == list(days[1:])
+    assert view.facts(Attr.SECTOR) == told
+    everything = portal().at(at(DAY)).bars([1, 2, 3], ["close"], 1)
+    assert everything.num_rows == 3
+    with pytest.raises(DataNotAvailable, match="no eq_size table"):
+        portal().at(at(DAY)).daily("eq_size", 1)
 
 
 def test_the_shipped_config_is_an_assumption_until_real_files_show_the_time() -> None:

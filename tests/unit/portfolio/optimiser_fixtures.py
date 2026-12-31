@@ -8,20 +8,29 @@ from functools import cache
 
 import numpy as np
 
-from bt.common.config import load_config
+from bt.common.config import RiskConfig, load_config
 from bt.costs.model import CostModel
 from bt.portfolio.config import load_optimiser
+from bt.portfolio.limits import RiskDay
 from bt.portfolio.optimiser import LotSizes
-from bt.portfolio.problem import Costs, Holdings, Inputs, LegCosts, trade_costs
+from bt.portfolio.problem import NO_GROUP, Costs, Holdings, Inputs, LegCosts, trade_costs
+from bt.portfolio.sizing import Exposure
+from bt.portfolio.stress import Market
 from bt.risk.model import Snapshot
+from bt.risk.replay import Episode
+from bt.risk.scenario_config import load_scenarios
+from bt.risk.var import Scenarios
 from tests.conftest import CONFIG_DIR
 
 CONFIG = load_optimiser(CONFIG_DIR)
 RISK = load_config(CONFIG_DIR).risk
 LONG_ONLY = RISK.model_copy(update={"book_mode": "long_only"})
+SCENARIOS = load_scenarios(CONFIG_DIR)
+FULL = Exposure(1.0, 1.0, 1.0)
 NAV_INR = 1e10  # 1,000 crore
 DAY = dt.date(2026, 6, 1)
 SECTORS = 8
+N = 60
 
 
 @cache
@@ -107,3 +116,44 @@ def lot_sizes(inputs: Inputs, seed: int = 0) -> LotSizes:
     share = rng.uniform(100, 5000, n) / NAV_INR
     lot = np.where(inputs.fno, np.round(rng.uniform(5e5, 1e6, n) / NAV_INR / share) * share, 0.0)
     return LotSizes(share, lot, np.array([17e5 / NAV_INR]), NAV_INR)
+
+
+def sample_of(inputs: Inputs, wider: float = 1.0) -> Scenarios:
+    """400 days drawn from the risk model, ``wider`` times as volatile."""
+    rng, risk = np.random.default_rng(3), inputs.risk
+    root = np.linalg.cholesky(risk.factor_covariance)
+    factor = wider * rng.standard_normal((400, len(root))) @ root.T
+    own = wider * rng.standard_normal((400, len(risk.ids))) * np.sqrt(risk.specific_variance)
+    return Scenarios(factor, own, factor, own, np.zeros(400, dtype=int))
+
+
+def ready(seed: int = 0, risk: RiskConfig = RISK, **changes: object) -> RiskDay:
+    """A day on which every measure can be taken, with a book in place."""
+    rng = np.random.default_rng(seed)
+    inputs = with_book(day(N, seed), seed, size=0.05)
+    held = inputs.current
+    inputs = replace(inputs, current=replace(held, index=0.6 * held.index))
+    names = (*inputs.risk.factors[:-3], "MOMENTUM", "STREV", "RESVOL")
+    inputs = replace(
+        inputs, risk=replace(inputs.risk, factors=names),
+        band=np.where(inputs.fno, np.nan, rng.choice([0.05, 0.1, 0.2], N)),
+        business_group=np.where(np.arange(N) % 3 == 0, np.arange(N) // 3 % 4, NO_GROUP),
+    )  # fmt: skip
+    if risk.book_mode == "long_only":
+        weights = inputs.index_weights[:, 0]
+        inputs = replace(
+            inputs, benchmark=weights, current=Holdings(weights * 0.97, np.zeros(N), np.zeros(1))
+        )
+    market = Market(
+        np.full(N, 3e-4), np.ones(N), 1.5, np.full(1, 5e-5), locked=rng.uniform(0, 0.05, N),
+        open_interest=np.where(inputs.fno, rng.uniform(0, 1, N), 0.0),
+        macro_beta={k: rng.normal(0, 0.2, N) for k in SCENARIOS.hypothetical.macro.moves},
+    )  # fmt: skip
+    against = -0.003 * np.sign(held.net)
+    growth = np.cumprod(1 + rng.normal(against, 0.02, (12, N)), axis=0) - 1
+    episodes = {"S6": Episode(growth, np.zeros(N), np.zeros(N))}
+    values = {
+        "inputs": inputs, "market": market, "sample": sample_of(inputs), "episodes": episodes,
+        "config": SCENARIOS, "risk": risk, **changes,
+    }  # fmt: skip
+    return RiskDay(**values)  # type: ignore[arg-type]

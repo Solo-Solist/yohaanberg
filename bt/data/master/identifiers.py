@@ -33,6 +33,8 @@ class Attr(enum.StrEnum):
     SURV_ASM_ST = "SURV_ASM_ST"
     SURV_ESM = "SURV_ESM"
     FO_BAN = "FO_BAN"
+    SECTOR = "SECTOR"
+    PRICE_BAND = "PRICE_BAND"  # share of the previous close, or NONE
 
 
 # Values that may belong to one security at a time (constraint symbol_unique_in_time).
@@ -41,6 +43,11 @@ UNIQUE_IDENTIFIERS = frozenset({Attr.ISIN, Attr.NSE_SYMBOL, Attr.BSE_SCRIP})
 ATTACH_ATTRS = (Attr.ISIN, Attr.NSE_SYMBOL, Attr.NSE_SERIES, Attr.BSE_SCRIP)
 
 _ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
+
+
+# The characters of an ISIN before its serial number: country, company, kind of security. A
+# split or a consolidation changes only what comes after them.
+ISIN_LINE = 9
 
 
 def is_valid_isin(isin: str) -> bool:

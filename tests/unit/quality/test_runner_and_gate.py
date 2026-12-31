@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from bt.data.quality.result import (
+    FOUND,
     SAMPLE_ROWS,
     CheckResult,
     DqBlocked,
@@ -130,8 +131,8 @@ def test_report_lookups_and_result_rules() -> None:
     assert (many.failed, many.blocks) == (True, False)
 
 
-def test_every_rule_of_the_spec_has_a_check_and_a_test_that_trips_it() -> None:
-    """Q01 to Q21 (spec 02 s8): each id is produced by the code and exercised by a test."""
+def test_every_rule_has_a_check_a_text_and_a_test_that_trips_it() -> None:
+    """Q01 to Q21 (spec 02 s8) and our own Q22 to Q25 (ADR 0066)."""
     code = "\n".join(p.read_text() for p in (REPO / "bt" / "data" / "quality").glob("*.py"))
     tests = "\n".join(
         p.read_text()
@@ -140,7 +141,8 @@ def test_every_rule_of_the_spec_has_a_check_and_a_test_that_trips_it() -> None:
             REPO / "tests" / "integration" / "test_dq_store.py",
         ]
     )
-    wanted = {f"Q{n:02d}" for n in range(1, 22)}
+    wanted = {f"Q{n:02d}" for n in range(1, 26)}
+    assert FOUND.keys() == wanted
     produced = set(re.findall(r'result\(\s*"(Q\d\d)"', code)) | set(
         re.findall(r'CheckResult\(\s*"(Q\d\d)"', code)
     )

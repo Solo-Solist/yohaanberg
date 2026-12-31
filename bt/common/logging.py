@@ -59,6 +59,9 @@ def configure_logging(*, level: str = "INFO", json: bool = True, service: str = 
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)
+    # A line for each request, with the whole address: that of Telegram has the token in it, and
+    # that of the sign of life is a secret itself. What was fetched is in ``raw.fetch_log``.
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
     structlog.contextvars.clear_contextvars()
     structlog.contextvars.bind_contextvars(service=service)
 

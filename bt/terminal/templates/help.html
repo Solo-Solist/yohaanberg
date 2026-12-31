@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Help</h1>
+{% if problem %}{{ parts.problem_of(problem) }}{% endif %}
+<p>Start typing anywhere and the letters go to the command line: <kbd>[BOOK] PAGE [DAY or SYMBOL]</kbd>, then <kbd>Enter</kbd>.</p>
+<table>
+  <thead><tr><th scope="col" class="l">Page</th><th scope="col" class="l">What it shows</th><th scope="col" class="l">For example</th></tr></thead>
+  <tbody>{% for entry in pages.values() %}<tr><th scope="row" class="l"><a href="/{{ book|urlencode }}/{{ entry.code }}">{{ entry.code }}</a></th><td class="l">{{ entry.text }}</td><td class="l"><kbd>{{ entry.code }}{{ {"session": " 2JUN", "symbol": " INFY"}.get(entry.takes, "") }}</kbd></td></tr>{% endfor %}</tbody>
+</table>
+<h2>Keys</h2>
+<table>
+  <tbody>
+  <tr><th scope="row" class="l"><kbd>/</kbd> or <kbd>Ctrl K</kbd></th><td class="l">Command line; <kbd>Esc</kbd> leaves it</td></tr>
+  <tr><th scope="row" class="l"><kbd>↑</kbd> <kbd>↓</kbd></th><td class="l">On TKT: the open ticket before or after</td></tr>
+  <tr><th scope="row" class="l"><kbd>Enter</kbd></th><td class="l">On TKT: type the price of the fill; once more records it and opens the next ticket</td></tr>
+  <tr><th scope="row" class="l"><kbd>Esc</kbd></th><td class="l">Leaves a field</td></tr>
+  </tbody>
+</table>
+<p>Pages look for new prices every half minute while the market is open, but not while you are typing.</p>
+<h2>Another account</h2>
+<p>A book is one account at the broker. <a href="/new">Begin a new book</a></p>
+{% if login %}
+<h2>Log out</h2>
+<p>The terminal closes by itself at 06:00.</p>
+<form method="post" action="/logout"><button class="second">Log out</button></form>
+{% endif %}
+{% endblock %}

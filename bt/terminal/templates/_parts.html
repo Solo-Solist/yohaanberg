@@ -1,0 +1,61 @@
+{% macro side(word) %}<span class="side {{ word|lower }}">{{ word }}</span>{% endmacro %}
+
+{# A gain or a loss with its sign. What is rounded to nothing is neither. #}
+{% macro signed(text) %}<span class="{{ {"+": "gain", "\u2212": "loss"}.get(text[0], "") }}">{{ text }}</span>{% endmacro %}
+
+{% macro made(value) %}{{ "-" if value is none else signed(value|grouped(plus=True)) }}{% endmacro %}
+
+{% macro share(value, places=2) %}{{ "-" if value is none else signed(value|percent(places, plus=True)) }}{% endmacro %}
+
+{% macro days(book, code, session, before, after) %}
+<nav class="days" aria-label="Other days">
+  {% if before %}<a href="/{{ book|urlencode }}/{{ code }}?session={{ before }}" rel="prev">{{ before|day }}</a>{% endif %}
+  <b>{{ session|day }} {{ session.year }}</b>
+  {% if after %}<a href="/{{ book|urlencode }}/{{ code }}?session={{ after }}" rel="next">{{ after|day }}</a>{% endif %}
+</nav>
+{% endmacro %}
+
+{# How far each level of risk is away. #}
+{% macro levels(readings) %}
+<table class="levels">
+  <thead><tr><th scope="col" class="l">Level</th><th scope="col" class="l">Measure</th><th scope="col">Now</th><th scope="col">Reached at</th><th scope="col" class="l">Used</th><th scope="col" class="l">What it asks for</th></tr></thead>
+  <tbody>
+  {% for row in readings %}
+  {% set reached = row.used is not none and row.used >= 1 %}
+  <tr>
+    <th scope="row" class="l">{{ row.level }}</th>
+    <td class="l">{{ row.text }}</td>
+    <td>{% if row.value is none %}no price{% elif row.value < 0 %}<span class="quiet">{{ (-row.value)|percent }} gained</span>{% else %}{{ row.value|percent }}{% endif %}</td>
+    <td>{{ row.limit|percent }}</td>
+    <td class="l">{% if row.used is not none %}<svg class="meter{{ ' reached' if reached else ' near' if row.used >= 0.75 }}" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="8"/><rect width="{{ [100 * row.used, 100]|min }}" height="8"/></svg> {{ row.used|percent(0) }}{% if reached %} <b class="loss">reached</b>{% endif %}{% endif %}</td>
+    <td class="l">{{ {"close": "close every position", "cut": "cut every position by half", "reduce": "no position gets larger", "loss": "a message, nothing stops"}[row.do] }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{% macro chart(content, label) %}
+<figure class="chart" data-chart="{{ content|json }}" aria-label="{{ label }}"></figure>
+{% endmacro %}
+
+{# Six digits from the authenticator app. #}
+{% macro code(focus=False) %}
+<label>Code from your phone <input name="code" size="8" required inputmode="numeric" autocomplete="one-time-code"{% if focus %} autofocus{% endif %}></label>
+{% endmacro %}
+
+{# What went wrong in the form that was sent. #}
+{% macro problem_of(problem) %}
+<p class="problem" role="alert">{{ (problem|string)[:1]|upper }}{{ (problem|string)[1:] }}.</p>
+{% endmacro %}
+
+{# Trades that a sheet does not have, and why. #}
+{% macro left_out(trades) %}
+{% if trades %}
+<details id="left-out"><summary>Left out of the sheet: {{ trades|length }}</summary>
+<table>
+  <thead><tr><th scope="col" class="l">Side</th><th scope="col" class="l">Symbol</th><th scope="col">Quantity</th><th scope="col" class="l">Why</th></tr></thead>
+  <tbody>{% for out in trades %}<tr><td class="l">{{ side(out.side.value) }}</td><td class="l">{{ out.symbol }}</td><td>{{ out.quantity|grouped }}</td><td class="l">{{ out.why|replace("_", " ") }}</td></tr>{% endfor %}</tbody>
+</table></details>
+{% endif %}
+{% endmacro %}

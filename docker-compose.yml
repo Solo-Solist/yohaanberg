@@ -1,20 +1,24 @@
 # BharatTerminal stack (spec 11 s8.1, README R1, R2, R21).
 #
-#   core   postgres, redis, migrate, api, caddy, prometheus, alertmanager, grafana
-#   batch  prefect-server, prefect-worker
+#   core   postgres, wal, backup, redis, migrate, api, caddy, prometheus, alertmanager, grafana
+#   batch  prefect-server, prefect-worker (nothing runs on them yet, ADR 0068)
 #   research  mlflow (trial registry)
-#   live   notifier (market-data gateway, reconciler etc. arrive in P4)
+#   live   notifier, schedule (starts the jobs of the day)
+#   restore  restore (only by hand, docs/recovery.md)
 #
 # There is no broker order gateway: trading is manual (R21).
 # Secrets are files under BT_SECRETS_DIR, mounted at /run/secrets/<name>. On the ops host
 # that directory is tmpfs filled by scripts/secrets-decrypt.sh; locally `make dev-secrets`.
 # Nothing binds to a public interface: ports publish on BT_BIND_ADDR (default loopback).
+# Prices, raw files and heads of the logs are in volumes, or in the folder BT_DATA_DIR (at the
+# end of this file).
 name: bharatterminal
 
 x-hardening: &hardening
   restart: unless-stopped
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
+  logging: {driver: local, options: {max-size: 10m, max-file: "5"}}  # Docker keeps all otherwise
 
 x-app: &app
   <<: *hardening
@@ -24,27 +28,47 @@ x-app: &app
     dockerfile: docker/Dockerfile
     args:
       GIT_SHA: ${BT_GIT_SHA:-unknown}
+  # Who owns what the programs write. The number is that of the image's own user.
+  user: "${BT_USER:-10001:10001}"
+  oom_score_adj: 500  # when memory runs out, before the database and before other programs
   read_only: true
   tmpfs: [/tmp]
   environment: &app-env
     BT_ENV: ${BT_ENV:-dev}
     BT_LOG_LEVEL: ${BT_LOG_LEVEL:-INFO}
     BT_REDIS_URL: redis://redis:6379/0
+    BT_BACKUP_HOST: backup:5432
+    BT_LAKE_ROOT: /data/lake
+    BT_RAW_ROOT: /data/raw
+    BT_ANCHOR_ROOT: /data/anchors
+    USER: ${USER:-bt}  # who decided it, in bt.jobs.corporate_actions
+
+x-postgres: &postgres
+  <<: *hardening
+  image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+  secrets: [postgres_password]
 
 services:
   postgres:
-    <<: *hardening
-    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    <<: *postgres
     profiles: [core]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    # Compiling a query of the views in schema live takes 0.3 s, running it 2 ms. Changes that
+    # nobody has copied are kept up to 10 GB, so that they cannot fill the disk.
+    command:
+      - postgres
+      - -cjit=off
+      - -chba_file=/etc/postgresql/pg_hba.conf
+      - -cmax_slot_wal_keep_size=10GB
     environment:
+      POSTGRES_INITDB_ARGS: --data-checksums
       POSTGRES_USER: bt
       POSTGRES_DB: bt
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets: [postgres_password]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/postgres/01-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_POSTGRES_PORT:-5432}:5432"]
     shm_size: 256m
     healthcheck:
@@ -52,6 +76,68 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Every change of the database, copied within a second (docs/recovery.md).
+  wal:
+    <<: *postgres
+    profiles: [core]
+    init: true
+    stop_signal: SIGTERM  # the image says SIGINT, for the server
+    entrypoint: ["bash", "/backup.sh", "wal"]
+    volumes:
+      - backup:/backup
+      - ./docker/backup/backup.sh:/backup.sh:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "bash", "/backup.sh", "slot", "active"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # A full copy each night. The server in this container has what was read back from it, for the
+  # check in the morning (bt.jobs.backup); healthy means that this server answers.
+  backup:
+    <<: *postgres
+    profiles: [core]
+    init: true
+    stop_signal: SIGTERM
+    entrypoint: ["bash", "/backup.sh", "nightly"]
+    volumes:
+      - backup:/backup
+      - restored:/var/lib/postgresql/data
+      - lake:/data/lake:ro
+      - raw:/data/raw:ro
+      - anchors:/data/anchors:ro
+      - ./docker/backup/backup.sh:/backup.sh:ro
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    ports: ["${BT_BIND_ADDR:-127.0.0.1}:${BT_RESTORED_PORT:-5433}:5432"]
+    shm_size: 256m
+    depends_on:
+      wal: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "bt", "-d", "bt"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  # docker compose run --rm restore [TIME]: everything into the empty volumes of a new machine.
+  restore:
+    <<: *postgres
+    profiles: [restore]
+    restart: "no"
+    entrypoint: ["bash", "/backup.sh", "restore"]
+    environment:
+      OWNER: "${BT_USER:-10001:10001}"
+    volumes:
+      - backup:/backup
+      - pgdata:/var/lib/postgresql/data
+      - lake:/data/lake
+      - raw:/data/raw
+      - anchors:/data/anchors
+      - ./docker/backup/backup.sh:/backup.sh:ro
+    shm_size: 256m
 
   redis:
     <<: *hardening
@@ -80,7 +166,16 @@ services:
   api:
     <<: *app
     profiles: [core]
-    secrets: [bt_postgres_dsn]
+    environment:
+      <<: *app-env
+      BT_API_HOST: 0.0.0.0
+      BT_TERMINAL_HOST: ${BT_TERMINAL_HOST:-}
+      BT_TELEGRAM_DRY_RUN: ${BT_TELEGRAM_DRY_RUN:-true}
+      BT_TELEGRAM_CHAT_ID: ${BT_TELEGRAM_CHAT_ID:-}
+      BT_ALIVE_URL: ${BT_ALIVE_URL:-}
+      BT_PROMETHEUS_URL: http://prometheus:9090
+    secrets: [bt_postgres_dsn, bt_telegram_bot_token, bt_login_key]
+    volumes: ["anchors:/data/anchors:ro"]  # the page HLTH says when the last heads were stored
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -203,7 +298,7 @@ services:
 
   prefect-worker:
     <<: *hardening
-    # Stock image until the first flow exists; P4-03 switches this to the app image.
+    # Stock image until there is a flow. The jobs of the day do not need one (ADR 0068).
     image: prefecthq/prefect:3.9.6-python3.12@sha256:816066a3b3820b208daf9709b7084b0164128b1231c0942ebd1ee5369fb05468
     profiles: [batch]
     command: ["prefect", "worker", "start", "--pool", "bt-batch", "--type", "process"]
@@ -303,6 +398,28 @@ services:
       timeout: 5s
       retries: 5
 
+  # Starts the jobs of config/schedule.yaml. The Kite CLI is not in this image: with a book at
+  # the broker run `python -m bt.jobs.schedule` on the machine that has it, not here.
+  schedule:
+    <<: *app
+    profiles: [live]
+    init: true
+    mem_limit: ${BT_MEMORY_LIMIT:-0}  # for each job by hand too (scripts/job)
+    command: ["python", "-m", "bt.jobs.schedule"]
+    environment:
+      <<: *app-env
+      BT_TELEGRAM_DRY_RUN: ${BT_TELEGRAM_DRY_RUN:-true}
+      BT_TELEGRAM_CHAT_ID: ${BT_TELEGRAM_CHAT_ID:-}
+      BT_ALIVE_URL: ${BT_ALIVE_URL:-}
+      BT_PROMETHEUS_URL: http://prometheus:9090
+    secrets: [bt_postgres_dsn, bt_telegram_bot_token]
+    volumes:
+      - lake:/data/lake
+      - raw:/data/raw
+      - anchors:/data/anchors
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
 secrets:
   postgres_password:
     file: ${BT_SECRETS_DIR:-./.secrets}/postgres_password
@@ -316,9 +433,32 @@ secrets:
     file: ${BT_SECRETS_DIR:-./.secrets}/grafana_admin_password
   bt_telegram_bot_token:
     file: ${BT_SECRETS_DIR:-./.secrets}/bt_telegram_bot_token
+  bt_login_key:
+    file: ${BT_SECRETS_DIR:-./.secrets}/bt_login_key
 
+# With BT_DATA_DIR and BT_BACKUP_DIR four of them are folders. When one is not there, because its
+# disk is not, nothing starts that needs it. As a path in a service Docker would make it, empty.
 volumes:
   pgdata:
+  backup:
+    driver_opts:
+      type: ${BT_BACKUP_DIR:+none}
+      o: ${BT_BACKUP_DIR:+bind}
+      device: ${BT_BACKUP_DIR:-}
+  lake:
+    driver_opts: &folder
+      type: ${BT_DATA_DIR:+none}
+      o: ${BT_DATA_DIR:+bind}
+      device: ${BT_DATA_DIR:+$BT_DATA_DIR/lake}
+  raw:
+    driver_opts:
+      <<: *folder
+      device: ${BT_DATA_DIR:+$BT_DATA_DIR/raw}
+  anchors:
+    driver_opts:
+      <<: *folder
+      device: ${BT_DATA_DIR:+$BT_DATA_DIR/anchors}
+  restored:
   redisdata:
   caddydata:
   promdata:

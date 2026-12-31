@@ -35,7 +35,7 @@ from bt.data.store.release import (
 from tests.integration.test_core_stack import _dsn
 from tests.unit.adjust.adjust_fixtures import closes, eod, record
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 NOW = dt.datetime(2024, 3, 8, 13, 0, tzinfo=UTC)
 SHA = "b" * 40
 

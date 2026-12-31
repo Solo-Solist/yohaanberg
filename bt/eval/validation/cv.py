@@ -232,7 +232,9 @@ def check_no_leak(split: Split, t0: ArrayLike, t1: ArrayLike, embargo: int = 0) 
     """Pitfall P21: no training label interval overlaps a test span and no training
     ``t0`` lies in the embargo window after one. Raises ``CVLeakError`` otherwise."""
     start, end = _intervals(t0, t1)
-    if np.intersect1d(split.train, split.test).size:
+    trained = np.zeros(len(start), dtype=bool)
+    trained[split.train] = True
+    if trained[split.test].any():
         raise CVLeakError("a sample is in both the training and the test set")
     train_start, train_end = start[split.train], end[split.train]
     for first, last in split.test_spans:

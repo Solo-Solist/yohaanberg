@@ -3,7 +3,9 @@
 ``publish`` compares incoming rows with what the release already holds, by the dataset's
 key:
 
-- a key the release does not hold is added, in a new file of its partition;
+- a key the release does not hold is added, in a new file of its partition. A partition
+  that has ``MOST_FILES`` files already is written again as one, or a year of evenings
+  would be 250 files that every reader opens and every manifest lists;
 - a key it holds with the same values is left alone, so re-ingesting a source that is
   already in the lake adds no row and no file (AT-11);
 - a key it holds with different values is a revision by the source: the partition is
@@ -12,6 +14,9 @@ key:
 
 Provenance columns (which document a row came from and when it was read) do not make a
 row different.
+
+A key that the incoming rows no longer have stays, unless they are ``whole_days``: then the
+source took it back, which is a revision too.
 """
 
 from __future__ import annotations
@@ -23,10 +28,15 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from bt.data.store.canonical import EQ_EOD_SCHEMA, FO_EOD_SCHEMA
+from bt.data.store.canonical import (
+    EQ_EOD_SCHEMA,
+    EQ_SIZE_SCHEMA,
+    FO_EOD_SCHEMA,
+    INDEX_EOD_SCHEMA,
+)
 from bt.data.store.release import LakeReader, ReleaseBuilder, ReleaseError, ReleaseFile
 
-_DATE_PARTS = ("year", "month")
+MOST_FILES = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,15 +74,30 @@ FO_EOD = DatasetSpec(
     partition_by=("exchange", "year", "month"),
     sort_by=("contract_id", "trade_date"),
 )
+INDEX_EOD = DatasetSpec(
+    name="index_eod",
+    schema=INDEX_EOD_SCHEMA,
+    key=("trade_date", "exchange", "index_code"),
+    partition_by=("exchange", "year"),
+    sort_by=("index_code", "trade_date"),
+)
+EQ_SIZE = DatasetSpec(
+    name="eq_size",
+    schema=EQ_SIZE_SCHEMA,
+    key=("trade_date", "exchange", "security_id"),
+    partition_by=("exchange", "year"),
+    sort_by=("security_id", "trade_date"),
+)
 
 
 @dataclass(frozen=True, slots=True)
 class Revision:
-    """A row the source changed after it was published."""
+    """A row the source changed after it was published, or took back."""
 
     dataset: str
     key: tuple[Any, ...]
     columns: tuple[str, ...]
+    gone: bool = False
 
 
 @dataclass(slots=True)
@@ -137,6 +162,19 @@ def _differences(spec: DatasetSpec, new: pa.Table, old: pa.Table) -> list[Revisi
     return out
 
 
+def _taken_back(spec: DatasetSpec, new: pa.Table, old: pa.Table) -> list[Revision]:
+    """Rows of ``old`` on the days of ``new`` that ``new`` does not have."""
+    keys = list(spec.key)
+    days = new.select([spec.date_column]).group_by(spec.date_column).aggregate([])
+    same_days = old.select(keys).join(days, keys=spec.date_column, join_type="left semi")
+    gone = same_days.join(new.select(keys), keys=keys, join_type="left anti")
+    columns = tuple(name for name in spec.compared if name not in keys)
+    return [
+        Revision(spec.name, tuple(row[k] for k in keys), columns, gone=True)
+        for row in gone.sort_by([(k, "ascending") for k in keys]).to_pylist()
+    ]
+
+
 def _upsert(
     builder: ReleaseBuilder,
     reader: LakeReader,
@@ -144,6 +182,7 @@ def _upsert(
     partition: Mapping[str, str | int],
     incoming: pa.Table,
     report: PublishReport,
+    whole_days: bool,
 ) -> None:
     keys = list(spec.key)
     held = builder.partition_files(spec.name, partition)
@@ -174,9 +213,11 @@ def _upsert(
             before.select(spec.compared).sort_by(order),
         )
     report.unchanged += again.num_rows - len(revisions)
+    if whole_days:
+        revisions += _taken_back(spec, incoming, existing)
     report.added += fresh.num_rows
     report.revisions.extend(revisions)
-    if revisions:
+    if revisions or (fresh.num_rows and len(held) >= MOST_FILES):
         revised_keys = pa.Table.from_pylist(
             [dict(zip(keys, r.key, strict=True)) for r in revisions],
             schema=pa.schema([spec.schema.field(k) for k in keys]),
@@ -203,14 +244,19 @@ def _upsert(
 
 
 def publish(
-    builder: ReleaseBuilder, spec: DatasetSpec, table: pa.Table, *, reader: LakeReader | None = None
+    builder: ReleaseBuilder,
+    spec: DatasetSpec,
+    table: pa.Table,
+    *,
+    reader: LakeReader | None = None,
+    whole_days: bool = False,
 ) -> PublishReport:
     """Put the rows of ``table`` into the release being built. See the module text."""
     _check(spec, table)
     report = PublishReport(spec.name)
     lake = reader or LakeReader(builder.lake_root)
     for partition, rows in _partitions(spec, table):
-        _upsert(builder, lake, spec, partition, rows, report)
+        _upsert(builder, lake, spec, partition, rows, report, whole_days)
     return report
 
 

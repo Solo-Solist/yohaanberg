@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Profit and loss</h1>
+{% if closes or seen.today is not none %}
+<table class="periods">
+  <thead><tr><td></td>{% for name, _, _ in periods %}<th scope="col">{{ name }}</th>{% endfor %}</tr></thead>
+  <tbody>
+    <tr><th scope="row" class="l">Made, ₹</th>{% for _, inr, _ in periods %}<td>{{ parts.made(inr) }}</td>{% endfor %}</tr>
+    <tr><th scope="row" class="l">Return</th>{% for _, _, growth in periods %}<td>{{ parts.share(growth) }}</td>{% endfor %}</tr>
+  </tbody>
+</table>
+{% endif %}
+{% if charts %}
+<div class="split even">
+  <section><h2>Value without deposits, start = 100</h2>{{ parts.chart(charts.value, "Value of the book by day, free of deposits") }}</section>
+  <section><h2>Below the highest close</h2>{{ parts.chart(charts.drawdown, "Drawdown by day") }}</section>
+</div>
+{% endif %}
+<div class="split">
+<section>
+<h2>By day</h2>
+{% if closes %}
+<div class="wide">
+<table>
+  <thead><tr><th scope="col" class="l">Close of</th><th scope="col">Value, ₹</th><th scope="col">Made, ₹</th><th scope="col">Return</th><th scope="col">Below the highest</th>{% if not at.paper %}<th scope="col">Paid in or out, ₹</th>{% endif %}</tr></thead>
+  <tbody>{% for row in closes[:60] %}
+  <tr><th scope="row" class="l">{{ row.session|day }} {{ row.session.year }}</th><td>{{ row.nav|grouped }}</td><td>{{ parts.made(row.pnl) }}</td><td>{{ parts.share(row.share) }}</td><td>{{ row.drawdown|percent }}</td>{% if not at.paper %}<td>{{ row.paid|grouped(0, True) if row.paid|abs > 0.5 else "-" }}</td>{% endif %}</tr>
+  {% endfor %}</tbody>
+</table>
+</div>
+{% else %}
+<p class="quiet">No close is on record yet. <code>python -m bt.jobs.alarms close {{ book }}</code> writes one down after the last comparison with the broker; the drawdown is measured from the highest of them.</p>
+{% endif %}
+</section>
+{% if not at.paper %}
+<section>
+<h2>Money that came or went</h2>
+{% if query.get("paid") %}<p class="notice" role="status">It is on record.</p>{% endif %}
+{% if problem %}{{ parts.problem_of(problem) }}{% endif %}
+<form method="post" action="/{{ book|urlencode }}/PNL/money" class="fields">
+  <input type="hidden" name="written" value="{{ written }}">
+  <label>₹ <input name="amount" size="12" inputmode="decimal" required autocomplete="off" value="{{ typed.get('amount', '') }}"></label>
+  <label>was <select name="kind">
+    {% for value, name in (("in", "paid in"), ("out", "taken out"), ("income", "a dividend or interest")) %}<option value="{{ value }}"{% if typed.get("kind") == value %} selected{% endif %}>{{ name }}</option>{% endfor %}
+  </select></label>
+  <label>Note <input name="note" size="24" required autocomplete="off" value="{{ typed.get('note', '') }}"></label>
+  <button>Put it on record</button>
+</form>
+{% if money %}
+<table>
+  <thead><tr><th scope="col" class="l">Written down</th><th scope="col">₹</th><th scope="col" class="l">Kind</th><th scope="col" class="l">Note</th></tr></thead>
+  <tbody>{% for row in money %}<tr><td class="l">{{ row.created_at|ist_date|day }} {{ row.created_at|time }}</td><td>{{ row.amount|grouped(0, True) }}</td><td class="l">{{ "dividend or interest" if row.kind == "income" else "paid in" if row.amount > 0 else "taken out" }}</td><td class="l">{{ row.note }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+</section>
+{% endif %}
+</div>
+{% endblock %}

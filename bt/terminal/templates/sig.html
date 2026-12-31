@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% macro number(value) %}{{ value|grouped(2, True) if value is not none else "-" }}{% endmacro %}
+{% block main %}
+{% if symbol %}
+<h1>Signals of {{ symbol }}</h1>
+{% if rows %}
+{% if place %}<p>In the plan for {{ planned|day }}: {{ place.target|grouped }} shares, {{ place.goal|percent }} of the value and {{ place.benchmark|percent }} of the index{% if place.waits %}; it waits: {{ place.waits }}{% endif %}. <a href="/{{ book|urlencode }}/TGT">All targets</a></p>{% endif %}
+<div class="split">
+<section>
+<h2>Score and expected return</h2>
+<table>
+  <thead><tr><th scope="col" class="l">As of</th><th scope="col" class="l">Strategy</th><th scope="col" class="l">Signal</th><th scope="col">Value</th><th scope="col">Expected in 21 sessions</th></tr></thead>
+  <tbody>{% for row in rows %}<tr><td class="l">{{ row.as_of|ist_date|day }} {{ row.as_of|time }}</td><td class="l">{{ row.strategy_id }}</td><td class="l">{{ row.signal_name }}</td><td>{{ number(row.value) }}</td><td>{{ parts.share(row.payload.get("expected", {}).get("21")) }}</td></tr>{% endfor %}</tbody>
+</table>
+</section>
+{% if factors %}
+<section>
+<h2>What the last score is made of</h2>
+<table>
+  <thead><tr><th scope="col" class="l">Factor</th><th scope="col">Value</th>{% for days in horizons %}<th scope="col">Weight, {{ days }} sessions</th>{% endfor %}</tr></thead>
+  <tbody>{% for row in factors %}<tr><th scope="row" class="l">{{ row.name }}</th><td>{{ number(row.value) }}</td>{% for weight in row.weights %}<td>{{ weight|percent(0, True) if weight is not none else "-" }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table>
+<p class="quiet">A value is the place of the share among all others: 0 is the middle, +1 is better than five of six.</p>
+</section>
+{% endif %}
+</div>
+{% else %}<p class="quiet">There are no signals of {{ symbol }} on record.</p>{% endif %}
+{% else %}
+<h1>Signals</h1>
+{% for run in runs %}
+<h2>{{ run.strategy_id }} {{ run.strategy_version }}, as of {{ run.as_of|ist_date|day }} {{ run.as_of|time }}</h2>
+<p class="quiet">{% if run.horizons %}Expected returns are those beyond the market. {% endif %}Written down {{ run.created_at|ist_date|day }} {{ run.created_at|time }}, data {{ run.data_snapshot_id }}, program {{ run.code_git_sha[:12] }}.</p>
+<div class="wide">
+<table>
+  <thead><tr><th scope="col" class="l">Symbol</th>{% for name in run.names %}<th scope="col">{{ name }}</th>{% endfor %}{% for days in run.horizons %}<th scope="col">Expected, {{ days }} sessions</th>{% endfor %}{% if run.chances %}<th scope="col">Chance to be among the best</th><th scope="col">Among the worst</th>{% endif %}</tr></thead>
+  <tbody>{% for row in run.rows %}<tr><th scope="row" class="l"><a href="?symbol={{ row.symbol|urlencode }}">{{ row.symbol }}</a></th>{% for name in run.names %}<td>{{ number(row["values"].get(name)) }}</td>{% endfor %}{% for days in run.horizons %}<td>{{ parts.share(row.expected.get(days)) }}</td>{% endfor %}{% if run.chances %}<td>{{ row.top|percent(0) if row.top is not none else "-" }}</td><td>{{ row.bottom|percent(0) if row.bottom is not none else "-" }}</td>{% endif %}</tr>{% endfor %}</tbody>
+</table>
+</div>
+{% else %}
+<p class="quiet">There are no signals on record. The evening run writes them down after 19:00: <code>python -m bt.jobs.signals</code></p>
+{% endfor %}
+{% endif %}
+{% endblock %}

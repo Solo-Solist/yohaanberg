@@ -1,0 +1,29 @@
+# The first two levels of NSE's classification of companies: macro-economic sectors and
+# their sectors. Schema: bt/signals/panels.py. The column "Industry" of the lists of index
+# members holds the sector, there without its commas.
+# Source: structure of July 2023,
+# https://niftyindices.com/docs/default-source/default-document-library/industry-classification/nse-indices_industry-classification-structure-2023-07.pdf
+# The order gives each sector its number, so add a new one at the end of its group only
+# together with a new run of everything that was computed.
+macro_sectors:
+  Commodities: [Chemicals, Construction Materials, Metals & Mining, Forest Materials]
+  Consumer Discretionary:
+    - Automobile and Auto Components
+    - Consumer Durables
+    - Textiles
+    - Media, Entertainment & Publication
+    - Realty
+    - Consumer Services
+  Energy: ["Oil, Gas & Consumable Fuels"]
+  Fast Moving Consumer Goods: [Fast Moving Consumer Goods]
+  Financial Services: [Financial Services]
+  Healthcare: [Healthcare]
+  Industrials: [Construction, Capital Goods]
+  Information Technology: [Information Technology]
+  Services: [Services]
+  Telecommunication: [Telecommunication]
+  Utilities: [Power, Utilities]
+  Diversified: [Diversified]
+
+# Banks, NBFCs, housing finance and insurers (spec 04 D10).
+financial: [Financial Services]

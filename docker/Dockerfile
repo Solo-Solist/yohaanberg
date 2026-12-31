@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# One image for every Python service (api, notifier, migrate, later jobs).
+# One image for every Python service (api, notifier, migrate, schedule with its jobs).
 # Base image is pinned by digest (spec 11 s8.1); Renovate updates it.
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -40,6 +40,8 @@ COPY --from=build /app/.venv /app/.venv
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY config ./config
+# A new volume takes over who owns the directory it is mounted on.
+RUN install -d -o bt -g bt /data/lake /data/raw /data/anchors
 ARG GIT_SHA=unknown
 ENV PATH=/app/.venv/bin:$PATH \
     BT_GIT_SHA=$GIT_SHA \

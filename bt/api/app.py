@@ -1,7 +1,8 @@
-"""Terminal API. P0 scope: liveness, dependency health and metrics (spec 11 s6).
+"""Liveness, dependency health and metrics (spec 11 s6), and at ``/`` the terminal with its own
+API (P4-11, P4-12).
 
-Business endpoints and authentication arrive with ticket P4-11. Until then the API is
-reachable only inside the compose network / VPN.
+What is here needs no login and tells nothing about a book: Docker, Caddy and Prometheus ask for
+it.
 """
 
 from __future__ import annotations
@@ -17,10 +18,22 @@ from fastapi import APIRouter, FastAPI, Response, status
 from prometheus_client import make_asgi_app
 from pydantic import BaseModel
 
+from bt.common.disk import Room
 from bt.common.logging import configure_logging, get_logger
-from bt.common.metrics import DEP_LATENCY, DEP_UP, git_sha, set_build_info
+from bt.common.metrics import (
+    DEP_LATENCY,
+    DEP_UP,
+    DISK_FREE,
+    DISK_SHARE,
+    HEARTBEAT,
+    git_sha,
+    set_build_info,
+)
 from bt.common.settings import Settings, get_settings
 from bt.common.timeutil import SystemClock, format_ist
+from bt.jobs.backup import LAST_CHANGE
+from bt.live.schedule import LAST_SIGN
+from bt.terminal.app import create_terminal
 
 SERVICE = "api"
 REQUIRED_EXTENSIONS = frozenset({"btree_gist", "vector"})
@@ -64,6 +77,12 @@ def postgres_check(settings: Settings) -> DepCheck:
         ):
             await cur.execute("SELECT extname FROM pg_extension")
             present = {row[0] for row in await cur.fetchall()}
+            await cur.execute(LAST_SIGN)
+            last = await cur.fetchone()
+            HEARTBEAT.labels(name="schedule").set(last[0].timestamp() if last else 0)
+            await cur.execute(LAST_CHANGE)
+            last = await cur.fetchone()
+            HEARTBEAT.labels(name="backup").set(last[0].timestamp() if last else 0)
         missing = sorted(REQUIRED_EXTENSIONS - present)
         if missing:
             return DepStatus(status="down", detail=f"missing extensions: {', '.join(missing)}")
@@ -116,7 +135,8 @@ def create_app(
     clock = SystemClock()
     version = metadata.version("bharatterminal")
 
-    app = FastAPI(title="BharatTerminal API", version=version, docs_url="/api/docs")
+    # No page of documentation: it would run a script of another site next to the terminal.
+    app = FastAPI(title="BharatTerminal API", version=version, docs_url=None, redoc_url=None)
     router = APIRouter(prefix="/api/v1")
 
     @router.get("/health")
@@ -133,8 +153,13 @@ def create_app(
 
     @router.get("/health/deps")
     async def health_deps(response: Response) -> DepsHealth:
-        """Readiness: 200 only if every dependency is reachable and correctly set up."""
+        """Readiness: 200 only if every dependency is reachable and correctly set up. Docker asks
+        every 15 seconds, which keeps the metrics up to date."""
         deps = {name: await _run_check(name, check) for name, check in checks.items()}
+        for folder in ("lake", "raw", "anchor"):
+            room = Room.of(getattr(settings, f"{folder}_root"))
+            DISK_FREE.labels(folder=folder).set(room.free)
+            DISK_SHARE.labels(folder=folder).set(room.share)
         healthy = all(dep.status == "ok" for dep in deps.values())
         if not healthy:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
@@ -142,4 +167,5 @@ def create_app(
 
     app.include_router(router)
     app.mount("/metrics", make_asgi_app())
+    app.mount("/", create_terminal(settings))
     return app

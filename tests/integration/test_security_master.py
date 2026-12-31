@@ -22,7 +22,7 @@ from bt.data.master.security_master import (
 )
 from tests.integration.test_core_stack import _dsn
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 
 LISTED = dt.datetime(2011, 1, 3, 3, 45, tzinfo=UTC)
 # NSE circular 0036/2026 dated 2026-01-08: KOTAKBANK sub-division Rs 5 -> Re 1, new ISIN

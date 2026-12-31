@@ -4,6 +4,7 @@ actions on holdings that reproduce the returns engine (P9), delisting cash (P5).
 from __future__ import annotations
 
 import datetime as dt
+import json
 from decimal import Decimal
 
 import pytest
@@ -191,6 +192,22 @@ def test_a_delisted_holding_becomes_cash() -> None:
     ledger.buy(3, 1, D("10"), D(0), settle_on=T0)
     with pytest.raises(ValueError, match="must not be negative"):
         ledger.delist(3, D("-1"), cash_due=T2)
+
+
+def test_a_ledger_comes_back_from_its_state() -> None:
+    ledger = Ledger(D("100000"), usable_sale_proceeds=D("0.5"))
+    ledger.buy(7, 100, D("250.55"), D("31.20"), settle_on=T1)
+    ledger.buy(3, 10, D("99.05"), D("1.00"), settle_on=T2)
+    ledger.sell(7, 40, D("251"), D("12.40"), settle_on=T2)
+    ledger.receivables.append(CashFlow(T2, D("5.25"), "DIVIDEND"))
+    back = Ledger.from_state(json.loads(json.dumps(ledger.state())), usable_sale_proceeds=D("0.5"))
+    assert back.state() == ledger.state()
+    assert back.positions == {7: 60, 3: 10}
+    assert back.receivables == sorted(ledger.receivables, key=lambda f: str(f.amount))
+    assert back.buying_power() == ledger.buying_power()
+    for day in (T1, T2):
+        assert back.settle(day) == ledger.settle(day) != 0
+    assert (back.free, back.blocked) == (ledger.free, ledger.blocked)
 
 
 def test_equal_books_have_equal_state_hashes() -> None:

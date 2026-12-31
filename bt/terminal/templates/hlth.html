@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Health</h1>
+{% if jobs %}
+<table class="steps">
+  <thead><tr><th scope="col">From</th><th scope="col" class="l">Job of today</th><th scope="col" class="l">State</th><th scope="col" class="l">Result</th></tr></thead>
+  <tbody>{% for job in jobs %}
+  <tr class="{{ job.state }}"><td>{{ job.time.strftime("%H:%M") }}</td><td class="l">{{ job.name }}</td><td class="l"><span class="state {{ job.state }}">{{ {"wrong": "look at it"}.get(job.state, job.state) }}</span></td><td class="l">{{ job.result }}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% else %}
+<p>The exchange is closed today, so no job starts.</p>
+{% endif %}
+<h2>What has to be right</h2>
+<table class="checks">
+  <thead><tr><th scope="col" class="l">What</th><th scope="col" class="l">State</th><th scope="col" class="l">Last</th><th scope="col" class="l">What runs it</th></tr></thead>
+  <tbody>{% for check in checks %}
+  <tr><th scope="row" class="l">{{ check.name }}</th><td class="l">{% if check.good is none %}{% elif check.good %}<span class="state done">good</span>{% else %}<b class="state wrong">look at it</b>{% endif %}</td><td class="l">{{ check.text }}</td><td class="l quiet">{{ check.advice }}</td></tr>
+  {% endfor %}</tbody>
+</table>
+<h2>Logs</h2>
+<p>Each row of a log is chained to the one before it. This works every hash out again; it takes a while when the logs are long.</p>
+<form method="post" action="/{{ book|urlencode }}/HLTH/logs"><button class="second">Check the logs now</button></form>
+{% if chains %}
+<table>
+  <thead><tr><th scope="col" class="l">Log</th><th scope="col">Rows</th><th scope="col" class="l">Result</th></tr></thead>
+  <tbody>{% for chain in chains %}<tr><th scope="row" class="l">{{ chain.log }}</th><td>{{ chain.rows|grouped }}</td><td class="l">{% if chain.breaks %}<b class="state wrong">changed</b> row {{ chain.breaks[0].seq }} {{ chain.breaks[0].problem }}{% else %}<span class="state done">as written</span>{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+<p><a href="/grafana">Grafana</a> has the measurements of the machine and the services.</p>
+{% endblock %}

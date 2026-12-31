@@ -28,7 +28,7 @@ from tests.conftest import CONFIG_DIR
 from tests.integration.test_core_stack import _dsn
 from tests.unit.indices import index_fixtures as fx
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 D = dt.date
 
 

@@ -17,6 +17,7 @@ build/
 /lake/
 /raw/
 /runs/
+/anchors/
 /mlruns/
 *.parquet
 *.duckdb

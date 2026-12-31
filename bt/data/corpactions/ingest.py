@@ -42,7 +42,14 @@ from bt.common.timeutil import IST, to_utc
 from bt.data.corpactions import factors
 from bt.data.corpactions.store import HELD_STATUSES, CaRecord, StoredCa
 from bt.data.corpactions.subject import CaType, ParsedAction, parse_subject
-from bt.data.master.identifiers import IdentifierIndex, Miss, Resolution
+from bt.data.master.identifiers import (
+    ISIN_LINE,
+    Attr,
+    IdentifierIndex,
+    Method,
+    Miss,
+    Resolution,
+)
 from bt.data.parsers.corporate_actions import CaAnnouncement
 
 EX_DATE_OPEN = dt.time(9, 0)
@@ -108,7 +115,9 @@ def resolve(index: IdentifierIndex, announcement: CaAnnouncement) -> Resolution:
     """The security an announcement is about, on its ex-date.
 
     An action that changes the ISIN may be quoted with the ISIN of the last cum day, so
-    an identifier unknown on the ex-date is tried once more on the day before.
+    an identifier unknown on the ex-date is tried once more on the day before. It may also
+    be quoted with the ISIN that it brings: then the share is the one with this symbol, if
+    the two numbers differ in nothing but the serial part.
     """
     resolution = Resolution(None, miss=Miss.NO_IDENTIFIER)
     for day in (announcement.ex_date, announcement.ex_date - dt.timedelta(days=1)):
@@ -124,7 +133,13 @@ def resolve(index: IdentifierIndex, announcement: CaAnnouncement) -> Resolution:
                 series=announcement.series,
             )
         if resolution.attached:
-            break
+            return resolution
+    if announcement.exchange == "NSE" and announcement.isin and announcement.symbol:
+        day = announcement.ex_date
+        security_id = index.lookup(Attr.NSE_SYMBOL, announcement.symbol, day)
+        held = index.value_of(security_id, Attr.ISIN, day) if security_id is not None else None
+        if held is not None and held[:ISIN_LINE] == announcement.isin[:ISIN_LINE]:
+            return Resolution(security_id, Method.SYMBOL_SERIES)
     return resolution
 
 

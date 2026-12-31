@@ -52,15 +52,26 @@ sizing:                             # spec 07 D4, D5, s4; used by bt/portfolio/s
     max_weight_change: 0.25         # ASSUMPTION: points of capital per month
     drawdown_floor_fraction_of_hwm: 0.85
 
+tickets:                            # README R21, spec 07 s7.2, spec 11 s4.4; and k0_ticket below
+  max_per_day: 20
+  max_price_deviation_futures: 0.02 # shares: k0_ticket.max_price_deviation
+  crossing: 0.005                   # an order that should fill at once: this far past the last price
+  max_order_inr: 50000000           # 5 crore
+  max_order_nav: 0.02
+  max_order_shares: 100000          # Kite refuses larger orders in shares when the depth is thin
+
 kill_ladder:                        # spec 07 s8; manual actions per README R21
+  warning_loss_nav: 0.010           # spec 11 s8.2: a day this bad is told (P2), nothing stops
   k0_ticket:
     max_price_deviation: 0.03       # ticket reference price vs last price
     max_signal_age_minutes: 15
   k1_sleeve_intraday:
     pnl_sigma_multiple: 2.5         # sleeve P&L below -2.5 x sleeve daily sigma budget
-    position_mismatch_seconds: 60
-    stale_quote_seconds: 5
+    position_mismatch_seconds: 60   # by hand: three comparisons a day (bt.jobs.reconcile)
+    stale_quote_seconds: 30         # spec 11 s4.5; the 5 s of spec 07 are for a stream
     stale_quote_held_fraction: 0.10
+    urgent_fill_fraction: 0.30      # of the risk tickets, by value ...
+    urgent_fill_from: "15:15"       # ... from this time on
   k2_book_intraday:
     loss_nav: 0.015
     loss_daily_vol_multiple: 2.5

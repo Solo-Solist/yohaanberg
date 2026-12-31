@@ -152,6 +152,39 @@ def test_a_revised_row_rewrites_its_partition_and_old_releases_keep_reading_the_
     ]
 
 
+def test_a_row_that_the_source_took_back_goes_when_the_days_are_whole(tmp_path: Path) -> None:
+    before = release_of(
+        tmp_path,
+        None,
+        session(DAY1, {7: "100.00", 8: "50.00"}),
+        session(DAY2, {7: "101.00", 8: "51.00", 9: "10.00"}),
+    )
+    again = session(DAY2, {7: "101.00", 8: "51.50"})
+    with builder(tmp_path, before) as b:
+        report = publish(b, EQ_EOD, again)
+        assert (report.changed, report.unchanged) == (1, 1)
+    with builder(tmp_path, before) as b:
+        report = publish(b, EQ_EOD, again, whole_days=True)
+        after = b.commit()
+    changed, gone = report.revisions
+    assert (changed.key[2], changed.gone) == ("S8", False)
+    assert (gone.key[2], gone.gone) == ("S9", True)
+    assert gone.key[0] == DAY2
+    assert "close" in gone.columns
+    assert not {*gone.columns} & {"symbol", "ingested_at"}
+    assert (report.added, report.unchanged) == (0, 1)
+    rows = LakeReader(tmp_path).load("eq_eod", after.release_id, sort_by=ORDER)
+    held = [(r["trade_date"], r["security_id"], str(r["close"])) for r in rows.to_pylist()]
+    assert held == [
+        (DAY1, 7, "100.0000"), (DAY2, 7, "101.0000"), (DAY1, 8, "50.0000"), (DAY2, 8, "51.5000")
+    ]  # fmt: skip
+    assert LakeReader(tmp_path).load("eq_eod", before.release_id).num_rows == 5
+    # The same once more is nothing new, and another day says nothing about this one.
+    with builder(tmp_path, after) as b:
+        assert publish(b, EQ_EOD, reread(again), whole_days=True).revisions == []
+        assert publish(b, EQ_EOD, session(DAY3, {7: "1.00"}), whole_days=True).revisions == []
+
+
 def test_compact_makes_one_file_with_the_same_rows(tmp_path: Path) -> None:
     first = release_of(tmp_path, None, session(DAY1, {7: "100.00", 8: "50.00"}))
     second = release_of(tmp_path, first, session(DAY2, {7: "101.00", 8: "51.00"}))
@@ -170,6 +203,27 @@ def test_compact_makes_one_file_with_the_same_rows(tmp_path: Path) -> None:
         twin = compact(b, EQ_EOD, partition)
     assert twin is not None
     assert twin.sha256 == merged.sha256
+
+
+def test_many_small_files_become_one_when_the_next_row_comes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bt.data.store.publish.MOST_FILES", 2)
+    first = release_of(tmp_path, None, session(DAY1, {7: "100.00"}))
+    second = release_of(tmp_path, first, session(DAY2, {7: "101.00"}))
+    assert len(second.files) == 2
+    assert release_of(tmp_path, second, session(DAY2, {7: "101.00"})).files == second.files
+    third = release_of(tmp_path, second, session(DAY3, {7: "102.00", 8: "50.00"}))
+    assert [f.rows for f in third.files] == [4]
+    reader = LakeReader(tmp_path)
+    assert reader.load("eq_eod", third.release_id, sort_by=ORDER).select(
+        ["trade_date", "security_id", "close"]
+    ).to_pylist() == [
+        {"trade_date": day, "security_id": sid, "close": D(close)}
+        for sid, day, close in (
+            (7, DAY1, "100.00"), (7, DAY2, "101.00"), (7, DAY3, "102.00"), (8, DAY3, "50.00")
+        )
+    ]  # fmt: skip
 
 
 def test_publish_refuses_a_wrong_schema_or_a_repeated_key(tmp_path: Path) -> None:

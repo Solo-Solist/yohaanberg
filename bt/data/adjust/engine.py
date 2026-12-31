@@ -23,8 +23,12 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Literal
 
+import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
+from numpy.typing import NDArray
 
 from bt.common.timeutil import to_utc
 from bt.data.corpactions.store import USABLE_STATUSES, StoredCa
@@ -33,6 +37,9 @@ from bt.data.corpactions.subject import CaType
 ONE = Decimal(1)
 DIVIDEND_TYPES = frozenset({CaType.DIVIDEND, CaType.SPECIAL_DIVIDEND})
 _PRICE_COLUMNS = ("open", "high", "low", "close", "last", "prev_close", "vwap")
+_SAME = ("turnover_inr", "deliv_pct")  # no corporate action changes these
+_DIGITS = 18  # what fits into 64 bits
+_SIDES: tuple[Literal["left", "right"], ...] = ("left", "right")
 
 
 class Mode(enum.StrEnum):
@@ -115,6 +122,12 @@ class FactorCurve:
         """``(CPF, CSF)`` for a price observed on ``day``."""
         return self._suffix[bisect.bisect_right(self._dates, day)]
 
+    def over(self, days: NDArray[np.datetime64]) -> NDArray[np.float64]:
+        """``at`` for many days, one row each."""
+        dates = np.array(self._dates, dtype="datetime64[D]")
+        factors = np.array(self._suffix, dtype=np.float64)
+        return np.asarray(factors[np.searchsorted(dates, days, side="right")])
+
 
 def curves(
     events: Iterable[Event], *, as_of: dt.date, knowledge_ts: dt.datetime, mode: Mode
@@ -142,8 +155,24 @@ EQ_ADJUSTED_SCHEMA = pa.schema(
         pa.field("volume", pa.float64(), nullable=False),
         pa.field("cpf", pa.float64(), nullable=False),  # adjusted price / raw price
         pa.field("csf", pa.float64(), nullable=False),  # adjusted volume / raw volume
+        pa.field("turnover_inr", pa.float64(), nullable=False),
+        pa.field("deliv_pct", pa.float64()),
     ]
 )
+
+
+def floats(column: pa.ChunkedArray) -> NDArray[np.float64]:
+    """The values of a numeric column, NaN for a missing one. Decimals of up to 18 digits
+    become the nearest float each, which a cast by Arrow does not give."""
+    values = column.combine_chunks()
+    if not pa.types.is_decimal128(values.type):
+        return np.asarray(values.cast(pa.float64()).to_numpy(zero_copy_only=False))
+    if values.type.precision > _DIGITS:
+        values = values.cast(pa.decimal128(_DIGITS, values.type.scale))
+    data = np.frombuffer(values.buffers()[1], dtype="<i8", offset=16 * values.offset)
+    out = data[: 2 * len(values) : 2] / 10.0**values.type.scale
+    out[values.is_null().to_numpy(zero_copy_only=False)] = np.nan
+    return np.asarray(out)
 
 
 def adjust_table(
@@ -160,30 +189,26 @@ def adjust_table(
     ``mode``), because the numbers mean nothing without them.
     """
     by_security = curves(events, as_of=as_of, knowledge_ts=knowledge_ts, mode=mode)
-    kept = [i for i, day in enumerate(eq_eod.column("trade_date").to_pylist()) if day <= as_of]
-    rows = eq_eod.take(pa.array(kept, type=pa.int64()))
-    days = rows.column("trade_date").to_pylist()
-    security_ids = rows.column("security_id").to_pylist()
-    pairs = [
-        by_security[sid].at(day) if sid in by_security else (ONE, ONE)
-        for sid, day in zip(security_ids, days, strict=True)
-    ]
+    rows = eq_eod.filter(pc.less_equal(eq_eod.column("trade_date"), as_of))
+    days = rows.column("trade_date").to_numpy()
+    ids = rows.column("security_id").to_numpy()
+    order = np.argsort(ids, kind="stable")
+    ends = (np.searchsorted(ids, list(by_security), side, sorter=order) for side in _SIDES)
+    factors = np.ones((rows.num_rows, 2))
+    for curve, first, last in zip(by_security.values(), *ends, strict=True):
+        mine = order[first:last]
+        factors[mine] = curve.over(days[mine])
     out: dict[str, object] = {
         name: rows.column(name) for name in ("trade_date", "exchange", "security_id")
     }
     out["symbol"] = rows.column("symbol").cast(pa.string())
     out["series"] = rows.column("series").cast(pa.string())
     for name in _PRICE_COLUMNS:
-        out[name] = [
-            None if value is None else float(value if cpf == ONE else value * cpf)
-            for value, (cpf, _) in zip(rows.column(name).to_pylist(), pairs, strict=True)
-        ]
-    out["volume"] = [
-        float(volume if csf == ONE else volume * csf)
-        for volume, (_, csf) in zip(rows.column("volume").to_pylist(), pairs, strict=True)
-    ]
-    out["cpf"] = [float(cpf) for cpf, _ in pairs]
-    out["csf"] = [float(csf) for _, csf in pairs]
+        out[name] = pa.array(floats(rows.column(name)) * factors[:, 0], from_pandas=True)
+    out["volume"] = rows.column("volume").to_numpy() * factors[:, 1]
+    out["cpf"], out["csf"] = factors.T
+    for name in _SAME:
+        out[name] = pa.array(floats(rows.column(name)), from_pandas=True)
     metadata = {
         "as_of": as_of.isoformat(),
         "knowledge_ts": to_utc(knowledge_ts).isoformat(),

@@ -17,7 +17,7 @@
 10. **`httpx2` instead of `httpx`.** Starlette's test client now requires `httpx2` (same API, maintained under the pydantic organisation). Using one client everywhere avoids shipping two.
 11. **Notifier is its own small HTTP service** fed by Alertmanager's webhook, because the spec wants dedupe, rate limiting and action text in one place. It defaults to dry run.
 12. **Readiness is strict.** `/api/v1/health/deps` returns 503 when a dependency is down *or not configured*. The compose health check calls it, which also keeps `bt_dependency_up` fresh for Prometheus.
-13. **Prefect worker runs the stock Prefect image** until the first flow exists (P4-03 switches it to the app image).
+13. **Prefect worker runs the stock Prefect image** until the first flow exists (none so far: the jobs of P4 run without Prefect, ADR 0068).
 14. **One Postgres superuser role in development.** The separate roles in spec 11 s8.3 (`app`, `llm`, `readonly`, `backup`) arrive with the ops host (P4-01). The `oms` role is dropped (R21).
 15. **`sources.yaml`, `config/costs/`, `config/strategies/`** are created by the tickets that own their content (P1-02, P2-02, P2-08) rather than as empty placeholders with invented values.
 
@@ -26,6 +26,6 @@
 - `horizons.yaml: blend_manual_mode` spreads the weight freed by R21's "5d sleeve weight 0.1" pro-rata over 21d and 63d. This is an assumption; confirm before P3-05.
 - Spec 07 D4 says a 15% tracking-error cap for the long-only variant while the limits table in 07 s6.1 says 6% target / 8% hard. `risk.yaml` follows the table (README R7 points to it).
 - `risk.yaml: book_mode` is `neutral` (the spec default). Long-short versus long-only is an open user decision.
-- Calendar coverage ends 2026-12-31. Extend when NSE publishes the 2027 holiday list.
+- Calendar coverage ends 2027-12-31. 2027 comes from NSE circular NSE/CMTR/78111 of 2026-12-22 (evidence CIRCULAR); extend when the 2028 list is out.
 - Expiry rules marked UNVERIFIED in `config/calendars/expiry_rules.yaml` (pre-September-2025 Thursday rules, Nifty weekly start date) are replaced by observed data in P1-07.
 - Session open and close times, including Muhurat timings, belong to MarketRules (P2-01).

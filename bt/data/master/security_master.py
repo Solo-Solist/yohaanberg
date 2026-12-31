@@ -30,7 +30,9 @@ from bt.data.master.identifiers import (
 )
 from bt.data.master.timeline import AttrRow, Period, Plan, plan_assertion, plan_end
 
-ASSET_CLASSES = frozenset({"EQUITY", "ETF", "REIT", "INVIT", "INDEX", "PREF", "DEBT", "MF"})
+ASSET_CLASSES = frozenset(
+    {"EQUITY", "ETF", "REIT", "INVIT", "INDEX", "PREF", "DEBT", "MF", "OTHER"}
+)
 
 _ROW_COLUMNS = (
     "security_id, attr, value, lower(valid_period), upper(valid_period), published_at, "
@@ -100,6 +102,20 @@ class SecurityMaster:
         ).fetchone()
         assert row is not None
         return int(row[0])
+
+    def securities(self) -> dict[int, tuple[str, dt.date | None]]:
+        """Asset class and last session with a trade of every security."""
+        rows = self._conn.execute(
+            "SELECT security_id, asset_class, last_trade_date FROM ref.security"
+        ).fetchall()
+        return {row[0]: (row[1], row[2]) for row in rows}
+
+    def traded(self, security_ids: Iterable[int], session: dt.date) -> None:
+        """These securities had a trade in ``session``, the latest one so far."""
+        self._conn.execute(
+            "UPDATE ref.security SET last_trade_date = %s WHERE security_id = ANY(%s)",
+            (session, list(security_ids)),
+        )
 
     # -- attributes -----------------------------------------------------------------
 

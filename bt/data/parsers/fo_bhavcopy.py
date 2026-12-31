@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal
 
+from bt.data.connectors.config import FoUdiffFormat
 from bt.data.parsers.common import (
     BhavcopyFormatError,
     Parsed,
@@ -425,3 +426,17 @@ def parse_fo_udiff(
 
 def route_fo_format(trade_date: dt.date, switch_date: dt.date) -> FoFormat:
     return FoFormat.LEGACY if trade_date < switch_date else FoFormat.UDIFF
+
+
+def parse_fo_bhavcopy(
+    content: bytes, trade_date: dt.date, source_format: FoFormat, udiff: FoUdiffFormat
+) -> FoParseResult:
+    """Either layout; ``udiff`` is ``formats.fo_udiff`` of ``sources.yaml``."""
+    if source_format is FoFormat.LEGACY:
+        return parse_fo_legacy(content, trade_date)
+    return parse_fo_udiff(
+        content,
+        trade_date,
+        instrument_types=udiff.instrument_types,
+        volume_unit=udiff.volume_unit,
+    )

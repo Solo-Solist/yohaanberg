@@ -30,8 +30,8 @@ The spec's sweep of 1 to 12 does not reach the useful range. The default is unch
 5. **Purchases and sales have their own rates**, from the same `CostModel` as everything else.
 6. **Restricted futures move only towards zero.** The spec's |f| <= |f0| would allow a banned position to change sign.
 7. **A position over its cap** (price move, lower ADV) must use 90% of the day's participation to come down. Without this every such day would be unsolvable, and position limits are never relaxed.
-8. **The ladder** is the spec's: turnover x2, style x1.5, sector net x1.5, each on top of the last, then risk reduction only. In that last step no position grows, index futures may hedge, and the risk term is 100 times stronger, because at normal strength trading costs would leave the book as it is. If even that has no answer, it raises.
-9. **Rounding**: futures to lots by the search of s3.6, then shares; if a limit breaks, shares are solved again around the lots, then the whole book a little further from its limits. What cannot be repaired is reported in `Rounded.violations`; such a book must not be sent.
+8. **The ladder** is the spec's: turnover x2, style x1.5, sector net x1.5, each on top of the last, then risk reduction only. In that last step no position grows, index futures may hedge, and the risk term is 100 times stronger, because at normal strength trading costs would leave the book as it is. If even that has no answer, it raises. Changed for the long-only book in ADR 0066 (part 4): there a position moves towards its weight in the benchmark, not towards nothing.
+9. **Rounding**: futures to lots by the search of s3.6, then shares; if a limit breaks, shares are solved again around the lots, then the whole book a little further from its limits. What cannot be repaired is reported in `Rounded.violations`; such a book must not be sent. A trade that a limit forces is at least of the smallest size (P4-03).
 
 ## Assumptions (not confirmed by the user)
 

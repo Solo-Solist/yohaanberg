@@ -3,13 +3,17 @@
 The client is injected (``boto3.client("s3")`` in production) so this module needs no AWS
 dependency and no credentials at import time. Writes use ``If-None-Match: *``: S3 rejects
 the put when the key exists, which gives the same write-once guarantee as the local
-backend. Buckets should also have versioning and object lock enabled (spec 11).
+backend. Buckets should also have versioning and object lock enabled (spec 11). With
+``retention`` nobody can delete the object or shorten the time, not even the account's root
+user (Object Lock in compliance mode; the bucket must have been created with it).
 """
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any, Protocol
 
+from bt.common.timeutil import SystemClock
 from bt.data.store.raw import RawStoreError, _check_key
 
 _MISSING = frozenset({"404", "NoSuchKey", "NotFound"})
@@ -36,12 +40,19 @@ def _error_code(exc: Exception) -> str | None:
 
 
 class S3Backend:
-    def __init__(self, client: S3Client, bucket: str, prefix: str = "") -> None:
+    def __init__(
+        self,
+        client: S3Client,
+        bucket: str,
+        prefix: str = "",
+        retention: dt.timedelta | None = None,
+    ) -> None:
         if not bucket:
             raise RawStoreError("S3 bucket name is empty")
         self._client = client
         self._bucket = bucket
         self._prefix = prefix.strip("/")
+        self._retention = retention
 
     def _key(self, key: str) -> str:
         _check_key(key)
@@ -64,9 +75,16 @@ class S3Backend:
         return data
 
     def write_new(self, key: str, data: bytes) -> bool:
+        lock: dict[str, Any] = {}
+        if self._retention is not None:
+            lock = {
+                "ObjectLockMode": "COMPLIANCE",
+                "ObjectLockRetainUntilDate": SystemClock().now() + self._retention,
+                "ChecksumAlgorithm": "SHA256",  # S3 refuses a lock without a checksum
+            }
         try:
             self._client.put_object(
-                Bucket=self._bucket, Key=self._key(key), Body=data, IfNoneMatch="*"
+                Bucket=self._bucket, Key=self._key(key), Body=data, IfNoneMatch="*", **lock
             )
         except Exception as exc:
             if _error_code(exc) in _EXISTS:

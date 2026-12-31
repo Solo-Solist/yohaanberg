@@ -91,6 +91,7 @@ class EqEodRow:
     # BSE only: the scrip code, which is the exchange's stable identifier. On BSE rows
     # ``series`` holds the group (A, B, T, X, ...).
     scrip_code: str | None = None
+    exch_token: int | None = None  # number of the instrument at the exchange, UDiFF only
 
     @property
     def key(self) -> tuple[str, str]:
@@ -293,8 +294,8 @@ def parse_udiff_cm(
 ) -> ParseResult:
     """The cash-market UDiFF layout, shared by NSE and BSE (``Src`` names the exchange).
 
-    On BSE rows ``FinInstrmId`` is the scrip code and is required; on NSE rows it is a
-    token that is not kept.
+    ``FinInstrmId`` is the exchange's number of the instrument. On BSE rows it is the scrip
+    code too, and is required.
     """
     rounded = [0]
     with_scrip_code = exchange == "BSE"
@@ -318,11 +319,9 @@ def parse_udiff_cm(
                 raise RowError(Reason.WRONG_SEGMENT, f"Sgmt={segment!r} Src={source!r}")
             last = field_text(record, columns, "LastPric")
             trades = field_text(record, columns, "TtlNbOfTxsExctd")
-            scrip_code: str | None = None
-            if with_scrip_code:
-                scrip_code = str(
-                    parse_integer(field_required(record, columns, "FinInstrmId"), "FinInstrmId")
-                )
+            field = field_required if with_scrip_code else field_text
+            text = field(record, columns, "FinInstrmId")
+            token = parse_integer(text, "FinInstrmId") if text else None
             row = EqEodRow(
                 trade_date=parse_iso_date(field_required(record, columns, "TradDt")),
                 exchange=exchange,
@@ -346,7 +345,8 @@ def parse_udiff_cm(
                 ),
                 trades=parse_integer(trades, "TtlNbOfTxsExctd") if trades else None,
                 line=line,
-                scrip_code=scrip_code,
+                scrip_code=str(token) if with_scrip_code else None,
+                exch_token=token,
             )
             instrument_types[field_text(record, columns, "FinInstrmTp")] += 1
             sessions[field_text(record, columns, "SsnId")] += 1

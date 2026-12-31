@@ -14,6 +14,8 @@ from bt.common.hashing import canonical_json
 from bt.data.quality.result import CheckResult, Severity
 from bt.data.store.publish import DatasetSpec, Revision
 
+ACCEPTED = "accepted by hand: "  # in front of the reason, in the note of a result
+
 
 def _json(value: Any) -> Jsonb:
     """Decimals, dates and times in one fixed text form (as the run manifests use)."""
@@ -57,6 +59,24 @@ class DqStore:
             )
         return len(rows)
 
+    def accepted(self, found: CheckResult) -> str | None:
+        """What a person has said when they let exactly this finding into a release."""
+        row = self._conn.execute(
+            "SELECT note FROM ops.dq_result WHERE business_date = %s AND check_id = %s "
+            "AND dataset = %s AND n_fail = %s AND n_checked = %s AND sample_json = %s "
+            "AND release_id IS NOT NULL AND starts_with(note, %s) ORDER BY result_id DESC LIMIT 1",
+            (
+                found.business_date,
+                found.check_id,
+                found.dataset,
+                found.n_fail,
+                found.n_checked,
+                _json(list(found.sample)),
+                ACCEPTED,
+            ),
+        ).fetchone()
+        return row[0].removeprefix(ACCEPTED) if row else None
+
     def failures(
         self, business_date: dt.date, *, severity: Severity | None = None
     ) -> list[tuple[str, str, str, int]]:
@@ -94,7 +114,7 @@ class RevisionLog:
                 _json(dict(zip(spec.key, r.key, strict=True))),
                 list(r.columns),
                 release_id,
-                note,
+                "no longer in the file" if r.gone else note,
             )
             for r in revisions
         ]

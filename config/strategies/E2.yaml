@@ -1,0 +1,28 @@
+# E2: shares only, measured against the Nifty 500 (spec 07 s3.4 "long-only variant" and s6.1,
+# README R21). Schema: bt/strategies/e2.py. The limits are the long-only ones of config/risk.yaml.
+version: "1"
+
+# The CORE factors of price and volume may get a weight (spec 04 s3.1). A candidate comes in,
+# and a CORE factor goes out, by its name and the reason: the report of its Stage A run on
+# real data (spec 04 D4 and T11).
+admitted: {}
+demoted: {}
+
+# ASSUMPTIONS until a registered trial on real data settles them (ADR 0066 part 4):
+# The weight of trading costs. The spec's 6 (config/optimiser.yaml) sets the whole cost of a
+# trade against one day of its use, and no signal ever moves such a book (ADR 0053).
+gamma_trade: 0.15
+# What the market is expected to earn over cash in a year; Damodaran's estimate for India is
+# 7.1% (January 2026). Without it cash looks as good as shares, and the book stays at the
+# edge of its limit for beta.
+market_premium: 0.05
+
+information_ratio: 0.4         # expected, after costs: the low end of spec 04 D11
+# How far back it looks: ten years. The map from score to return wants five years of scores
+# (config/calibration.yaml), and before the first score come three years of prices.
+history_sessions: 2520
+paper_capital_inr: 10000000    # ASSUMPTION: 1 crore. The spec names no amount.
+
+# The book at the broker that follows this strategy, by the name the jobs know it by. Nobody
+# until the gates of README "Prime directive" are passed.
+broker_book: null

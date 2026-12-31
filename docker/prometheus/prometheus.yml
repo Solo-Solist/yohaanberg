@@ -18,7 +18,12 @@ scrape_configs:
     metrics_path: /metrics/
     static_configs:
       - targets: [api:8000]
-  - job_name: notifier            # runs in the live profile; absent target = no data, no alert
+  # No rule can tell that one of these two is down, because it passes the message on. The page
+  # HLTH and the check at 05:30 do.
+  - job_name: alertmanager
+    static_configs:
+      - targets: [alertmanager:9093]
+  - job_name: notifier            # runs in the live profile
     metrics_path: /metrics/
     static_configs:
       - targets: [notifier:8010]

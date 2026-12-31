@@ -1,0 +1,54 @@
+# Risk-free rate: 91-day Treasury bills of the Government of India, implicit yield at the
+# cut-off price of the last auction of each quarter, percent a year. A rate holds from the
+# day of its auction until the next row. Schema: bt/signals/panels.py.
+# It is taken off returns in alpha against the Nifty 50 (F14) and in the risk model, where a
+# tenth of a percent a year changes nothing: add a row once in a while.
+# Sources: Reserve Bank of India, Handbook of Statistics on Indian Economy, "Auctions of 91-Day
+# Government of India Treasury Bills", https://www.rbi.org.in/scripts/PublicationsView.aspx?id=
+# 17354 (to July 2016), 17996, 18680, 19204, 19946, 20615, 21307, 22019, 22687, 23391,
+# 24043 (to June 2026).
+# SECONDARY for December 2026: https://news.tulsian.ai/news/macro/rbi-t-bill-auction-91-day-yield-6-1077.html
+rates:
+  - {start: 2016-03-30, percent: 7.2689}
+  - {start: 2016-06-29, percent: 6.7292}
+  - {start: 2016-09-28, percent: 6.5219}
+  - {start: 2016-12-28, percent: 6.2735}
+  - {start: 2017-03-29, percent: 5.8189}
+  - {start: 2017-06-28, percent: 6.2735}
+  - {start: 2017-09-27, percent: 6.1081}
+  - {start: 2017-12-27, percent: 6.1908}
+  - {start: 2018-03-27, percent: 6.1081}
+  - {start: 2018-06-27, percent: 6.5219}
+  - {start: 2018-09-26, percent: 7.1858}
+  - {start: 2018-12-26, percent: 6.6462}
+  - {start: 2019-03-27, percent: 6.3149}
+  - {start: 2019-06-26, percent: 6.0254}
+  - {start: 2019-09-25, percent: 5.4065}
+  - {start: 2019-12-24, percent: 5.0258}
+  - {start: 2020-03-30, percent: 4.3595}
+  - {start: 2020-06-24, percent: 3.1947}
+  - {start: 2020-09-23, percent: 3.3578}
+  - {start: 2020-12-30, percent: 3.0790}
+  - {start: 2021-03-30, percent: 3.3162}
+  - {start: 2021-06-30, percent: 3.4443}
+  - {start: 2021-09-29, percent: 3.4488}
+  - {start: 2021-12-29, percent: 3.6570}
+  - {start: 2022-03-30, percent: 3.8400}
+  - {start: 2022-06-29, percent: 5.1595}
+  - {start: 2022-09-28, percent: 6.1776}
+  - {start: 2022-12-28, percent: 6.3099}
+  - {start: 2023-03-23, percent: 6.7366}   # the auction of 29 March accepted no bid
+  - {start: 2023-06-28, percent: 6.7599}
+  - {start: 2023-09-27, percent: 6.8648}
+  - {start: 2023-12-27, percent: 6.9300}
+  - {start: 2024-03-27, percent: 7.0101}
+  - {start: 2024-06-26, percent: 6.8034}
+  - {start: 2024-09-11, percent: 6.6462}
+  - {start: 2024-12-26, percent: 6.5489}
+  - {start: 2025-03-26, percent: 6.5199}
+  - {start: 2025-06-25, percent: 5.4094}
+  - {start: 2025-09-24, percent: 5.4749}
+  - {start: 2025-12-24, percent: 5.2579}
+  - {start: 2026-02-25, percent: 5.2998}   # the auction of 25 March accepted no bid
+  - {start: 2026-06-24, percent: 5.2476}
+  - {start: 2026-12-23, percent: 6.1077}

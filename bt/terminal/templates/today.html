@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ at.day|day }} {{ at.day.year }}</h1>
+{% for row in waiting %}
+<p class="problem">{{ row.tickets }} tickets of <a href="/{{ book|urlencode }}/TKT?session={{ row.session }}">{{ row.session|day }}</a> have no result. There are no new tickets until they do.</p>
+{% endfor %}
+<div class="split">
+<section>
+  {% if steps %}
+  <table class="steps">
+    <thead><tr><th scope="col">From</th><th scope="col" class="l">What</th><th scope="col" class="l">State</th><th scope="col" class="l">Result</th></tr></thead>
+    <tbody>
+    {% for step in steps %}
+    <tr class="{{ step.state }}">
+      <td>{{ step.time.strftime("%H:%M") }}</td>
+      <td class="l"><a href="/{{ book|urlencode }}/{{ step.page }}">{{ step.text }}</a></td>
+      <td class="l"><span class="state {{ step.state }}">{{ {"wrong": "problem"}.get(step.state, step.state) }}</span></td>
+      <td class="l">{{ step.result }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>There is no trading today. The market is {{ at.market }}.</p>
+  {% endif %}
+  {% if ready and ready.lines %}<p>The <a href="/{{ book|urlencode }}/TKT">tickets for {{ ready.session|day }}</a> are ready.</p>
+  {% elif ready %}<p>Nothing has to be traded on {{ ready.session|day }}. <a href="/{{ book|urlencode }}/TGT">Targets</a></p>{% endif %}
+
+  {% if closest %}
+  <h2>Closest to a <a href="/{{ book|urlencode }}/RISK">level of risk</a></h2>
+  <div class="wide">{{ parts.levels(closest) }}</div>
+  {% endif %}
+</section>
+<section>
+  {% if curve %}
+  <h2>Today, % of the value yesterday</h2>
+  {{ parts.chart(curve, "Profit and loss today by minute") }}
+  {% endif %}
+  {% if lost or gained %}
+  <h2>What moved the book</h2>
+  <table class="moved">
+    <thead><tr><th scope="col" class="l">Lost</th><th scope="col">₹</th><th scope="col" class="l">Gained</th><th scope="col">₹</th></tr></thead>
+    <tbody>
+    {% for i in range([lost|length, gained|length]|max) %}
+    <tr>
+      {% for some in (lost, gained) %}
+      {% if i < some|length %}<td class="l">{{ some[i].symbol }}</td><td>{{ parts.made(some[i].today) }}</td>{% else %}<td></td><td></td>{% endif %}
+
+      {% endfor %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif seen.today is none %}
+  <p class="quiet">Profit and loss of the day appear with the first prices, at 09:16. They come from the watch, which has to run each minute: <code>python -m bt.jobs.alarms watch {{ book }}</code></p>
+  {% endif %}
+</section>
+</div>
+{% endblock %}

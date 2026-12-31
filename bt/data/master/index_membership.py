@@ -26,9 +26,9 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from bt.common.config import ConfigModel, PositiveInt, load_yaml_model
 from bt.common.errors import BTError
@@ -44,6 +44,26 @@ class IndicesConfig(ConfigModel):
     target_count: dict[str, PositiveInt]
     default_announcement_time_ist: dt.time
     replication_tolerance_bps: Annotated[float, Field(gt=0)]
+    names: dict[str, tuple[str, ...]]
+    needed: tuple[str, ...]
+
+    @model_validator(mode="after")
+    def _one_code_per_name(self) -> Self:
+        names = [name.upper() for names in self.names.values() for name in names]
+        twice = {name for name in names if names.count(name) > 1}
+        if twice:
+            raise ValueError(f"names of two indices: {sorted(twice)}")
+        if unnamed := set(self.needed) - self.names.keys():
+            raise ValueError(f"needed, but without a name: {sorted(unnamed)}")
+        return self
+
+    def code_of(self, name: str) -> str | None:
+        """The index behind a name of the daily file, old names included."""
+        wanted = name.upper()
+        for code, names in self.names.items():
+            if wanted in (known.upper() for known in names):
+                return code
+        return None
 
 
 def load_indices(config_dir: Path) -> IndicesConfig:
@@ -205,6 +225,44 @@ def rebuild(
             )
     done.extend(open_now.values())
     return sorted(done, key=lambda i: (i.security_id, i.start))
+
+
+def follow(
+    index_code: str,
+    intervals: Iterable[Interval],
+    members: Collection[int],
+    day: dt.date,
+    *,
+    known_at: dt.datetime,
+    source_doc_id: int | None = None,
+) -> list[Interval]:
+    """The history after the list of ``day``, taken day by day: who is new on the list enters
+    on ``day``, who is gone leaves. The members of the very first list were there before.
+    Taking a day again replaces what an earlier list of that day said."""
+    out: list[Interval] = []
+    for interval in intervals:
+        if interval.start == day and interval.source == "SEED":
+            continue
+        if interval.end == day and interval.security_id in members:
+            interval = replace(interval, end=None, exit_announced_at=None)
+        elif interval.covers(day) and interval.security_id not in members:
+            interval = replace(interval, end=day, exit_announced_at=known_at)
+        out.append(interval)
+    first = not out
+    for security_id in sorted(set(members) - {i.security_id for i in out if i.covers(day)}):
+        out.append(
+            Interval(
+                index_code,
+                security_id,
+                start=day,
+                end=None,
+                entry_observed=not first,
+                announced_at=None if first else known_at,
+                source="SEED",
+                source_doc_id=source_doc_id,
+            )
+        )
+    return out
 
 
 def members_on(intervals: Iterable[Interval], day: dt.date) -> list[Interval]:

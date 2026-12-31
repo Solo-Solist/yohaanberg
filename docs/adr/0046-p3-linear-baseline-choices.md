@@ -30,7 +30,7 @@
 
 ## Assumptions (in config)
 
-- `min_months: 24`: a factor needs 24 monthly ICs to get a weight, and the covariance needs 24 months in which all used factors have one. A factor with less is left out of the refit and named in `excluded`.
+- `min_months: 24`: a factor needs 24 monthly ICs to get a weight, and the covariance needs 24 months in which all used factors have one. A factor with less is left out of the refit and named in `excluded`. Since P4-03 factors come in one by one, those with the longest history first, and one that would leave fewer than 24 common months waits: a new factor with a gap no longer stops the refit of all.
 - `ridge_folds: 5`.
 
 ## Checked

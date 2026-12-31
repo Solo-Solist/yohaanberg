@@ -1,4 +1,4 @@
-# Index membership history (spec 02 s6.6; ticket P1-12).
+# Indices: membership history (spec 02 s6.6; ticket P1-12) and names in the daily file (P4-03).
 
 # Constituent count per index, for the daily count check (data quality rule Q16). Only
 # indices with a fixed count are listed; demerger dummy constituents come on top.
@@ -14,3 +14,15 @@ default_announcement_time_ist: "17:00"
 
 # Replicated index return against the official one (Q17).
 replication_tolerance_bps: 25
+
+# The indices that are read every day, by their names in ind_close_all_*.csv, newest first.
+# Renamed on 2013-01-31 and 2015-11-09:
+# https://niftyindices.com/Press_Release/ind_prs11022013.pdf
+# https://niftyindices.com/Press_Release/ind_prs22092015.pdf
+names:
+  NIFTY50: [Nifty 50, CNX Nifty, S&P CNX Nifty]
+  NIFTY500: [Nifty 500, CNX 500, S&P CNX 500]
+  INDIAVIX: [India VIX]           # UNVERIFIED that the file has a row for it
+
+# An evening stops without a level of these. Any other one is only named when it is missing.
+needed: [NIFTY50, NIFTY500]

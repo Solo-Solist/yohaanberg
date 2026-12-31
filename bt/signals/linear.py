@@ -390,31 +390,42 @@ def ridge_coefficients(
 ) -> FloatArray:
     """Minimiser of the weighted mean squared error plus ``alpha x |b|^2``, no intercept
     (scores and label both have mean 0 on every date)."""
+    return _ridge_path(x, y, weight, (alpha,))[:, 0]
+
+
+def _ridge_path(
+    x: FloatArray, y: FloatArray, weight: FloatArray, alphas: Sequence[float]
+) -> FloatArray:
+    """The coefficients for each penalty, one column each."""
     share = weight / weight.sum()
-    gram = x.T @ (x * share[:, None]) + alpha * np.eye(x.shape[1])
-    return np.asarray(np.linalg.solve(gram, x.T @ (share * y)), dtype=np.float64)
+    gram, target = x.T @ (x * share[:, None]), x.T @ (share * y)
+    return np.column_stack(
+        [np.linalg.solve(gram + alpha * np.eye(len(gram)), target) for alpha in alphas]
+    )
 
 
-def _mean_date_ic(predicted: FloatArray, y: FloatArray, dates: IntArray) -> tuple[float, int]:
-    """Sum and count of the per-date rank correlations of predictions and labels."""
-    total, count = 0.0, 0
-    for day in np.unique(dates):
-        on_day = dates == day
-        if on_day.sum() < 3:
-            continue
-        a, b = rankdata(predicted[on_day]), rankdata(y[on_day])
-        if np.ptp(a) == 0 or np.ptp(b) == 0:
-            continue
-        total += float(np.corrcoef(a, b)[0, 1])
-        count += 1
-    return total, count
+def _date_ics(predicted: FloatArray, y: FloatArray, dates: IntArray) -> FloatArray:
+    """The rank correlation of the labels with each column of ``predicted`` on each date
+    that has three names: ``(dates, columns)``, NaN where one side is constant."""
+    order = np.argsort(dates, kind="stable")
+    table = np.column_stack([y, predicted])[order]
+    starts = np.flatnonzero(np.diff(dates[order])) + 1
+    out = [np.empty((0, table.shape[1] - 1))]
+    for block in np.split(table, starts):
+        if len(block) >= 3:
+            ranks = rankdata(block, axis=0)
+            ranks -= ranks.mean(axis=0)
+            spread = np.sqrt((ranks**2).sum(axis=0))
+            with np.errstate(divide="ignore", invalid="ignore"):
+                out.append((ranks[:, :1] * ranks[:, 1:]).sum(axis=0) / (spread[0] * spread[1:]))
+    return np.vstack(out)
 
 
 def mean_date_rank_ic(predicted: FloatArray, y: FloatArray, dates: IntArray) -> float:
     """Mean over the dates of the rank correlation of predictions and labels; NaN if no
     date has enough names."""
-    total, count = _mean_date_ic(predicted, y, dates)
-    return total / count if count else float("nan")
+    ics = _date_ics(predicted[:, None], y, dates)
+    return float(np.nanmean(ics)) if np.isfinite(ics).any() else float("nan")
 
 
 @dataclass(frozen=True)
@@ -439,15 +450,12 @@ def tune_ridge(samples: Samples, config: LinearConfig) -> RidgeFit:
         if not len(split.train):
             raise ValueError("a fold has no training sample left after the purge")
         train, test = split.train, split.test
-        for i, alpha in enumerate(config.ridge_alphas):
-            fitted = ridge_coefficients(
-                samples.x[train], samples.y[train], samples.weight[train], alpha
-            )
-            total, count = _mean_date_ic(
-                samples.x[test] @ fitted, samples.y[test], samples.t0[test]
-            )
-            totals[i] += total
-            counts[i] += count
+        fitted = _ridge_path(
+            samples.x[train], samples.y[train], samples.weight[train], config.ridge_alphas
+        )
+        ics = _date_ics(samples.x[test] @ fitted, samples.y[test], samples.t0[test])
+        totals += np.nansum(ics, axis=0)
+        counts += np.isfinite(ics).sum(axis=0)
     if not (counts > 0).all():
         raise ValueError("no validation date has enough names to rank")
     scores = totals / counts
@@ -602,18 +610,19 @@ def fit_linear(
     if unknown:
         raise ValueError(f"factors {unknown} are not in the catalogue")
     known = history.ordered(offered).as_of(as_of)
-    enough = np.isfinite(known.ic).sum(axis=0) >= config.min_months
-    factors = tuple(name for name, ok in zip(offered, enough, strict=True) if ok)
-    excluded = tuple(name for name, ok in zip(offered, enough, strict=True) if not ok)
+    have = np.isfinite(known.ic)
+    complete = np.ones(len(have), dtype=bool)
+    chosen = set()
+    # Those with the longest history first: a new factor with a gap waits, not the others.
+    for k in np.argsort(-have.sum(axis=0), kind="stable"):
+        if (complete & have[:, k]).sum() >= config.min_months:
+            complete &= have[:, k]
+            chosen.add(offered[k])
+    factors = tuple(name for name in offered if name in chosen)
+    excluded = tuple(name for name in offered if name not in chosen)
     if not factors:
         raise ValueError(f"no factor has {config.min_months} monthly ICs by {as_of}")
     used = known.ordered(factors)
-    complete = np.isfinite(used.ic).all(axis=1)
-    if complete.sum() < config.min_months:
-        raise ValueError(
-            f"only {int(complete.sum())} months have an IC for every factor; "
-            f"{config.min_months} are needed for the covariance"
-        )
     families = tuple(catalogue[name].family for name in factors)
     shrunk = shrink_ic(used, families, config)
     covariance, shrinkage = ledoit_wolf(used.ic[complete])

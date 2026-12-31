@@ -7,9 +7,12 @@ import datetime as dt
 from decimal import Decimal
 from typing import Any
 
+import numpy as np
+
 from bt.common.calendars import TradingCalendar
 from bt.common.rules import MarketRules
 from bt.costs.model import CostModel
+from bt.data.adjust.delisting import Method, TerminalEvent
 from bt.data.corpactions.subject import CaType
 from bt.eval.event.engine import (
     Context,
@@ -166,3 +169,76 @@ def parity_world(
         portal=portal,
     )
     return engine, prices, sessions
+
+
+def busy_world(
+    nse: TradingCalendar,
+    rules: MarketRules,
+    cost_model: CostModel,
+    seed: int = 0,
+    count: int = 60,
+    known: int | None = None,
+) -> tuple[EventEngine, dict[dt.date, TargetPortfolio]]:
+    """Twelve securities over the first ``count`` sessions of 2026 (or of the calendar)
+    with a split, a dividend, a delisting, sessions without a bar and orders too large
+    for one day, and a target every few sessions. ``known``: the market data ends after
+    that many sessions."""
+    rng = np.random.default_rng(seed)
+    start = max(dt.date(2026, 1, 1), nse.coverage_start)
+    sessions = nse.sessions_in_range(start, nse.coverage_end)[:count]
+    ids = list(range(1, 13))
+    price = dict(zip(ids, rng.uniform(80, 900, len(ids)), strict=True))
+    events = [
+        event(2, CaType.SPLIT, sessions[20], r="0.2", m="5"),
+        event(3, CaType.DIVIDEND, sessions[31], r="0.98"),
+    ]
+    gone = TerminalEvent(
+        security_id=4,
+        kind="COMPULSORY",
+        method=Method.NO_RECORD,
+        exchange="NSE",
+        last_trade_date=sessions[40],
+        last_close=D("100"),
+        effective_date=sessions[43],
+        delist_return=D("-0.55"),
+        floor_return=D("-1"),
+        cash_per_share=D("45"),
+    )
+    bars: dict[dt.date, dict[int, Bar]] = {day: {} for day in sessions}
+    liquidity: dict[dt.date, dict[int, Liquidity]] = {day: {} for day in sessions}
+    last: dict[int, Decimal] = {}
+    for i, day in enumerate(sessions):
+        for sid in ids:
+            if sid == 2 and i == 20:
+                price[2] /= 5
+            price[sid] = float(price[sid] * np.exp(rng.normal(0, 0.02)))
+            liquidity[day][sid] = Liquidity(float(rng.uniform(1e8, 9e8)), 0.02, 0.001)
+            if (sid == 4 and i > 40) or rng.random() < 0.03:
+                continue
+            close, low, high = (
+                D(repr(price[sid] * f)).quantize(D("0.05")) for f in (1.0, 0.99, 1.01)
+            )
+            close = D("100") if sid == 4 and i == 40 else close
+            volume = int(rng.integers(2_000, 60_000))
+            vwap = (low + high + close) / 3
+            bars[day][sid] = Bar(low, high, low, close, last.get(sid, close), volume, vwap)
+            last[sid] = close
+    targets: dict[dt.date, TargetPortfolio] = {}
+    for i in range(0, count, 4):
+        priced = [sid for sid in ids if any(sid in bars[day] for day in sessions[: i + 1])]
+        weights = rng.dirichlet(np.ones(len(priced))) * 0.97
+        weights[rng.random(len(priced)) < 0.3] = 0.0
+        held = {sid: float(w) for sid, w in zip(priced, weights, strict=True)}
+        if i > 40:
+            held.pop(4, None)
+        targets[sessions[i]] = TargetPortfolio(weights=held)
+    ended = sessions[:known]
+    engine = EventEngine(
+        MarketData(ended, {day: bars[day] for day in ended}, liquidity),
+        calendar=nse,
+        rules=rules,
+        cost_model=cost_model,
+        events=events,
+        terminal={4: gone},
+    )
+    return engine, targets

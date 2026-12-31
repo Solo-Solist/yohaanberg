@@ -61,3 +61,18 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0054](0054-p3-pca-challenger-choices.md) | P3 risk choices (PCA challenger, shrinkage benchmark) | Accepted |
 | [0055](0055-p3-sizing-choices.md) | P3 portfolio choices (sizing and drawdown control) | Accepted |
 | [0056](0056-p3-var-stress-limits-choices.md) | P3 risk choices (VaR, stress scenarios, limits) | Accepted |
+| [0057](0057-p4-signal-log-choices.md) | P4 live choices (signal log) | Accepted |
+| [0058](0058-p4-paper-ledger-choices.md) | P4 live choices (paper ledger) | Accepted |
+| [0059](0059-p4-trade-tickets-choices.md) | P4 live choices (trade tickets) | Accepted |
+| [0060](0060-p4-execution-log-choices.md) | P4 live choices (execution log) | Accepted |
+| [0061](0061-p4-broker-link-choices.md) | P4 live choices (read-only link to the broker) | Accepted |
+| [0062](0062-p4-reconciliation-choices.md) | P4 live choices (comparison with the broker) | Accepted |
+| [0063](0063-p4-alarm-choices.md) | P4 live choices (alarms) | Accepted |
+| [0064](0064-p4-minute-prices-choices.md) | P4 live choices (prices during the day) | Accepted |
+| [0065](0065-p4-terminal-choices.md) | P4 live choices (the screens of the terminal) | Accepted |
+| [0066](0066-p4-daily-run-choices.md) | P4 live choices (the daily run) | Accepted |
+| [0067](0067-p4-login-and-api-choices.md) | P4 live choices (login and API) | Accepted |
+| [0068](0068-p4-schedule-choices.md) | P4 live choices (the schedule) | Accepted |
+| [0069](0069-p4-monitoring-choices.md) | P4 live choices (monitoring) | Accepted |
+| [0070](0070-p4-backup-choices.md) | P4 live choices (backups) | Accepted |
+| [0089](0089-p4-first-evening-choices.md) | P4 choices (the first evening) | Accepted |

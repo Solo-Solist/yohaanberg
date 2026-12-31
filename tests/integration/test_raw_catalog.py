@@ -13,7 +13,7 @@ from bt.data.store.catalog_pg import PgRawCatalog
 from bt.data.store.raw import FetchOutcome, LocalBackend, RawStore
 from tests.integration.test_core_stack import _dsn
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.shared]
 
 T0 = dt.datetime(2024, 7, 8, 13, 0, tzinfo=UTC)
 D0 = dt.date(2024, 7, 8)
