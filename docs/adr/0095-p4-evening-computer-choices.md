@@ -1,7 +1,7 @@
 # ADR 0095: P4 choices (a computer that is on in the evening only)
 
 - Status: Accepted (2026-12-31)
-- Scope: paper trading on a computer that is on from 17:45 to 19:30: `config/schedule.yaml`, `bt/live/schedule.py`, `bt/jobs/{schedule,evening}.py`, the table of jobs on HLTH. It changes ADR 0068 at the places named there.
+- Scope: paper trading on a computer that is on from 17:45 to 19:30: `config/schedule.yaml`, `bt/live/schedule.py`, `bt/jobs/{schedule,evening}.py`, the table of jobs on HLTH, `docker-compose.yml`. It changes ADR 0068 at the places named there.
 
 With the timetable as it was, every such evening would have begun with a P1, "The schedule stood still", and a list of the jobs of the morning that were missed. An alarm that is always wrong is one that nobody reads when it is right.
 
@@ -12,6 +12,7 @@ With the timetable as it was, every such evening would have begun with a P1, "Th
 3. **The heads of the logs are stored as soon as the targets are** (`needs: targets`), from 19:00 on, not at 23:30. On an evening on which the computer goes off at 19:30 they would never have been stored. Whatever is written later that night is under the heads of the next evening.
 4. **"The schedule stood still" is only said when something was not done in time because of it.** Before, a job that had just become due was enough: at 17:47 that is always the one for the files of the day.
 5. **The check of the copy may run until 19:00.** The container for the copies makes one as soon as the computer is on, when that of 02:00 was missed.
+6. **A database that answers late keeps its connections.** Docker asks it every 5 seconds whether it is there, and cuts the question off after 3. That happens on a computer that is short of memory, and on one that went to sleep in the middle of it. The server was the first process of its container, which is given every process whose parent is gone. What was left of the question ended with code 2, the server took it for one of its own processes that broke off, and ended all connections: the job that was running broke off with them. Now a small program is the first process (`init: true`), as it was in the containers of the copies. Found in the rehearsal of the history, when a copy of the whole database kept it busy for 7 seconds.
 
 ## What is left
 

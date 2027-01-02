@@ -84,6 +84,15 @@ def test_a_service_can_be_named_by_itself() -> None:
             assert {*service["profiles"]} <= {*services[needed]["profiles"]}, (name, needed)
 
 
+def test_the_database_is_not_the_first_process_of_its_container() -> None:
+    """It would be given what is left of a health check that came too late, and end all
+    connections (ADR 0095)."""
+    services = yaml.safe_load(COMPOSE.read_text())["services"]
+    servers = [one for one in services.values() if "pgvector" in one.get("image", "")]
+    assert len(servers) == 4
+    assert all(one["init"] for one in servers)
+
+
 def test_the_folder_of_the_copies_is_a_volume_too() -> None:
     """When its disk is not there, nothing may start. Docker would make a folder that a service
     names, empty (ADR 0089)."""

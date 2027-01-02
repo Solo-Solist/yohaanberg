@@ -46,6 +46,10 @@ x-app: &app
 
 x-postgres: &postgres
   <<: *hardening
+  # A health check that is cut off after its 3 s leaves a process that ends with code 2. The
+  # first process of the container gets it, and if that is the server, it takes it for one of its
+  # own that broke off and ends all connections (ADR 0095).
+  init: true
   image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
   cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
   secrets: [postgres_password]
@@ -84,7 +88,6 @@ services:
   wal:
     <<: *postgres
     profiles: [core]
-    init: true
     stop_signal: SIGTERM  # the image says SIGINT, for the server
     entrypoint: ["bash", "/backup.sh", "wal"]
     volumes:
@@ -103,7 +106,6 @@ services:
   backup:
     <<: *postgres
     profiles: [core]
-    init: true
     stop_signal: SIGTERM
     entrypoint: ["bash", "/backup.sh", "nightly"]
     volumes:
