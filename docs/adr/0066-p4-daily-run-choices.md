@@ -2,7 +2,7 @@
 
 - Status: Accepted (2026-12-30)
 - Scope: choices made while building P4-03. Part 1: the exchange files that were not read yet, `bt/data/parsers/nse_daily.py`, `read_member` in `bt/data/parsers/common.py`, seven sources in `config/sources.yaml`, `names` in `config/indices.yaml`. Part 2: the list of securities, `bt/data/master/listings.py`, migration `0017`. Part 3: the evening itself, `bt/data/evening.py`, `bt/jobs/evening.py`, `bt/jobs/corporate_actions.py`, `bt/data/quality/evening_checks.py`. Part 4: from the data to targets and tickets, `bt/signals/{panels,core}.py`, `bt/data/released.py`, `bt/strategies/e2.py`, `config/strategies/E2.yaml`, `config/{sectors,risk_free}.yaml`, `bt/live/plans.py`, `bt/jobs/signals.py`, migration `0018`.
-- Changed by ADR 0094, after the first real files: how far back each file goes and when it comes, the layouts of part 1, points 3 and 9 of part 3, points 10 and 12 of part 4.
+- Changed by ADR 0094, after the first real files: how far back each file goes and when it comes, the layouts of part 1, point 1 of part 2 for files without ISINs, points 3 and 9 of part 3, points 10 and 12 of part 4.
 
 ## Part 1: seven more files
 

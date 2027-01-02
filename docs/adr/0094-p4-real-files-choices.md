@@ -46,10 +46,17 @@ The time is what the server gives as the last change of the file. It is at the l
 8. **Nobody has the deliveries of a day on its evening,** so the factor made from them (F17) uses those of the day before, in the history as well. Else the test of the strategy would know more than the evening.
 9. **The history can begin on 2011-04-01.** The bundle has the levels of the Nifty 50 and the Nifty 500 on every day; the file with the P/E begins a year later.
 10. **Nothing is asked for before it existed** (`available_from` in `config/sources.yaml`): 7,600 requests less for a history from 2011, of 31,000.
+11. **Prices without ISINs go by the symbols.** NSE added that column to the file of prices at some time. Nobody has looked yet whether the files of spring 2011 have it. Without it the history stopped on its first day, because not one share was known.
+    - Shares and fund units are known by their symbol until the first file with ISINs. They get theirs by it, if they traded within the ten days before. Later on the symbol is no longer asked.
+    - Which of them is a unit of a fund is only known from then on. For the prices before, it holds too.
+    - Bonds and block deals are left out of such files. They have the symbol of a share, and nothing tells them apart.
+    - A company that changed its name in those weeks begins again under the new one.
+    - `check_files` says until when the ISIN was missing.
 
 ## What is left
 
 - An evening with the real exchange has to confirm that the bundle is complete at 17:45.
+- Since when NSE's prices have ISINs. `check_files` says it.
 - Files of BSE have not been read. Nothing in the evening needs them.
 - `check_cm_bhavcopy` and `check_fo_bhavcopy` compare more than `check_files` does. They have not run on real files.
 - The portal shows a day as one row from 19:00 on, with what came at night. Whoever decides in the evening takes those columns from the day before (`bt/data/portal.py`).
@@ -71,4 +78,4 @@ The readers of this change were run over the stored files of the 20 days:
 Without real files, on made-up ones in the same layouts:
 
 - `tests/unit/data/test_nse_daily.py`, `tests/unit/corpactions/`, `tests/unit/adjust/`, `tests/integration/test_evening.py`: the rules one by one.
-- 130 deliberate errors in the code of this ADR and of ADR 0095, each caught by a test. 28 of them went unnoticed at first and led to more tests.
+- 130 deliberate errors in the code of this ADR and of ADR 0095, each caught by a test. 28 of them went unnoticed at first and led to more tests. Decision 11 came later and was not part of it.

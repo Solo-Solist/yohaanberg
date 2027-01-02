@@ -445,9 +445,10 @@ class _Session:
             **self.origin(cash.value)._asdict(),
         )
         earlier = self.earlier(EQ_EOD, self.rules.dq.eq_eod.row_count.window_sessions)
+        # In a file without ISINs the rest are bonds and block deals, which nobody can tell apart.
         lost: list[dict[str, Any]] = [
             {"symbol": u.row.symbol, "series": u.row.series, "problem": u.miss.value}
-            for u in rows.unattached
+            for u in (rows.unattached if bhavcopy.has_isins else ())
         ]
         lost += [
             {"line": q.line, "problem": q.reason.value, "detail": q.detail}

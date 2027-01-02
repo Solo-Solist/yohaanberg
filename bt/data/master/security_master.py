@@ -103,6 +103,13 @@ class SecurityMaster:
         assert row is not None
         return int(row[0])
 
+    def identify(self, security_id: int, *, asset_class: str, issuer_id: int | None) -> None:
+        """What a security is that was known by its symbol alone: its first ISIN says it."""
+        self._conn.execute(
+            "UPDATE ref.security SET (asset_class, issuer_id) = (%s, %s) WHERE security_id = %s",
+            (asset_class, issuer_id, security_id),
+        )
+
     def securities(self) -> dict[int, tuple[str, dt.date | None]]:
         """Asset class and last session with a trade of every security."""
         rows = self._conn.execute(

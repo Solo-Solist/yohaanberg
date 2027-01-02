@@ -134,6 +134,11 @@ class ParseResult:
         """Every source line is a row, a quarantined line or a dropped exact duplicate."""
         return self.source_rows == len(self.rows) + len(self.quarantined) + self.duplicates_dropped
 
+    @property
+    def has_isins(self) -> bool:
+        """NSE's files had no such column at first. When it came is not known."""
+        return any(row.isin for row in self.rows)
+
     def by_key(self) -> dict[tuple[str, str], EqEodRow]:
         return {row.key: row for row in self.rows}
 

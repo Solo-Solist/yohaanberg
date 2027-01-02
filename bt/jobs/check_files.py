@@ -77,6 +77,11 @@ def read(files: Files, rules: Rules) -> tuple[dict[str, int], dict[str, str]]:
             continue
         lost = parsed.quarantined
         lines[source + part] = parsed.source_rows - len(lost)
+        if source == cash.value:  # until some day of 2011 perhaps without them
+            if parsed.has_isins:
+                lines[f"{source} ISIN"] = sum(row.isin is not None for row in parsed.rows)
+            else:
+                wrong[f"{source} ISIN"] = "in no line"
         if lost:
             count = f"{len(lost):,} of {parsed.source_rows:,} lines cannot be read"
             wrong[source + part] = f"{count}, the first: {lost[0].reason.value}, {lost[0].detail}"

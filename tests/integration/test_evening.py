@@ -4,6 +4,7 @@ of their own. Every test looks at what a reader finds afterwards."""
 from __future__ import annotations
 
 import datetime as dt
+import re
 import shutil
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -184,6 +185,11 @@ def without(index: str) -> dict[str, float]:
     return {name: level for name, level in LEVELS.items() if name != index}
 
 
+def bare(day: dt.date, rows: list[Truth]) -> str:
+    """The prices of a day without ISINs, as NSE's first files may be."""
+    return re.sub(r",IN[A-Z0-9]{10},", ",,", udiff_csv(day, rows))
+
+
 def market(day: dt.date, but: Mapping[str, Truth | None] | None = None) -> list[Truth]:
     """Ten shares; each closes at 100 on the Monday and one rupee higher every day."""
     price = 100 + (day - MON).days
@@ -226,6 +232,7 @@ def test_the_files_are_looked_at_before_the_history_is_filled(
         "",
         "Lines that were read              days    fewest      most",
         "NSE_CM_UDIFF                         1        10        10",
+        "NSE_CM_UDIFF ISIN                    1        10        10",
         "NSE_PR_BUNDLE index levels           1         4         4",
         "NSE_PR_BUNDLE corporate actions      1         1         1",
         "NSE_PR_BUNDLE market values          1        10        10",
@@ -288,13 +295,15 @@ def test_the_history_does_without_a_file_that_begins_later(
     desk.publish(TUE, WED)
     desk.nse.drop("NSE_SEC_BHAVDATA", MON)
     desk.nse.put("NSE_PR_BUNDLE", MON, zipped("other.csv", ""))
+    desk.nse.put("NSE_CM_UDIFF", MON, zipped("cm.csv", bare(MON, market(MON))))
     code, said = look(TUE, "--from", str(MON))
     assert code == 0
     when = "not until 2026-06-01, but on 2026-06-02. The history goes without it."
     parts = ("index levels", "corporate actions", "market values", "band hits")
-    assert said[-7:] == [
+    assert said[-8:] == [
         f"NSE_SEC_BHAVDATA: {when}",
         *(f"NSE_PR_BUNDLE {part}: {when}" for part in parts),
+        f"NSE_CM_UDIFF ISIN: {when}",
         f"INDIAVIX: {when}",
         "All else is as it was expected.",
     ]
@@ -1082,6 +1091,31 @@ def test_a_split_with_a_new_isin_goes_on_as_the_same_share(started: Desk) -> Non
     assert found[0] == ("SPLIT", TUE, D("0.2"), "verified")
     assert (found[1][1], found[1][3]) == (THU, "auto")
     assert "New ISIN, a split or a consolidation: SHAREA" in started.last.body
+
+
+def test_the_history_can_begin_before_the_prices_have_isins(desk: Desk) -> None:
+    bond = trade("SHAREA", "101", series="N1", isin=isin("SHAREA", "07"))
+    block = trade("SHAREB", "99", series="BL")
+    for day, following in ((MON, TUE), (TUE, WED), (WED, THU)):
+        rows = [*market(day), bond, block]
+        desk.publish(day, following, rows)
+        if day < WED:
+            desk.nse.put("NSE_CM_UDIFF", day, zipped("cm.csv", bare(day, rows)))
+    assert desk.run(WED, "--from", str(MON)) == 0
+    assert desk.last.title == f"{WED}: the data is in (3 sessions from {MON})"
+    (news,) = desk.last.body.splitlines()[1:]  # and nothing on Wednesday
+    assert news.startswith(f"{MON}: New shares: SHAREA EQ, SHAREB EQ")
+    # The bonds and the block deals are in from the day on which somebody can tell them apart.
+    found: dict[dt.date, dict[tuple[str, str], int]] = {}
+    for row in desk.rows("eq_eod"):
+        found.setdefault(row["trade_date"], {})[row["symbol"], row["series"]] = row["security_id"]
+    shares = {(name, "EQ") for name in NAMES}
+    assert found[MON].keys() == found[TUE].keys() == shares
+    assert found[WED].keys() == shares | {("SHAREA", "N1"), ("SHAREB", "BL")}
+    assert {key: found[WED][key] for key in shares} == found[MON] == found[TUE]
+    assert len(set(found[WED].values())) == 11
+    assert desk.held(Attr.ISIN, TUE) == {}
+    assert desk.held(Attr.ISIN, WED)["SHAREB"] == isin("SHAREB")
 
 
 def test_what_is_announced_for_tomorrow_is_known_tonight(started: Desk) -> None:

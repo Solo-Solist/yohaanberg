@@ -49,7 +49,7 @@ For messages on the phone: `docs/secrets.md`, "Turning on Telegram alerts", step
 
 It reads every kind of file on 20 days since then, which takes about two minutes, and has to end with "is as it was expected".
 
-- A file or an index that NSE only has from a later year on is named. The history goes without it, but for the prices and the levels of the Nifty 50 and the Nifty 500.
+- A file or an index that NSE only has from a later year on is named. The history goes without it, but for the prices and the levels of the Nifty 50 and the Nifty 500. Where the prices have no ISIN yet, it goes by the symbols.
 - Anything else is named with its day and its fault: then an address (`config/sources.yaml`), a parser (`bt/data/parsers`) or the name of an index (`config/indices.yaml`) has to be corrected first.
 
 The history can only grow at its end, so the day on which it begins stays for good:
