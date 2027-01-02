@@ -86,7 +86,9 @@ def challenger(
     known_returns = returns.columns(rows, groups)
     a, b = (np.sqrt(w) * (x - (w * x).sum(axis=0)) for x in (components, known_returns))
     size = np.sqrt((a**2).sum(axis=0))
-    correlation = np.abs(a.T @ b) / np.outer(size, np.sqrt((b**2).sum(axis=0)))
+    # an industry that gets its first share today has made nothing so far
+    moved = np.maximum(np.sqrt((b**2).sum(axis=0)), TINY)
+    correlation = np.abs(a.T @ b) / np.outer(size, moved)
     fitted = b @ np.linalg.lstsq(b, a, rcond=None)[0]
     return Challenger(
         snapshot,

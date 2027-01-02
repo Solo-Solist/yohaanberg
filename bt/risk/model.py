@@ -111,8 +111,8 @@ def snapshots(
     for t in range(begin + hist.min_sessions - 1, len(valid)):
         # how yesterday's forecasts, before their regime adjustment, fared today
         if sigma_factor is not None:
-            today = returns.columns(slice(t, t + 1), active)[0]
-            factor_bias.append(float(((today / sigma_factor) ** 2).mean()))
+            today = returns.by_itself(slice(t, t + 1), active)[0]
+            factor_bias.append(float(np.nanmean((today / sigma_factor) ** 2)))
             seen = np.isfinite(returns.specific[t]) & np.isfinite(sigma_specific)
             ratio = (returns.specific[t, seen] / sigma_specific[seen]) ** 2
             specific_bias.append(float(np.average(ratio, weights=exposures.cap[t - 1, seen])))
@@ -121,8 +121,8 @@ def snapshots(
         active = np.unique(group)
         begin_window = max(begin, t - hist.window_sessions + 1)
         window = slice(begin_window, t + 1)
-        history = returns.columns(window, active)
-        raw = raw_covariance(history, cov)
+        history = returns.by_itself(window, active)
+        raw = raw_covariance(history, cov, slice(1, 1 + len(active)))
         columns = tuple(active.tolist())
         stale = bias is None or t - bias_row >= config.eigenfactor.refresh_sessions
         if stale or columns != bias_columns:

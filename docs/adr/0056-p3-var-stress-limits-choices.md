@@ -10,7 +10,7 @@
 1. **Every pairing instead of random draws.** The spec draws the specific shocks of a random day (blocks of five days for the 5-day VaR) for each factor day. The code counts all pairings of a factor day with a specific day, which is what many draws tend to. No seed, no noise, a millisecond per book.
 2. **Specific shocks are brought to variance 1** before they get the model's specific risk. **Deviation**: without it the specific part came out about 5% too high in simulated markets, because a volatility from about 30 days is noisy.
 3. The stressed windows join the sample once they are past, and a day counts once.
-4. A name without a return on a day gets the shock of another name on that day. Otherwise a new listing would look nearly free of risk.
+4. A name without a return on a day gets the shock of another name on that day. Otherwise a new listing would look nearly free of risk. The same holds for an industry without a share that day, since 2027-01-02 (ADR 0094, decision 12); while fewer than 20 of its own returns are known, it moves as much as the middle one of the others.
 5. The Cornish-Fisher number is for the report only. It is left empty where the formula is not a quantile.
 
 **Stress**

@@ -52,6 +52,17 @@ The time is what the server gives as the last change of the file. It is at the l
     - Bonds and block deals are left out of such files. They have the symbol of a share, and nothing tells them apart.
     - A company that changed its name in those weeks begins again under the new one.
     - `check_files` says until when the ISIN was missing.
+12. **An industry that begins late does not upset the risk of a book.** A day without a share is no return of 0. In the rehearsal of the history the first evening ended without targets. The risk model puts the shares of which no industry is known into one of their own (ADR 0051, decision 3), and in that made-up market this one began in September 2019. All its days before counted as returns of 0, which says that nothing can ever happen to it:
+    - The possible loss of a day also goes through the fall of 2013. What was expected of this industry then was 0, so the loss of every book was "not a number".
+    - When such an industry begins, its second day is far beyond what was expected of it, which was next to nothing. The risk model took that for a market gone wild: from that evening on it expected every book to move by 29,000% a year instead of 21%, still 10,000% seven months later, and it would have taken four years to wear off. The test of the strategy goes through such days too, and nobody would have seen it.
+    - Now an industry counts by the days that it has. With fewer than 20 of them it moves like the middle one of the others (ADR 0051, decision 3; ADR 0056, decision 4).
+
+    The tests of this showed three more faults, all around an industry that begins, or that begins or ceases to stand for itself. That happens without a new share: a sector joins its macro-sector while it has fewer than eight (ADR 0051, decision 3), and it then had the returns of the whole macro-sector.
+    - On the day on which it stood for itself again, it had the past of its neighbour, and the two had never moved apart: a variance of 0. The model puts small variances right by factors out of simulations, which for 0 was 880, and keeps them for 21 sessions. When the two did move apart, every book was expected to move up to 33 times as much as it does, one of this industry up to 78 times. Now no variance counts for less than a ten-thousandth of the largest (ADR 0051, decision 5).
+    - After these sessions a bet on the industry against its neighbour looked half as risky as it is, and after a year it was still 13% to 21% too low. Now an industry counts only by the days on which it stood for itself.
+    - The shares of an industry in which nobody has a history looked nearly twice as risky by themselves, in a market of six industries. Now they are taken for what the others are on the whole.
+    - Five such situations are held against the same market in which every industry always stood for itself (`test_an_industry_that_begins_upsets_nothing`). What is expected of a book without the industry is within 5% of that, of a book of it within 20%, and the most while it has some 20 returns of its own.
+    - Where every industry always stood for itself, what is expected of a book is what it was, to a thousandth of a percent. How often the real history has such days nobody knows yet.
 
 ## What is left
 
@@ -78,4 +89,5 @@ The readers of this change were run over the stored files of the 20 days:
 Without real files, on made-up ones in the same layouts:
 
 - `tests/unit/data/test_nse_daily.py`, `tests/unit/corpactions/`, `tests/unit/adjust/`, `tests/integration/test_evening.py`: the rules one by one.
-- 130 deliberate errors in the code of this ADR and of ADR 0095, each caught by a test. 28 of them went unnoticed at first and led to more tests. Decision 11 came later and was not part of it.
+- 130 deliberate errors in the code of this ADR and of ADR 0095, each caught by a test. 28 of them went unnoticed at first and led to more tests. Decisions 11 and 12 came later and were not part of it.
+- Decisions 11 and 12 come from a rehearsal of the whole history, 3,900 sessions since 2011-04-01, with Docker and a made-up exchange, up to the first targets.

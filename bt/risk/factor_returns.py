@@ -19,6 +19,8 @@ FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 IntArray = NDArray[np.int64]
 
+NOTHING = 1e-12  # less than that is rounding
+
 
 @dataclass(frozen=True)
 class DayFit:
@@ -88,10 +90,26 @@ class FactorReturns:
     specific: FloatArray  # (sessions, names), from the raw returns
     r_squared: FloatArray
     constraint: FloatArray  # cap-weighted sum of the industry returns
+    alone: BoolArray  # (sessions, groups): a factor of its own on that day
 
     def columns(self, rows: slice, groups: IntArray) -> FloatArray:
         """``(sessions, factors)`` in the order of ``Snapshot.factors``."""
         return np.column_stack([self.country[rows], self.group[rows][:, groups], self.style[rows]])
+
+    def moved(self, rows: slice, groups: IntArray) -> FloatArray:
+        """The same, with NaN for an industry on a day without a share. It made 0 then, which is
+        no return: counted as one it would say that nothing can happen to this industry."""
+        out = self.columns(rows, groups)
+        industry = out[:, 1 : 1 + len(groups)]
+        industry[np.abs(industry) < NOTHING] = np.nan
+        return out
+
+    def by_itself(self, rows: slice, groups: IntArray) -> FloatArray:
+        """The same, with NaN also for an industry on a day on which it was no factor of its own.
+        It has the return of its neighbours then, and would seem to always move as they do."""
+        out = self.moved(rows, groups)
+        out[:, 1 : 1 + len(groups)][~self.alone[rows][:, groups]] = np.nan
+        return out
 
 
 def factor_returns(exposures: Exposures, winsor_robust_sd: float) -> FactorReturns:
@@ -105,6 +123,7 @@ def factor_returns(exposures: Exposures, winsor_robust_sd: float) -> FactorRetur
         np.full((rows, names), np.nan),
         np.full(rows, np.nan),
         np.full(rows, np.nan),
+        np.zeros((rows, exposures.groups), dtype=np.bool_),
     )
     for t in range(1, rows):
         before = t - 1
@@ -125,6 +144,7 @@ def factor_returns(exposures: Exposures, winsor_robust_sd: float) -> FactorRetur
         )
         by_group = np.full(exposures.groups, np.nan)
         by_group[day.groups] = day.industry
+        out.alone[t, day.groups] = True
         out.country[t], out.style[t], out.style_t[t] = day.country, day.style, day.style_t
         out.r_squared[t] = day.r_squared
         out.constraint[t] = float(day.industry_cap @ day.industry)

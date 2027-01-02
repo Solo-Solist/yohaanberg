@@ -19,7 +19,7 @@ from bt.risk.model import Snapshot, snapshots
 from bt.risk.model_config import ChallengerConfig, load_risk_model
 from bt.risk.shrinkage import nonlinear_shrinkage
 from tests.conftest import CONFIG_DIR
-from tests.unit.risk.risk_fixtures import World, make_world
+from tests.unit.risk.risk_fixtures import World, late, make_world
 
 SPEC = load_risk_model(CONFIG_DIR)
 FAST = SPEC.model_copy(
@@ -111,6 +111,14 @@ def test_names_with_gaps() -> None:
     estimation[:, 20:] = False
     with pytest.raises(ValueError, match="16 names cannot carry 20 components"):
         challenger(replace(world.exposures, estimation=estimation), world.returns, base, FAST)
+
+
+def test_an_industry_that_is_new_today() -> None:
+    """It has made nothing so far, so nothing resembles it."""
+    base, model = both(late(make_world(LAST + 1, 0.0), LAST, 4, 5).exposures, LAST)
+    assert {"SECTOR_4", "SECTOR_5"} < {*base.factors}
+    assert np.isfinite(model.correlation).all()
+    assert not {"SECTOR_4", "SECTOR_5"} & {*model.closest}
 
 
 @pytest.mark.pitfall("P1")
