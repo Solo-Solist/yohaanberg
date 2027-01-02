@@ -37,8 +37,9 @@ class Job(ConfigModel):
     late: dt.time | None = None
     again: PositiveInt = 30
     limit: PositiveInt = 10
-    needs: Literal["data"] | None = None
+    needs: Literal["data", "targets"] | None = None
     repeats: bool = False
+    spare: bool = False
     help: str = ""
 
     @model_validator(mode="after")
@@ -85,6 +86,7 @@ class Step:
     day: dt.date
     book: str | None = None
     run: Run = Run()
+    spare: bool = False
 
     @property
     def name(self) -> str:
@@ -112,6 +114,11 @@ class Step:
         return self.run.code not in (None, DONE, TOLD, WAIT)
 
     @property
+    def missed(self) -> bool:
+        """The computer was off, and nobody minds."""
+        return self.spare and self.run.started_at is None
+
+    @property
     def over(self) -> bool:
         """It is done, or the job has said itself why not. One that repeats was still at work
         at the end of its time."""
@@ -124,8 +131,8 @@ class Step:
         """Somebody has to act at once when it is not done."""
         return self.job.late is not None or (self.job.repeats and minute(now) < self.until)
 
-    def due(self, now: dt.datetime, data: Callable[[], dt.date | None]) -> bool:
-        """It has to start now. ``data`` gives the last day whose prices are in."""
+    def due(self, now: dt.datetime, there: Callable[[str], dt.date | None]) -> bool:
+        """It has to start now. ``there`` gives the last day that has what the job needs."""
         if self.over and not self.job.repeats:
             return False
         if not self.at <= minute(now) <= self.until:
@@ -134,21 +141,21 @@ class Step:
             return minute(now) - minute(last) >= dt.timedelta(minutes=self.job.every)
         if self.job.needs is None or now >= self.late:
             return True
-        day = data()
+        day = there(self.job.needs)
         return day is not None and day >= self.day
 
     def untold(self, now: dt.datetime) -> bool:
         """Somebody has to be told now that it broke off, or is not done in time."""
-        if not self.broken and (self.over or minute(now) < self.late):
+        if self.missed or (not self.broken and (self.over or minute(now) < self.late)):
             return False
         if (told := self.run.told_at) is None:
             return True
         again = minute(told) + dt.timedelta(minutes=self.job.again)
         return again <= minute(now) <= self.until
 
-    def state(self, now: dt.datetime) -> Literal["done", "now", "later", "wrong"]:
+    def state(self, now: dt.datetime) -> Literal["done", "now", "later", "wrong", "missed"]:
         if self.broken or self.run.code == TOLD or (minute(now) >= self.late and not self.over):
-            return "wrong"
+            return "missed" if self.missed else "wrong"
         if self.over and not (self.job.repeats and minute(now) < self.until):
             return "done"
         return "later" if self.run.started_at is None else "now"
@@ -182,7 +189,7 @@ def steps(conn: Connection, config_dir: Path, day: dt.date) -> list[Step]:
     at_the_broker, found = books(conn), []
     for job in load_yaml_model(config_dir / "schedule.yaml", Schedule).jobs:
         for book in at_the_broker if BOOK in job.run else [None]:
-            step = Step(job, day, book)
+            step = Step(job, day, book, spare=job.spare and not at_the_broker)
             found.append(replace(step, run=runs.get(step.name, step.run)))
     return found
 

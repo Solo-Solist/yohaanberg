@@ -110,8 +110,10 @@ def test_release_returns_carry_the_delisting_value(tmp_path: Path) -> None:
 
 
 def test_real_config_file_loads() -> None:
-    assert CONFIG.exchange_check.types == (CaType.SPLIT, CaType.CONSOLIDATION, CaType.BONUS)
-    assert (CONFIG.exchange_check.tolerance, CONFIG.exchange_check.tick) == (D("0.001"), D("0.05"))
+    check = CONFIG.exchange_check
+    assert check.types == (CaType.SPLIT, CaType.CONSOLIDATION, CaType.BONUS, CaType.RIGHTS)
+    assert (check.tolerance, check.tick) == (D("0.001"), D("0.05"))
+    assert (check.open_band, check.open_margin, check.unknown_dividend) == (0.21, 0.08, 0.10)
     assert CONFIG.cum_close.max_age_days == 10
     assert CONFIG.price_series == {"NSE": ("EQ", "BE", "BZ", "SM", "ST", "SZ")}
     assert CONFIG.exchange_priority == ("NSE", "BSE")
@@ -124,7 +126,7 @@ def test_real_config_file_loads() -> None:
     ("old", "new", "field"),
     [
         (
-            "types: [SPLIT, CONSOLIDATION, BONUS]",
+            "types: [SPLIT, CONSOLIDATION, BONUS, RIGHTS]",
             "types: [SPLIT, STOCK_SPLIT]",
             "exchange_check.types",
         ),
@@ -134,6 +136,9 @@ def test_real_config_file_loads() -> None:
             "exchange_check.relative_tolerance",
         ),
         ("tick_inr: 0.05", "tick_inr: 0", "exchange_check.tick_inr"),
+        ("open_band: 0.21", "open_band: 0.1", "exchange_check.open_band"),
+        ("open_margin: 0.08", "open_margin: 0.3", "exchange_check.open_margin"),
+        ("unknown_dividend: 0.10", "unknown_dividend: 0", "exchange_check.unknown_dividend"),
         ("max_age_days: 10", "max_age_days: 0", "cum_close.max_age_days"),
         ("exchange_priority: [NSE, BSE]", "exchange_priority: []", "exchange_priority"),
         ("exchange_priority: [NSE, BSE]", "exchange_priorty: [NSE]", "exchange_priorty"),

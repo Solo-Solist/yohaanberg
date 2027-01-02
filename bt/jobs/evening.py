@@ -13,6 +13,9 @@ Takes every session after the last one of the release, in order. Exit code:
 1   a session could not be taken; a P1 message says why and what to do, and there are no new
     signals until it is in (P2 for one that was in already)
 
+Some files of a session come near midnight: the deliveries, the derivatives, the ratios of the
+indices. A run in the next morning (``--again``) or, without one, the next evening gets them.
+
 ``--from`` fills the history, which takes hours. The same command goes on where it stopped.
 Nothing starts it again, so it is patient: when an exchange does not answer, it waits ten
 minutes and asks again, for up to two hours.
@@ -30,6 +33,7 @@ import datetime as dt
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 
 import psycopg
 
@@ -46,6 +50,7 @@ from bt.data.connectors.http import PoliteClient
 from bt.data.evening import NEXT_SESSION, EveningError, Rules, Taken, few
 from bt.data.quality.result import FOUND, CheckResult, DqBlocked
 from bt.data.store import open_raw_store
+from bt.data.store.raw import RawStore
 from bt.data.store.release import Release, latest_release
 from bt.jobs import WAIT
 from bt.live.chain import Connection
@@ -108,7 +113,7 @@ def what_to_do(session: dt.date, error: BTError, *, again: bool, first: dt.date 
         steps = [
             f"Was {session} a trading day? If not, correct config/calendars.",
             *steps,
-            "When a file has another layout: ADR 0066 says what was expected.",
+            "When a file has another layout: ADR 0066 and 0094 say what was expected.",
         ]
     lines.append(
         "What is there of this session stays as it is."
@@ -125,6 +130,9 @@ def counted(rows: Mapping[str, int]) -> str:
 def told(taken: Sequence[Taken]) -> Alert | None:
     """The message about sessions that are in. ``None`` when all that was done is to look at
     the last one again, and nothing is new."""
+    taken = [one for one in taken if not one.changed or one.missing or any(one.changed.values())]
+    if not taken:
+        return None
     last, many = taken[-1], len(taken) > EACH
     lines = [f"{counted(last.rows)}. Release {last.release.release_id}."]
     for one in [last] if many else reversed(taken):
@@ -132,8 +140,6 @@ def told(taken: Sequence[Taken]) -> Alert | None:
         if changed := {name: count for name, count in one.changed.items() if count}:
             said.append(f"New or corrected: {counted(changed)}")
         said += one.news
-        if one.changed and not said:
-            return None
         said += [finding(r) for r in one.report if r.failed and r.check_id != "Q20"]
         lines += said if one is last else [f"{one.session}: {line}" for line in said]
     if many:
@@ -169,6 +175,29 @@ def full(settings: Settings, session: dt.date, first: dt.date) -> Alert | None:
             title = f"The history stopped before {session}: the disk is filling up"
             return Alert(f"evening:{session}", Severity.P2, title, "\n".join(steps), "evening")
     return None
+
+
+def complete(
+    conn: Connection,
+    client: PoliteClient,
+    raw: RawStore,
+    rules: Rules,
+    session: dt.date,
+    clock: Clock,
+    root: Path,
+) -> list[Taken]:
+    """The session before the new one again, when files that came at night are not in: the
+    computer was off in the morning. When that does not work, the new session goes on."""
+    if not evening.unfinished(raw, rules, session):
+        return []
+    try:
+        files = evening.fetch(client, raw, rules, session, latest=False, clock=clock)
+        conn.commit()
+        return [evening.take(conn, files, rules, root, now=clock.now(), code_sha=git_sha())]
+    except Exception:
+        conn.rollback()
+        log.exception("session_not_completed", session=str(session))
+        return []
 
 
 def run(
@@ -215,6 +244,8 @@ def run(
                 sys.stdout.write(f"{session}: not there yet: {', '.join(late)}\n")
                 code = WAIT
                 break
+            if last and session > last and not taken:
+                taken += complete(conn, client, raw, rules, last, clock, settings.lake_root)
             one = evening.take(
                 conn,
                 files,

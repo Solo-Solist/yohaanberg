@@ -8,9 +8,11 @@ key:
   would be 250 files that every reader opens and every manifest lists;
 - a key it holds with the same values is left alone, so re-ingesting a source that is
   already in the lake adds no row and no file (AT-11);
-- a key it holds with different values is a revision by the source: the partition is
-  written again as one new file and the old files stay in the lake for the releases that
-  list them. The changed keys are returned for the revision log.
+- a key it holds with different values is a revision by the source: the files with the days of
+  the incoming rows are written again as one, and the old ones stay in the lake for the
+  releases that list them. The changed keys are returned for the revision log;
+- a key whose only difference is a value where there was none is filled in the same way, and
+  is no revision: a second file, with more on the same day, came later.
 
 Provenance columns (which document a row came from and when it was read) do not make a
 row different.
@@ -98,6 +100,7 @@ class Revision:
     key: tuple[Any, ...]
     columns: tuple[str, ...]
     gone: bool = False
+    filled: bool = False  # there was no value in these columns
 
 
 @dataclass(slots=True)
@@ -105,6 +108,7 @@ class PublishReport:
     dataset: str
     added: int = 0
     unchanged: int = 0
+    filled: int = 0
     revisions: list[Revision] = field(default_factory=list)
     files: list[ReleaseFile] = field(default_factory=list)
 
@@ -158,7 +162,9 @@ def _differences(spec: DatasetSpec, new: pa.Table, old: pa.Table) -> list[Revisi
     for a, b in zip(new.to_pylist(), old.to_pylist(), strict=True):
         columns = tuple(name for name in a if a[name] != b[name])
         if columns:
-            out.append(Revision(spec.name, tuple(a[k] for k in spec.key), columns))
+            filled = all(b[name] is None for name in columns)
+            key = tuple(a[k] for k in spec.key)
+            out.append(Revision(spec.name, key, columns, filled=filled))
     return out
 
 
@@ -194,7 +200,15 @@ def _upsert(
             report.files.append(added)
         report.added += incoming.num_rows
         return
-    existing = reader.read_files(held, date_column=spec.date_column)
+    days = pc.min_max(incoming.column(spec.date_column)).as_py()
+    # The date is part of every key, so only these files can hold one of them.
+    near = [
+        file
+        for file in held
+        if (file.min_date or days["min"]) <= days["max"]
+        and (file.max_date or days["max"]) >= days["min"]
+    ]
+    existing = reader.read_files(near or held[-1:], date_column=spec.date_column)
     if not existing.schema.equals(spec.schema, check_metadata=False):
         raise ReleaseError(
             f"{spec.name} {dict(partition)}: the files in the lake have an older schema; "
@@ -203,44 +217,43 @@ def _upsert(
     known = existing.select(keys)
     fresh = incoming.join(known, keys=keys, join_type="left anti").select(spec.schema.names)
     again = incoming.join(known, keys=keys, join_type="left semi").select(spec.schema.names)
-    revisions: list[Revision] = []
+    differences: list[Revision] = []
     if again.num_rows:
         before = existing.join(again.select(keys), keys=keys, join_type="left semi")
         order = [(k, "ascending") for k in keys]
-        revisions = _differences(
+        differences = _differences(
             spec,
             again.select(spec.compared).sort_by(order),
             before.select(spec.compared).sort_by(order),
         )
-    report.unchanged += again.num_rows - len(revisions)
+    report.unchanged += again.num_rows - len(differences)
     if whole_days:
-        revisions += _taken_back(spec, incoming, existing)
+        differences += _taken_back(spec, incoming, existing)
     report.added += fresh.num_rows
-    report.revisions.extend(revisions)
-    if revisions or (fresh.num_rows and len(held) >= MOST_FILES):
-        revised_keys = pa.Table.from_pylist(
-            [dict(zip(keys, r.key, strict=True)) for r in revisions],
-            schema=pa.schema([spec.schema.field(k) for k in keys]),
-        )
-        kept = existing.join(revised_keys, keys=keys, join_type="left anti")
-        revised = again.join(revised_keys, keys=keys, join_type="left semi")
-        whole = pa.concat_tables(
-            [t.select(spec.schema.names).cast(spec.schema) for t in (kept, revised, fresh)]
-        )
-        replaced = builder.replace_partition(
-            spec.name, partition, whole.sort_by(spec.order), date_column=spec.date_column
-        )
-        if replaced is not None:
-            report.files.append(replaced)
-    elif fresh.num_rows:
-        added = builder.add(
-            spec.name,
-            partition,
-            fresh.cast(spec.schema).sort_by(spec.order),
-            date_column=spec.date_column,
-        )
-        if added is not None:
-            report.files.append(added)
+    report.filled += sum(one.filled for one in differences)
+    report.revisions.extend(one for one in differences if not one.filled)
+    if fresh.num_rows and len(held) >= MOST_FILES:
+        near, existing = [*held], reader.read_files(held, date_column=spec.date_column)
+    elif not differences:
+        near, existing = [], spec.schema.empty_table()
+    if not (fresh.num_rows or differences):
+        return
+    changed_keys = pa.Table.from_pylist(
+        [dict(zip(keys, one.key, strict=True)) for one in differences],
+        schema=pa.schema([spec.schema.field(k) for k in keys]),
+    )
+    kept = existing.join(changed_keys, keys=keys, join_type="left anti")
+    changed = again.join(changed_keys, keys=keys, join_type="left semi")
+    whole = pa.concat_tables(
+        [t.select(spec.schema.names).cast(spec.schema) for t in (kept, changed, fresh)]
+    )
+    for file in near:
+        builder.drop(spec.name, file.path)
+    added = builder.add(
+        spec.name, partition, whole.sort_by(spec.order), date_column=spec.date_column
+    )
+    if added is not None:
+        report.files.append(added)
 
 
 def publish(

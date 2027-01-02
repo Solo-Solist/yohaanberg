@@ -18,6 +18,7 @@ from numpy.typing import NDArray
 from scipy import stats
 from scipy.special import xlogy
 
+from bt.risk.covariance import usual
 from bt.risk.exposures import Exposures
 from bt.risk.factor_returns import FactorReturns
 from bt.risk.model import Snapshot
@@ -48,8 +49,8 @@ def ewma_volatility(x: FloatArray, decay: float, min_observations: int) -> Float
 
 
 def _borrowed(shocks: FloatArray) -> FloatArray:
-    """A name without a shock on a day gets that of another name on the same day;
-    otherwise its specific risk would be missing from that day."""
+    """A name or an industry without a shock on a day gets that of another one on the same
+    day; otherwise its risk would be missing from that day."""
     out = shocks.copy()
     for row in out:
         known = np.isfinite(row)
@@ -64,6 +65,7 @@ class FilteredHistory:
     dates: tuple[dt.date, ...]
     factor: FloatArray  # (sessions, factors): country, every industry group, styles
     factor_volatility: FloatArray  # (sessions + 1, factors), see ``ewma_volatility``
+    factor_shock: FloatArray  # over the expected volatility, complete
     specific: FloatArray  # (sessions, names)
     specific_shock: FloatArray  # over the expected volatility, complete
     groups: int
@@ -75,14 +77,19 @@ def filter_history(
     if len(dates) != len(returns.country):
         raise ValueError(f"{len(dates)} dates for {len(returns.country)} sessions")
     groups = returns.group.shape[1]
-    factor = returns.columns(slice(None), np.arange(groups))
+    every, industry = np.arange(groups), slice(1, 1 + groups)
+    moved = returns.moved(slice(None), every)
+    volatility = ewma_volatility(moved, config.decay, config.min_observations)
     own = ewma_volatility(returns.specific, config.decay, config.min_observations)[:-1]
     with np.errstate(divide="ignore", invalid="ignore"):
-        shock = returns.specific / own
+        shock, factor_shock = returns.specific / own, moved / volatility[:-1]
+    factor_shock[:, industry] = np.nan_to_num(_borrowed(factor_shock[:, industry]))
+    volatility[:, industry] = np.array([usual(row) for row in volatility[:, industry]])
     return FilteredHistory(
         tuple(dates),
-        factor,
-        ewma_volatility(factor, config.decay, config.min_observations),
+        returns.columns(slice(None), every),
+        volatility,
+        factor_shock,
         returns.specific,
         _borrowed(np.where(np.isfinite(shock), shock, np.nan)),
         groups,
@@ -127,7 +134,7 @@ def scenarios(
     own = own * np.sqrt(snapshot.specific_variance / (own**2).mean(axis=0))
     plain = history.specific[np.ix_(rows, snapshot.names)]
     return Scenarios(
-        raw / expected[np.ix_(rows, columns)] * expected[last + 1, columns],
+        history.factor_shock[np.ix_(rows, columns)] * expected[last + 1, columns],
         own,
         raw,
         np.where(np.isfinite(plain), plain, own),

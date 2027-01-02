@@ -12,6 +12,7 @@ eq_eod:
   # Q06: a close-to-close move above this, with no corporate action, goes to review.
   jump:
     threshold: 0.30
+    at_open: 0.21                 # and an opening price outside of the widest price band
     series:                       # an exchange not listed here uses every series
       NSE: [EQ]
   # Q08: unmapped rows are quarantined; the rest is published only below this share.
@@ -51,19 +52,27 @@ raw_audit:
   monthly_refetch_fraction: 0.02  # share of historical dates downloaded again each month
 
 # Q20. Times are IST. `session` feeds arrive once after each trading session: a feed not
-# published by `sla` is STALE, by `escalate` it pages. `poll` feeds are asked on a schedule:
-# stale when the last successful poll is older than `max_age_minutes` inside the active
-# hours. Feed names are the RAW source names of `sources.yaml`; PARTICIPANT_OI and FILINGS
-# have no connector yet. Publication times for F&O and participant OI are UNVERIFIED.
+# published by `sla` is STALE, by `escalate` it pages. With `next_day` the three times are on
+# the day after it. `poll` feeds are asked on a schedule: stale when the last successful poll is
+# older than `max_age_minutes` inside the active hours. Feed names are the RAW source names of
+# `sources.yaml`; PARTICIPANT_OI and FILINGS have no connector yet.
+#
+# The evening run waits for a file until its `sla` on the evening itself, for the bhavcopy and
+# the daily bundle until `escalate`. The times come from the hour at which NSE last changed
+# 20 real files of 2020 to 2026 (ADR 0094): bhavcopy 16:38 to 17:14, bundle 16:41 to 17:45,
+# price bands 17:30 to 19:45 and once 22:00, surveillance 18:40 to 19:30, derivatives 18:35 to
+# 00:41, ban list 19:00 to 23:50, indices 23:20, deliveries 23:55.
 freshness:
   session:
     NSE_CM_UDIFF:      {expected: "17:45", sla: "19:30", escalate: "20:30"}
-    NSE_SEC_BHAVDATA:  {expected: "17:45", sla: "19:30", escalate: "20:30"}
-    NSE_FO_UDIFF:      {expected: "18:00", sla: "20:00", escalate: "21:00"}
-    # ASSUMPTION: with the bhavcopy.
-    NSE_INDEX_CLOSE:   {expected: "17:45", sla: "19:30", escalate: "20:30"}
     NSE_PR_BUNDLE:     {expected: "17:45", sla: "19:30", escalate: "20:30"}
+    # What holds from the next session on. The signals wait for it (19:00 to 19:30).
+    NSE_PRICE_BANDS:   {expected: "18:00", sla: "19:15", escalate: "20:30"}
+    NSE_SURVEILLANCE:  {expected: "18:45", sla: "19:15", escalate: "20:30"}
+    NSE_FO_UDIFF:      {expected: "08:00", sla: "08:45", escalate: "10:00", next_day: true}
+    NSE_FO_BAN:        {expected: "08:00", sla: "08:45", escalate: "10:00", next_day: true}
+    NSE_INDEX_CLOSE:   {expected: "08:00", sla: "08:45", escalate: "10:00", next_day: true}
+    NSE_SEC_BHAVDATA:  {expected: "08:00", sla: "08:45", escalate: "10:00", next_day: true}
     PARTICIPANT_OI:    {expected: "19:00", sla: "22:00", escalate: "08:30", escalate_next_day: true}
   poll:
-    NSE_CA_API:        {max_age_minutes: 690, active_from: "00:00", active_to: "24:00"}
     FILINGS:           {max_age_minutes: 60,  active_from: "08:00", active_to: "24:00"}

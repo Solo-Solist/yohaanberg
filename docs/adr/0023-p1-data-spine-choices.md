@@ -34,7 +34,7 @@
 ## Still UNVERIFIED (handled as config or reported, not assumed)
 
 - **No real exchange file has been parsed.** `nsearchives.nseindia.com` is not reachable from the build environment. Parser tests use synthetic files with the documented headers. Run `python -m bt.jobs.check_cm_bhavcopy` from the Indian IP to complete the acceptance of P1-04 (20 random days) and P1-05 (overlap week).
-- Legacy column order and the dates on which `TOTALTRADES` and `ISIN` first appear: the parser reads by name and treats both as optional.
+- Legacy column order and the dates on which `TOTALTRADES` and `ISIN` first appear: the parser reads by name and treats both as optional. How a history goes without ISINs: ADR 0094, decision 11.
 - UDiFF `TtlTrfVal` unit for NSE CM: read as INR per the common UDiFF format; `turnover_multiplier` is a parameter until AT-02 confirms it against `TURNOVER_LACS`.
 - UDiFF `FinInstrmTp` and `SsnId` code lists: counted in parser stats, not enforced. `Src` must be `NSE` and `Sgmt` must be `CM`.
 - First date with a UDiFF CM file (`available_from: 2024-01-02`) and last legacy date (`2024-07-05`; one report says legacy files kept appearing until late July 2024).

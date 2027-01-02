@@ -2,6 +2,7 @@
 
 - Status: Accepted (2026-12-08)
 - Scope: choices made while building P1-06 (delivery data), P1-07 (F&O bhavcopy and contract master) and P1-08 (BSE bhavcopy). Continues ADR 0023.
+- Changed by ADR 0094: files of NSE have been read. The codes of the instruments are as assumed; the volume of the UDiFF file is a number of contracts, so `volume_unit` (decision 9) is gone.
 
 ## Decisions
 

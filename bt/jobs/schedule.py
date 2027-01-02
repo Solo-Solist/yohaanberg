@@ -152,20 +152,26 @@ class Program:
             self.gap = self.stood_still(last, now) or self.gap
         self.alive()
         for i, step in enumerate(steps):
-            if step.due(self.clock.now(), self.data):
+            if step.due(self.clock.now(), self.there):
                 steps[i] = self.start(step)
         self.tell(steps)
 
-    def data(self) -> dt.date | None:
-        return evening.last_session(latest_release(self.settings.lake_root))
+    def there(self, what: str) -> dt.date | None:
+        """The last day whose prices are in, or after which there are targets."""
+        if what == "data":
+            return evening.last_session(latest_release(self.settings.lake_root))
+        row = self.conn.execute("SELECT max(session) FROM live.plans").fetchone()
+        return row[0] - dt.timedelta(days=1) if row and row[0] else None
 
     def stood_still(self, last: dt.datetime, now: dt.datetime) -> str:
-        """In words, when it did not run for a while and something was to be done."""
+        """In words, when something was not done in time because it did not run for a while."""
         if now - last < STILL:
             return ""
         first, today = ist_date(last), ist_date(now)
         missed = any(
-            step.at <= now and step.until >= last and not step.over
+            (step.at if step.job.repeats else step.late) <= now
+            and step.until >= last
+            and not (step.over or step.missed)
             for days in range((today - first).days + 1)
             for step in schedule.steps(
                 self.conn, self.settings.config_dir, first + dt.timedelta(days=days)

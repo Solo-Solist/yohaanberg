@@ -4,23 +4,36 @@ what the messages say. The run itself: tests/integration/test_evening.py (P4-03)
 from __future__ import annotations
 
 import datetime as dt
+from typing import cast
 
 import pytest
 
 from bt.common.timeutil import IST
-from bt.data.evening import Files, Rules, Taken, due, few, last_session, waiting
+from bt.data.evening import (
+    File,
+    Files,
+    Rules,
+    Taken,
+    due,
+    few,
+    gaps,
+    last_session,
+    unfinished,
+    waiting,
+)
 from bt.data.parsers.cm_bhavcopy import CmFormat
 from bt.data.parsers.fo_bhavcopy import FoFormat
 from bt.data.quality.result import DqBlocked, DqReport, result
 from bt.data.quality.result import Severity as Level
 from bt.data.store.publish import EQ_EOD, EQ_SIZE, FO_EOD, INDEX_EOD
+from bt.data.store.raw import RawDocument, RawStore
 from bt.data.store.release import Release, ReleaseFile
 from bt.jobs.evening import ROWS, told, what_to_do
 from bt.live.notifier import Alert, Severity
 from tests.conftest import CONFIG_DIR
 
 RULES = Rules.load(CONFIG_DIR)
-THU, FRI, MON = dt.date(2026, 6, 4), dt.date(2026, 6, 5), dt.date(2026, 6, 8)
+THU, FRI, SAT, MON = (dt.date(2026, 6, day) for day in (4, 5, 6, 8))
 
 
 def at(day: dt.date, clock: str) -> dt.datetime:
@@ -50,25 +63,68 @@ def test_the_formats_follow_the_date() -> None:
     assert RULES.formats(dt.date(2024, 7, 8)) == (CmFormat.UDIFF, FoFormat.UDIFF)
 
 
-def test_the_window_of_corporate_actions_is_as_wide_as_one_answer() -> None:
-    start, end = RULES.window(FRI)
-    assert start == dt.date(2026, 5, 26)
-    assert (end - start).days + 1 == RULES.sources.feeds["NSE_CA_API"].max_window_days
+PRICES, BUNDLE, LEVELS = "NSE_CM_UDIFF", "NSE_PR_BUNDLE", "NSE_INDEX_CLOSE"
+LISTS = ("NSE_PRICE_BANDS", "NSE_SURVEILLANCE")
+NIGHT = {LEVELS, "NSE_SEC_BHAVDATA", "NSE_FO_UDIFF", "NSE_FO_BAN"}
 
 
-def test_only_files_with_a_deadline_are_waited_for() -> None:
-    prices, levels, needless = "NSE_CM_UDIFF", "NSE_INDEX_CLOSE", "NSE_SEC_BHAVDATA"
-    lists = ("NSE_PRICE_BANDS", "NSE_CA_API", "NSE_MEMBERS_500")
-    names = (prices, levels, needless, "NSE_FO_UDIFF", *lists)
-    files = Files(FRI, MON, missing=dict.fromkeys(names, "404"))
+def without(*names: str, but: tuple[str, ...] = ()) -> Files:
+    """Friday, when only the files of ``but`` are there."""
+    found = {name: File(cast(RawDocument, None), b"", FRI) for name in but}
+    return Files(FRI, MON, found, dict.fromkeys(names, "404"))
 
-    def late(clock: str) -> set[str]:
-        return {*waiting(files, RULES, at(FRI, clock))}
 
-    assert late("19:29") == {prices, levels, needless, "NSE_FO_UDIFF"}
-    assert late("19:30") == late("19:59") == {prices, levels, "NSE_FO_UDIFF"}
-    assert late("20:00") == late("20:29") == {prices, levels}  # without them there is no session
-    assert late("20:30") == set()
+def test_files_are_waited_for_until_their_deadline() -> None:
+    files = without(PRICES, BUNDLE, *LISTS, *NIGHT, "NSE_MEMBERS_500")
+
+    def late(at_that_time: dt.datetime, files: Files = files) -> set[str]:
+        return {*waiting(files, RULES, at_that_time)}
+
+    assert late(at(FRI, "19:14")) == {PRICES, BUNDLE, *LISTS}
+    assert late(at(FRI, "19:15")) == late(at(FRI, "20:29")) == {PRICES, BUNDLE}
+    assert late(at(FRI, "20:30")) == late(at(FRI, "23:59")) == set()
+    # Without the levels there is no session, and the bundle has them as well.
+    spared = without(BUNDLE, but=(PRICES, LEVELS))
+    assert (late(at(FRI, "19:29"), spared), late(at(FRI, "19:30"), spared)) == ({BUNDLE}, set())
+    # What comes at night is there in the morning.
+    assert late(at(SAT, "08:44")) == NIGHT
+    assert late(at(SAT, "08:45")) == {LEVELS}
+    assert late(at(SAT, "10:00")) == late(at(MON, "08:10")) == set()
+
+
+def test_a_file_is_a_gap_when_its_time_is_over() -> None:
+    files = without(BUNDLE, *NIGHT, "NSE_MEMBERS_500", but=(PRICES, *LISTS))
+
+    def missing(at_that_time: dt.datetime) -> set[str]:
+        return {*gaps(files, RULES, at_that_time)}
+
+    assert missing(at(FRI, "19:29")) == {"NSE_MEMBERS_500"}  # it has no deadline
+    assert missing(at(FRI, "19:30")) == {"NSE_MEMBERS_500", BUNDLE}
+    assert missing(at(SAT, "08:44")) == {"NSE_MEMBERS_500", BUNDLE}
+    assert missing(at(SAT, "08:45")) == {"NSE_MEMBERS_500", BUNDLE, *NIGHT}
+    files.missing |= {"NSE_PRICE_BANDS": "cannot be read", BUNDLE + " band hits": "cannot be read"}
+    assert missing(at(FRI, "18:00")) == {
+        "NSE_MEMBERS_500", "NSE_PRICE_BANDS", BUNDLE + " band hits"
+    }  # fmt: skip
+
+
+def test_a_session_is_unfinished_until_the_files_of_the_night_are_in() -> None:
+    held = set[tuple[str, dt.date]]()
+
+    class Raw:
+        def find_by_date(self, source: str, day: dt.date) -> list[int]:
+            return [1] * ((source, day) in held)
+
+    raw = cast(RawStore, Raw())
+    for source in NIGHT:
+        assert unfinished(raw, RULES, FRI)
+        held.add((source, MON if source == "NSE_FO_BAN" else FRI))
+    assert not unfinished(raw, RULES, FRI)
+    # A file that NSE did not have at the time is none that will come.
+    early = dt.date(2012, 1, 31)
+    assert unfinished(raw, RULES, early)
+    held.add(("NSE_FO_BAN", dt.date(2012, 2, 1)))
+    assert not unfinished(raw, RULES, early)
 
 
 def test_the_last_session_is_the_one_with_prices() -> None:
@@ -132,8 +188,9 @@ def test_the_message_of_an_evening() -> None:
 
 def test_a_second_look_that_brings_nothing_new_is_not_told() -> None:
     same = {"eq_eod": 0, "fo_eod": 0}
-    assert told([taken(FRI, changed=same)]) is None
-    assert message(taken(FRI, changed=same, lines=1)).body.splitlines()[1] == "line 0"
+    assert told([taken(FRI, changed=same, lines=1)]) is None  # it was told the first time
+    only = message(taken(THU, changed=same, lines=1), taken(FRI, lines=1))
+    assert only == message(taken(FRI, lines=1))
     late = message(taken(FRI, changed=same, missing={"NSE_FO_BAN": "no file"}))
     assert late.body.splitlines()[1] == "Without NSE_FO_BAN: no file"
     alert = message(taken(FRI, changed={"eq_eod": 1200, "fo_eod": 0}))

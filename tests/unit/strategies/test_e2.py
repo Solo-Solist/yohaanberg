@@ -59,7 +59,7 @@ def market(nse: TradingCalendar) -> Market:
     market.fact(WATCHED, Attr.SURV_ASM_LT, "2", ROWS - 2)
     market.fact(SOON, Attr.SURV_GSM, "1", ROWS, told=ROWS - 1)
     market.fact(RENAMED, Attr.NSE_SYMBOL, "NEWNAME", ROWS, told=ROWS - 1)
-    market.prev_close[-4, STRANGE] *= 0.8
+    market.opens(STRANGE, ROWS - 4, 0.75)
     market.quiet(YOUNG, slice(0, ROWS - 50))
     market.events.append(event(ids[LATER], CaType.SPLIT, THURSDAY, r="0.5", m="2"))
     # Sizes like those of a real index: the largest has about 8%.

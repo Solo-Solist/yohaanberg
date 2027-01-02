@@ -104,6 +104,15 @@ def test_postgres_17_with_required_extensions(conn: psycopg.Connection[tuple[obj
     assert {"btree_gist", "vector"} <= extensions
 
 
+def test_a_health_check_that_was_cut_off_ends_no_connection(
+    conn: psycopg.Connection[tuple[object, ...]],
+) -> None:
+    """Docker cuts it off after 3 s. What is left of it ends with code 2 (ADR 0095)."""
+    _compose("exec", "-T", "postgres", "sh", "-c", "(sleep 1; exit 2) > /dev/null 2>&1 &")
+    time.sleep(2)
+    assert conn.execute("SELECT 1").fetchone() == (1,)
+
+
 def test_bitemporal_exclusion_constraints_and_vectors_work(
     conn: psycopg.Connection[tuple[object, ...]],
 ) -> None:

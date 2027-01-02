@@ -152,6 +152,42 @@ def test_a_revised_row_rewrites_its_partition_and_old_releases_keep_reading_the_
     ]
 
 
+def test_only_the_file_with_the_day_is_written_again(tmp_path: Path) -> None:
+    release = None
+    for day, price in ((DAY1, "100.00"), (DAY2, "101.00"), (DAY3, "102.00")):
+        release = release_of(tmp_path, release, session(day, {7: price, 8: "50.00"}))
+    assert release is not None
+    corrected = release_of(tmp_path, release, session(DAY2, {7: "101.50", 8: "50.00"}))
+    (new,) = new_files(corrected, release)
+    assert (new.min_date, new.max_date, new.rows) == (DAY2, DAY2, 2)
+    assert set(corrected.files) - {new} == {f for f in release.files if f.min_date != DAY2}
+    closes = LakeReader(tmp_path).load("eq_eod", corrected.release_id, sort_by=ORDER)
+    assert closes.column("close").to_pylist()[:3] == [D("100.00"), D("101.50"), D("102.00")]
+
+
+def test_a_value_where_there_was_none_is_no_revision(tmp_path: Path) -> None:
+    first = release_of(tmp_path, None, session(DAY1, {7: "100.00", 8: "50.00", 9: "20.00"}))
+
+    def later(close: str, delivered: int | None) -> dict[str, object]:
+        return row(DAY1, 8, close) | {"deliv_qty": delivered}
+
+    for close, delivered, filled in (("50.00", 400, 1), ("50.50", 400, 0), ("50.00", None, 0)):
+        with builder(tmp_path, first) as b:
+            table = eod([row(DAY1, 7, "100.00"), later(close, delivered), row(DAY1, 9, "20.00")])
+            report = publish(b, EQ_EOD, table, whole_days=True)
+            release = b.commit()
+        assert report.filled == filled
+        assert [one.key[2] for one in report.revisions] == ["S8"] * (close == "50.50")
+        assert report.unchanged == 3 - filled - report.changed
+        table = LakeReader(tmp_path).load("eq_eod", release.release_id, sort_by=ORDER)
+        assert table.column("deliv_qty").to_pylist() == [None, delivered, None]
+        assert table.column("close").to_pylist() == [D("100.00"), D(close), D("20.00")]
+    # The value that is lost again is one.
+    with builder(tmp_path, release_of(tmp_path, first, eod([later("50.00", 400)]))) as b:
+        (lost,) = publish(b, EQ_EOD, eod([later("50.00", None)])).revisions
+    assert (lost.columns, lost.filled) == (("deliv_qty",), False)
+
+
 def test_a_row_that_the_source_took_back_goes_when_the_days_are_whole(tmp_path: Path) -> None:
     before = release_of(
         tmp_path,

@@ -69,6 +69,12 @@ class CaRecord:
     def key(self) -> tuple[int, CaType, dt.date]:
         return (self.security_id, self.ca_type, self.ex_date)
 
+    @property
+    def lacks_amount(self) -> bool:
+        """A dividend, and nobody has said yet how much."""
+        dividend = self.ca_type in (CaType.DIVIDEND, CaType.SPECIAL_DIVIDEND)
+        return dividend and self.cash_per_share is None and self.price_factor is None
+
     def terms(self) -> tuple[Decimal | None, ...]:
         """The economic terms: what two sources must agree on."""
         return tuple(
@@ -224,14 +230,16 @@ class CorporateActionStore:
         *,
         ex_from: dt.date | None = None,
         ex_to: dt.date | None = None,
+        status: str | None = None,
     ) -> list[StoredCa]:
         rows = self._conn.execute(
             _SELECT + " WHERE upper_inf(sys_period) "
             "AND (%(sid)s::bigint IS NULL OR security_id = %(sid)s) "
             "AND (%(lo)s::date IS NULL OR ex_date >= %(lo)s) "
             "AND (%(hi)s::date IS NULL OR ex_date <= %(hi)s) "
+            "AND (%(status)s::text IS NULL OR factor_status = %(status)s) "
             "ORDER BY security_id, ex_date, ca_type, ca_id",
-            {"sid": security_id, "lo": ex_from, "hi": ex_to},
+            {"sid": security_id, "lo": ex_from, "hi": ex_to, "status": status},
         ).fetchall()
         return [_stored(row) for row in rows]
 

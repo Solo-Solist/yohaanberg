@@ -137,12 +137,10 @@ def fo_udiff_line(
     day: dt.date,
     t: FoTruth,
     *,
-    volume_unit: str = "quantity",
     actual_expiry: dt.date | None = None,
     segment: str = "FO",
 ) -> str:
     iso = day.isoformat()
-    volume = t.contracts * t.lot if volume_unit == "quantity" else t.contracts
     name = f"{t.symbol}{t.expiry:%y%b}".upper() + (
         "FUT" if t.strike is None else f"{t.strike.normalize():f}{t.option}"
     )
@@ -152,15 +150,14 @@ def fo_udiff_line(
         "" if t.strike is None else f"{t.strike:.2f}", t.option or "", name,
         f"{t.open:.2f}", f"{t.high:.2f}", f"{t.low:.2f}", f"{t.close:.2f}", f"{t.close:.2f}",
         f"{t.open:.2f}", f"{t.underlying:.2f}", f"{t.settle:.2f}", str(t.oi), str(t.oi_change),
-        str(volume), f"{t.turnover:.2f}", str(t.contracts // 3 + 1), "F1", str(t.lot),
+        str(t.contracts), f"{t.turnover:.2f}", str(t.contracts // 3 + 1), "F1", str(t.lot),
         "", "", "", "", "",
     ]  # fmt: skip
     return ",".join(fields)
 
 
-def fo_udiff_csv(day: dt.date, truths: list[FoTruth], *, volume_unit: str = "quantity") -> str:
-    lines = [FO_UDIFF_HEADER, *(fo_udiff_line(day, t, volume_unit=volume_unit) for t in truths)]
-    return "\n".join(lines) + "\n"
+def fo_udiff_csv(day: dt.date, truths: list[FoTruth]) -> str:
+    return "\n".join([FO_UDIFF_HEADER, *(fo_udiff_line(day, t) for t in truths)]) + "\n"
 
 
 # --- the Nifty contract-size revision of November 2024 ---------------------------------

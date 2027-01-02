@@ -10,9 +10,9 @@ Expiries are read from the files, never computed from weekday rules (spec 02 s3.
 Units, normalised here:
 
 - legacy ``VAL_INLAKH`` is lakhs of rupees -> INR; ``CONTRACTS`` is a number of contracts;
-- UDiFF ``TtlTrfVal`` is read as INR; ``TtlTradgVol`` is a quantity or a contract count
-  according to ``formats.fo_udiff.volume_unit`` (UNVERIFIED), and the other one is derived
-  from the row's lot size when it divides evenly.
+- UDiFF ``TtlTrfVal`` is INR; ``TtlTradgVol`` is a number of contracts too, although the
+  annexure of the format calls it a quantity (NSE's files of 2024 to 2026, ADR 0094). A file
+  whose futures did not trade near their price with that is refused: a unit has changed.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Literal
 
 from bt.data.connectors.config import FoUdiffFormat
 from bt.data.parsers.common import (
@@ -52,8 +51,6 @@ INSTRUMENT_TYPES = frozenset({"FUTIDX", "FUTSTK", "OPTIDX", "OPTSTK", "FUTIVX"})
 OPTION_TYPES = frozenset({"CE", "PE", "CA", "PA"})
 _FUTURES_PLACEHOLDER = "XX"  # legacy OPTION_TYP for futures
 
-VolumeUnit = Literal["quantity", "contracts"]
-
 
 class FoFormat(enum.StrEnum):
     LEGACY = "NSE_FO_LEGACY"
@@ -80,7 +77,7 @@ class FoEodRow:
     close: Decimal
     settle_price: Decimal
     underlying_price: Decimal | None
-    contracts: int | None
+    contracts: int
     quantity: int | None
     lot_size: int | None
     turnover_inr: Decimal
@@ -323,19 +320,16 @@ def parse_fo_udiff(
     trade_date: dt.date,
     *,
     instrument_types: Mapping[str, str],
-    volume_unit: VolumeUnit,
 ) -> FoParseResult:
     """Parse ``BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv[.zip]``.
 
-    ``instrument_types`` maps ``FinInstrmTp`` codes to instrument types and ``volume_unit``
-    says what ``TtlTradgVol`` counts; both come from ``sources.yaml`` (UNVERIFIED there).
+    ``instrument_types`` maps ``FinInstrmTp`` codes to instrument types (``sources.yaml``).
     The expiry used is ``FininstrmActlXpryDt`` when present (the date the contract really
     expires after a holiday shift), else ``XpryDt``.
     """
     rounded = [0]
     codes: Counter[str] = Counter()
     shifted = [0]
-    indivisible = [0]
 
     def prepare(header: list[str]) -> Callable[[Sequence[str], int], FoEodRow]:
         columns = map_columns(header, UDIFF_COLUMNS, (), lambda name: name.startswith("Rsvd"))
@@ -370,15 +364,7 @@ def parse_fo_udiff(
             lot = parse_integer(field_required(record, columns, "NewBrdLotQty"), "NewBrdLotQty")
             if lot <= 0:
                 raise RowError(Reason.BAD_NUMBER, f"NewBrdLotQty={lot}")
-            volume = parse_integer(field_required(record, columns, "TtlTradgVol"), "TtlTradgVol")
-            if volume_unit == "quantity":
-                quantity: int | None = volume
-                contracts = volume // lot if volume % lot == 0 else None
-            else:
-                contracts = volume
-                quantity = volume * lot
-            if contracts is None:
-                indivisible[0] += 1
+            contracts = parse_integer(field_required(record, columns, "TtlTradgVol"), "TtlTradgVol")
             underlying = field_text(record, columns, "UndrlygPric")
             token = field_text(record, columns, "FinInstrmId")
             return FoEodRow(
@@ -396,7 +382,7 @@ def parse_fo_udiff(
                 settle_price=parse_price(field_required(record, columns, "SttlmPric"), "SttlmPric"),
                 underlying_price=parse_price(underlying, "UndrlygPric") if underlying else None,
                 contracts=contracts,
-                quantity=quantity,
+                quantity=contracts * lot,
                 lot_size=lot,
                 turnover_inr=parse_turnover(
                     field_required(record, columns, "TtlTrfVal"), "TtlTrfVal", Decimal(1), rounded
@@ -412,11 +398,16 @@ def parse_fo_udiff(
         return parse_row
 
     parsed = parse_file(content, trade_date, prepare)
+    futures = [row for row in parsed.rows if not row.is_option and row.quantity]
+    worth = sum((row.close * (row.quantity or 0) for row in futures), Decimal(0))
+    paid = sum((row.turnover_inr for row in futures), Decimal(0))
+    if not worth / 2 <= paid <= worth * 2:
+        raise BhavcopyFormatError(
+            f"futures traded for {paid:.0f} INR, {worth:.0f} by their volume: a unit has changed"
+        )
     stats: dict[str, object] = {
         "fin_instrm_tp": dict(sorted(codes.items())),
         "expiry_shifted": shifted[0],
-        # Volume that is not a whole number of lots: evidence that volume_unit is wrong.
-        "volume_not_multiple_of_lot": indivisible[0],
     }
     return _finish(FoFormat.UDIFF, trade_date, parsed, stats, rounded)
 
@@ -438,5 +429,4 @@ def parse_fo_bhavcopy(
         content,
         trade_date,
         instrument_types=udiff.instrument_types,
-        volume_unit=udiff.volume_unit,
     )

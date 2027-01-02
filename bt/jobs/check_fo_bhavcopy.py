@@ -6,11 +6,10 @@ Run from the Indian egress IP; the archive is not reachable from CI.
     python -m bt.jobs.check_fo_bhavcopy --from 2024-11-19 --to 2024-12-27 --all
 
 Each session's file is fetched into RAW through the polite client and parsed with the
-routed parser. A day fails when a source line is unaccounted for, when the file uses an
-instrument code the configuration does not map, or when UDiFF volumes are not whole lots
-(the sign that ``formats.fo_udiff.volume_unit`` is wrong). The detail line lists the
-instrument codes seen and the lot size per expiry of ``--underlying``, to be compared
-with the exchange's circulars. Exit status 1 if any day fails.
+routed parser. A day fails when a source line is unaccounted for or when the file uses an
+instrument code the configuration does not map. The detail line lists the instrument codes
+seen and the lot size per expiry of ``--underlying``, to be compared with the exchange's
+circulars. Exit status 1 if any day fails.
 """
 
 from __future__ import annotations
@@ -44,9 +43,6 @@ def _verdict(result: FoParseResult, underlying: str) -> tuple[bool, str]:
     unknown = sum(1 for q in result.quarantined if q.reason is Reason.UNKNOWN_INSTRUMENT)
     if unknown:
         problems.append(f"unmapped instrument code on {unknown} rows")
-    indivisible = result.stats.get("volume_not_multiple_of_lot", 0)
-    if indivisible:
-        problems.append(f"volume not a whole number of lots on {indivisible} rows")
     codes = result.stats.get("fin_instrm_tp", result.stats["instrument_types"])
     try:
         lots = {e.isoformat(): lot for e, lot in result.lot_sizes(underlying).items()}

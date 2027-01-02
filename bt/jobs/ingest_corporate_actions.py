@@ -2,8 +2,10 @@
 
     python -m bt.jobs.ingest_corporate_actions --from 2026-11-01 --to 2026-12-31
 
-Needs the Indian egress IP (the NSE API is not reachable from CI) and a security master
-that knows the securities; announcements for unknown securities are reported, not stored.
+No other job needs it: the evening takes corporate actions from the daily bundle, because
+NSE's website refuses programs with 403, in India too (2026-12-31, ADR 0094). It needs a
+security master that knows the securities; announcements for unknown securities are reported,
+not stored.
 The window is split into the chunks the endpoint accepts. Exit status 1 when a chunk
 could not be fetched or a record could not be read.
 """

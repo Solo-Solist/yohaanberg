@@ -12,31 +12,39 @@
 #   again    minutes until a message is repeated, as long as the job is tried again (30 if not
 #            given)
 #   limit    minutes, then it is stopped (10 if not given)
-#   needs    data: it waits until the prices of the day are in, but only until `late`
+#   needs    data: it waits until the prices of the day are in, but only until `late`.
+#            targets: the same for the targets of the next day
 #   repeats  starts again and again, not only until it is done; a P1 message when it breaks off
+#   spare    a book on paper does without it: as long as there is none at the broker, nobody is
+#            told that it was missed because the computer was off
 #   help     what to do when it is not done
 
 jobs:
-  # docker/backup/backup.sh makes it at 02:00, or as soon as the computer is on. No `late`: the
-  # copies of the nights before and every change since then are there.
+  # docker/backup/backup.sh makes it at 02:00, or as soon as the computer is on, and that can be
+  # in the evening. No `late`: the copies of the nights before and every change since then are
+  # there, and the check before the day tells as well.
   - name: Check of the copy
     run: backup
     at: "05:20"
-    until: "09:00"
+    until: "19:00"
+    spare: true
     help: "`docker compose logs backup wal` says why. What to do: docs/recovery.md."
 
   - name: Check before the day
     run: preflight
     at: "05:30"
     until: "08:05"
+    spare: true
 
-  # The files of yesterday once more, for what was corrected or came late, with the price
-  # bands, surveillance stages and F&O bans that count today.
-  - name: Lists of the morning
+  # The files of yesterday once more, for what was corrected, and those that came in the night:
+  # deliveries, derivatives, the ratios of the indices and the F&O bans of today. When the
+  # computer is off, `Files of the day` gets them in the evening.
+  - name: Files of the night
     run: evening --again
     at: "08:10"
     until: "08:50"
     limit: 15
+    spare: true
 
   - name: Comparison before the open
     run: reconcile {book}
@@ -56,6 +64,7 @@ jobs:
     late: "08:45"
     until: "08:55"
     limit: 15
+    spare: true
 
   - name: Watch
     run: alarms watch {book}
@@ -109,14 +118,18 @@ jobs:
     until: "23:15"
     limit: 45
 
+  # As soon as the decisions of the evening are in the logs.
+  - name: Heads of the logs
+    run: anchor_logs
+    needs: targets
+    at: "19:00"
+    late: "23:30"
+    until: "23:50"
+
   - name: Files of the day, last try
     run: evening
     at: "22:00"
     every: 10
     until: "22:20"
     limit: 60
-
-  - name: Heads of the logs
-    run: anchor_logs
-    at: "23:30"
-    until: "23:50"
+    spare: true

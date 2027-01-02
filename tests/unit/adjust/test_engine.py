@@ -224,12 +224,14 @@ def test_every_price_column_is_adjusted_and_missing_values_stay_missing() -> Non
         "vwap": D("100.50"),
     }
     adjusted = adjust_table(
-        eod([before, row(ex, 7, "50.00", "50.00")]),
+        eod([before, row(ex, 7, "50.00", "100.00")]),
         [event(7, CaType.BONUS, ex, r="0.5", m="2")],
         as_of=ex,
         knowledge_ts=end_of_day(ex),
         mode=Mode.SPLIT_ONLY,
     )
+    # The previous close of the ex-date is the close of the day before, as it was.
+    assert column(adjusted, "prev_close") == [49.0, 50.0]
     first = {name: adjusted.column(name)[0].as_py() for name in adjusted.column_names}
     assert (first["open"], first["high"], first["low"], first["close"]) == (49.5, 51.0, 48.5, 50.0)
     assert (first["prev_close"], first["vwap"], first["last"]) == (49.0, 50.25, None)

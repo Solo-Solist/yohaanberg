@@ -4,7 +4,7 @@ every forecast can be held against the truth."""
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -71,3 +71,23 @@ def make_world(sessions: int, swing: float, *, hidden: float = 0.0, since: int =
         yes,
     )
     return World(exposures, factor_returns(exposures, 5.0), group)
+
+
+def late(world: World, row: int, *sectors: int) -> World:
+    """The same market, in which these industries get their first shares on ``row``."""
+    found, new = world.exposures, np.isin(world.exposures.sector[0], sectors)
+    estimation, group = found.estimation.copy(), found.group.copy()
+    estimation[:row, new], group[:row, new] = False, ex.NO_GROUP
+    exposures = replace(found, estimation=estimation, group=group)
+    return World(exposures, factor_returns(exposures, 5.0), world.hidden)
+
+
+def as_macro(world: World, rows: slice, *sectors: int) -> World:
+    """The same market, in which these industries are in their macro-sector on these rows."""
+    found, group = world.exposures, world.exposures.group.copy()
+    of_sector = found.group_of_sector.copy()
+    for one in sectors:
+        macro = found.sectors + found.macro_of[one]
+        group[rows, found.sector[0] == one] = of_sector[rows, one] = macro
+    exposures = replace(found, group=group, group_of_sector=of_sector)
+    return World(exposures, factor_returns(exposures, 5.0), world.hidden)

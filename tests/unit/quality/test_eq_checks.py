@@ -176,14 +176,25 @@ def test_q05_uses_the_last_close_before_the_session_however_old() -> None:
 
 @pytest.mark.pitfall("P9", catches=True)
 def test_q06_a_move_above_30_percent_goes_to_review() -> None:
-    eq, previous = session(eq_row(DAY, 3, "66.00", "50.00"), drop=2)
+    calm = {"open": D("55.00"), "low": D("54.00")}
+    eq, previous = session(eq_row(DAY, 3, "66.00", "50.00", **calm), drop=2)
     results = all_row_checks(eq, previous)
     assert failed(results) == ["Q06"]
     assert results["Q06"].sample[0]["ret"] == pytest.approx(0.32)
     assert results["Q06"].severity is Severity.WARN
     # exactly 30% is not above the threshold
-    eq, previous = session(eq_row(DAY, 3, "65.00", "50.00"), drop=2)
+    eq, previous = session(eq_row(DAY, 3, "65.00", "50.00", **calm), drop=2)
     assert failed(all_row_checks(eq, previous)) == []
+
+
+@pytest.mark.parametrize(
+    ("opened", "found"), [("39.49", True), ("39.50", False), ("60.50", False), ("60.51", True)]
+)
+def test_q06_no_price_band_lets_a_share_open_that_far_away(opened: str, found: bool) -> None:
+    row = eq_row(DAY, 3, "50.00", "50.00", open=D(opened), high=D("61.00"), low=D("39.00"))
+    assert failed(all_row_checks(*session(row, drop=2))) == ["Q06"] * found
+    explained = q.q06_jump(*session(row, drop=2), DAY, {3}, EQ)
+    assert not explained.failed
 
 
 def test_q06_judges_only_the_configured_series_and_skips_listings() -> None:

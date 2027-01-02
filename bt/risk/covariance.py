@@ -14,6 +14,9 @@ FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 IntArray = NDArray[np.int64]
 
+FEW = 20  # returns: fewer say nothing about a volatility
+LEAST = 1e-4  # of the largest variance: no eigenfactor has less
+
 
 def decay(count: int, half_life: float) -> FloatArray:
     """Weights that sum to 1, the last observation the heaviest."""
@@ -35,15 +38,31 @@ def newey_west_covariance(x: FloatArray, half_life: float, lags: int) -> FloatAr
     return np.asarray(out, dtype=np.float64)
 
 
-def raw_covariance(x: FloatArray, config: CovarianceConfig) -> FloatArray:
-    """Volatilities and correlations estimated apart, each with its own half-life."""
+def usual(volatility: FloatArray) -> FloatArray:
+    """An industry with too few returns (NaN) moves like the middle one of the others."""
+    known = np.isfinite(volatility)
+    middle = float(np.median(volatility[known])) if known.any() else 0.0
+    return np.where(known, volatility, middle)
+
+
+def raw_covariance(
+    x: FloatArray, config: CovarianceConfig, industries: slice = slice(0)
+) -> FloatArray:
+    """Volatilities and correlations estimated apart, each with its own half-life.
+    ``industries``: columns that may have gaps (NaN). The days that one has tell its
+    volatility, the others count as days on which it had nothing to do with the rest."""
+    have = np.isfinite(x)
+    x, gaps = np.where(have, x, 0.0), ~have.all(axis=0)
     variance = np.diagonal(
         newey_west_covariance(x, config.volatility_half_life, config.volatility_lags)
     )
     slow = newey_west_covariance(x, config.correlation_half_life, config.correlation_lags)
     # the serial correction can push a variance to nothing; keep a tenth of the plain one
-    plain = decay(len(x), config.volatility_half_life) @ (x - x.mean(axis=0)) ** 2
-    volatility = np.sqrt(np.maximum(variance, 0.1 * plain))
+    w = decay(len(x), config.volatility_half_life)
+    volatility = np.sqrt(np.maximum(variance, 0.1 * (w @ (x - x.mean(axis=0)) ** 2)))
+    volatility[gaps] /= np.sqrt(np.maximum(w @ have[:, gaps], 1e-300))
+    volatility[gaps & (have.sum(axis=0) < FEW)] = np.nan
+    volatility[industries] = usual(volatility[industries])
     spread = np.sqrt(np.maximum(np.diagonal(slow), 1e-300))
     correlation = np.clip(slow / np.outer(spread, spread), -1.0, 1.0)
     np.fill_diagonal(correlation, 1.0)
@@ -51,9 +70,11 @@ def raw_covariance(x: FloatArray, config: CovarianceConfig) -> FloatArray:
 
 
 def eigen(matrix: FloatArray) -> tuple[FloatArray, FloatArray]:
-    """Eigenvalues (rising, floored just above 0) and eigenvectors."""
+    """Eigenvalues (rising, none under ``LEAST`` of the largest) and eigenvectors. One is 0: the
+    industries sum to nothing. A bias in units of that would be a thousandfold, and from the day
+    on which another industry begins those of the past no longer sum to nothing."""
     values, vectors = np.linalg.eigh(0.5 * (matrix + matrix.T))
-    return np.maximum(values, 1e-10 * values[-1]), vectors
+    return np.maximum(values, LEAST * values[-1]), vectors
 
 
 def eigen_bias(
@@ -87,7 +108,7 @@ def eigen_bias(
         estimate = scatter * ratio[:, :, None] * ratio[:, None, :]
         found, axes = np.linalg.eigh(estimate)
         truth = ((np.swapaxes(axes, 1, 2) @ root) ** 2).sum(axis=2)
-        total += (truth / np.maximum(found, 1e-10 * found[:, -1:])).sum(axis=0)
+        total += (truth / np.maximum(found, LEAST * found[:, -1:])).sum(axis=0)
     return np.asarray(np.sqrt(total / eigenfactor.simulations), dtype=np.float64)
 
 
@@ -147,7 +168,7 @@ def specific_volatility(
             serial += 2.0 * (1.0 - lag / (config.lags + 1.0)) * np.nan_to_num(rho)
         volatility = np.sqrt(variance * np.maximum(serial, 0.1))
     ratio = np.ones(u.shape[1])
-    enough = count >= 20
+    enough = count >= FEW
     volatility[~enough | ~(volatility > 0)] = np.nan
     if enough.any():
         low, high = _quartiles(u[:, enough], count[enough])
@@ -162,13 +183,13 @@ def structural_volatility(
 ) -> FloatArray | None:
     """Volatility a name of these exposures has: ``E0 exp(X b)`` with ``b`` from a
     regression of the log volatility of the ``good`` names, and ``E0`` such that their
-    cap-weighted mean is kept. None with too few good names."""
+    cap-weighted mean is kept. None with too few good names. The regression is one of the
+    distances from the mean, so that an industry without a good name gets that mean."""
     if good.sum() <= design.shape[1] + 10:
         return None
-    root = np.sqrt(np.sqrt(cap[good]))
-    b, *_ = np.linalg.lstsq(
-        design[good] * root[:, None], np.log(volatility[good]) * root, rcond=None
-    )
+    root, logs = np.sqrt(np.sqrt(cap[good])), np.log(volatility[good])
+    away = logs - np.average(logs, weights=root**2)
+    b, *_ = np.linalg.lstsq(design[good] * root[:, None], away * root, rcond=None)
     fitted = np.exp(design @ b)
     scale = (cap[good] @ volatility[good]) / (cap[good] @ fitted[good])
     return np.asarray(scale * fitted, dtype=np.float64)

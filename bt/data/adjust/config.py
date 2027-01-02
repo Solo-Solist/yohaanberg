@@ -16,6 +16,9 @@ class ExchangeCheck(ConfigModel):
     types: Annotated[tuple[CaType, ...], Field(min_length=1)]
     relative_tolerance: Annotated[float, Field(gt=0, lt=0.05)]
     tick_inr: Annotated[float, Field(gt=0)]
+    open_band: Annotated[float, Field(ge=0.2, lt=0.5)]
+    open_margin: Annotated[float, Field(gt=0, lt=0.2)]
+    unknown_dividend: Annotated[float, Field(gt=0, lt=0.5)]
 
     @property
     def tolerance(self) -> Decimal:

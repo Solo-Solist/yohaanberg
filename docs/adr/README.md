@@ -76,3 +76,5 @@ The register stays the source of truth; an ADR is changed only together with it.
 | [0069](0069-p4-monitoring-choices.md) | P4 live choices (monitoring) | Accepted |
 | [0070](0070-p4-backup-choices.md) | P4 live choices (backups) | Accepted |
 | [0089](0089-p4-first-evening-choices.md) | P4 choices (the first evening) | Accepted |
+| [0094](0094-p4-real-files-choices.md) | P4 choices (what the real files of NSE changed) | Accepted |
+| [0095](0095-p4-evening-computer-choices.md) | P4 choices (a computer that is on in the evening only) | Accepted |

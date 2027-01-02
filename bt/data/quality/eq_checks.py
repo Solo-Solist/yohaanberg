@@ -102,8 +102,8 @@ def q05_prev_close(
 ) -> CheckResult:
     """Previous close equals the last close, unless a corporate action goes ex today.
 
-    A mismatch with no known action is a candidate corporate action: the sample carries
-    the observed ratio ``prev_close / last close``.
+    NSE does not adjust it on an ex-date (ADR 0094), so a mismatch there is a wrong price or a
+    session that is missing in between. The sample carries ``prev_close / last close``.
     """
     tables = {"eq": eq, "previous": previous, "ca": id_table(list(ca_security_ids))}
     joined = (
@@ -130,7 +130,8 @@ def q06_jump(
     ca_security_ids: Collection[int],
     config: EqEodChecks,
 ) -> CheckResult:
-    """Close-to-close move above the threshold with no corporate action: manual review.
+    """Close-to-close move above the threshold with no corporate action: manual review. So is an
+    opening price further from the last close than any price band lets it.
 
     A security with no earlier close (a listing) has no return and is not judged.
     """
@@ -142,7 +143,7 @@ def q06_jump(
     }
     joined = (
         f"WITH {_LAST} SELECT t.exchange, t.security_id, t.symbol, t.series, "
-        "last.trade_date AS last_date, last.close AS last_close, t.close, "
+        "last.trade_date AS last_date, last.close AS last_close, t.open, t.close, "
         "CAST(t.close AS DOUBLE) / CAST(last.close AS DOUBLE) - 1 AS ret "
         "FROM eq t JOIN last USING (exchange, security_id, series) "
         f"WHERE t.security_id NOT IN (SELECT security_id FROM ca) AND {SERIES_FILTER}"
@@ -150,9 +151,10 @@ def q06_jump(
     compared = rows(f"SELECT count(*) AS n FROM ({joined})", tables, [day])[0]["n"]
     bad = rows(
         f"SELECT * FROM ({joined}) WHERE abs(close - last_close) > {_SHARE} * last_close "
+        f"OR abs(open - last_close) > {_SHARE} * last_close "
         "ORDER BY exchange, security_id, series",
         tables,
-        [day, Decimal(str(config.jump.threshold))],
+        [day, *(Decimal(str(share)) for share in (config.jump.threshold, config.jump.at_open))],
     )
     return result("Q06", DATASET, day, Severity.WARN, bad, compared)
 

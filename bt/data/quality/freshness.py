@@ -49,10 +49,13 @@ def _at(day: dt.date, text: str) -> dt.datetime:
     return dt.datetime.combine(day, clock(text), tzinfo=IST)
 
 
-def session_deadlines(rule: SessionFeed, session: dt.date) -> tuple[dt.datetime, dt.datetime]:
-    """``(sla, escalate)`` for the feed of ``session``."""
-    escalate_day = session + dt.timedelta(days=1) if rule.escalate_next_day else session
-    return _at(session, rule.sla), _at(escalate_day, rule.escalate)
+def session_times(
+    rule: SessionFeed, session: dt.date
+) -> tuple[dt.datetime, dt.datetime, dt.datetime]:
+    """``(expected, sla, escalate)`` for the feed of ``session``."""
+    day = session + dt.timedelta(days=rule.next_day)
+    later = day + dt.timedelta(days=rule.escalate_next_day)
+    return _at(day, rule.expected), _at(day, rule.sla), _at(later, rule.escalate)
 
 
 def session_feed_status(
@@ -66,11 +69,10 @@ def session_feed_status(
 
     ``arrivals`` maps a session to the time its data was published to a release.
     """
-    today = ist_date(now)
-    session = calendar.session_on_or_before(today)
-    if session == today and to_ist(now) < _at(session, rule.expected):
-        session = calendar.previous_session(session)  # today's file is not expected yet
-    sla, escalate = session_deadlines(rule, session)
+    session = calendar.session_on_or_before(ist_date(now))
+    if now < session_times(rule, session)[0]:
+        session = calendar.previous_session(session)  # the file is not expected yet
+    _, sla, escalate = session_times(rule, session)
     arrived = arrivals.get(session)
     if arrived is not None:
         state = FeedState.ON_TIME if arrived <= sla else FeedState.LATE

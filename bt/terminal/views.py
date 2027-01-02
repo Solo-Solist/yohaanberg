@@ -468,8 +468,8 @@ def _jobs(at: Context) -> list[data.Row]:
             result = f"{text.time(run.ended_at)} {run.said}"
         elif run.started_at is not None:
             result = f"started at {text.time(run.started_at)}"
-        elif state == "wrong":
-            result = "it never started"
+        else:
+            result = {"wrong": "it never started", "missed": "the computer was off"}.get(state, "")
         found.append({"time": step.job.at, "name": step.name, "state": state, "result": result})
     return found
 

@@ -21,7 +21,7 @@ from bt.risk.factor_returns import factor_returns, fit_day
 from bt.risk.model import Snapshot, snapshots
 from bt.risk.model_config import RiskModelConfig, load_risk_model
 from tests.conftest import CONFIG_DIR
-from tests.unit.risk.risk_fixtures import World, make_world
+from tests.unit.risk.risk_fixtures import World, as_macro, late, make_world
 from tests.unit.signals.member_fixtures import weekdays
 
 SPEC = load_risk_model(CONFIG_DIR)
@@ -349,6 +349,27 @@ def test_covariance_splits_volatility_and_correlation() -> None:
     assert got[0, 1] / (fast[0] * fast[1]) == pytest.approx(1 / math.sqrt(5), abs=0.1)
 
 
+def test_an_industry_counts_by_the_days_that_it_has() -> None:
+    """The first one came late, the second was away for a time, the third is new today and the
+    fourth has too few returns: these two move like the middle one of the industries."""
+    rng = np.random.default_rng(8)
+    x = rng.standard_normal((1000, 7)) * [3.0, 1.0, 1.0, 1.0, 1.0, 2.0, 5.0]
+    gaps, whole = x.copy(), cv.raw_covariance(x, COV)
+    gaps[:900, 1] = gaps[600:950, 2] = gaps[:, 3] = gaps[:981, 4] = np.nan
+    got = cv.raw_covariance(gaps, COV, slice(1, 6))
+    moves = np.sqrt(np.diagonal(got))
+    for j, since, near in ((1, 900, 0.02), (2, 950, 0.1)):
+        alone = math.sqrt(cv.newey_west_covariance(x[since:, [j]], 84, 5)[0, 0])
+        assert moves[j] == pytest.approx(alone, rel=near)
+    assert moves[3] == moves[4] == np.median(moves[[1, 2, 5]])
+    assert not got[3, [0, 1, 2, 4, 5, 6]].any()
+    full = np.ix_([0, 5, 6], [0, 5, 6])
+    np.testing.assert_array_equal(got[full], whole[full])
+    gaps[981, 4] = np.nan  # with 20 returns it would count
+    gaps[980:, 4] = x[980:, 4]
+    assert cv.raw_covariance(gaps, COV, slice(1, 6))[4, 4] != pytest.approx(got[4, 4])
+
+
 def test_eigenfactor_adjustment_removes_the_bias() -> None:
     """The smallest eigenfactors of an estimated covariance look safer than they are. On
     fresh samples from a known covariance the adjustment moves their bias towards 1."""
@@ -435,6 +456,11 @@ def test_specific_risk_of_short_and_long_histories() -> None:
     np.testing.assert_allclose(weight, [0, 0.5, 1, 1, math.exp(-1)])
     got = cv.specific_risk(u, design, cap, 84, SPEC.specific)
     np.testing.assert_allclose(got[:2], truth[:2], rtol=0.25)
+    # the second one in an industry of which nobody has a history: as the others on the whole
+    industry = np.eye(4)[np.where(np.arange(n) == 1, 3, np.arange(n) % 3)]
+    design = np.column_stack([np.ones(n), industry, np.where(np.arange(n) == 1, 0.0, trait)])
+    alone = cv.specific_risk(u, design, cap, 84, SPEC.specific)
+    assert alone[1] == pytest.approx(0.02, rel=0.1)
     assert np.abs(got[2:] / truth[2:] - 1).mean() < 0.12
     # serial correlation raises the forecast
     smooth = u[1:, 2:] + 0.4 * u[:-1, 2:]
@@ -553,6 +579,49 @@ def test_snapshot(world: World, forecasts: list[Snapshot]) -> None:
         next(snapshots(world.exposures, hole, FAST, first=600))
     long = next(snapshots(world.exposures, world.returns, FAST, horizon="long"))
     assert long.row == 252  # 252 factor returns, the first on row 1
+
+
+CHANGE = 330  # of industries 4 and 5, which share a macro-sector
+CHANGES = {
+    "two begin": lambda world: late(world, CHANGE, 4, 5),
+    "one begins": lambda world: late(world, CHANGE, 4),
+    "one becomes two": lambda world: as_macro(world, slice(CHANGE), 4, 5),
+    "one leaves the macro-sector": lambda world: as_macro(world, slice(CHANGE), 4),
+    "one joins the macro-sector": lambda world: as_macro(world, slice(CHANGE, None), 4),
+}
+
+
+@pytest.fixture(scope="module")
+def steady() -> tuple[World, list[Snapshot]]:
+    world = make_world(CHANGE + 40, 0.0)
+    return world, list(snapshots(world.exposures, world.returns, FAST, first=CHANGE))
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_an_industry_that_begins_upsets_nothing(
+    change: str, steady: tuple[World, list[Snapshot]]
+) -> None:
+    """What is expected of a book without the two, of one of the first, and of a bet on it against
+    the second, is what it is where both always stood for themselves.
+
+    Days without a share, counted as returns of 0, made that 20 to 70 times as much. With the
+    returns of the neighbour until then the two had never moved apart. The bias of that variance of
+    0 was 880-fold: a book without them was expected to move up to 33 times as much, one of the
+    first up to 78 times. Without that bias the bet looked half as risky as it is."""
+    world, always = steady
+    new, sector = CHANGES[change](world), world.exposures.sector[0]
+    first, second = (np.where(sector == j, 1.0, 0.0) / (sector == j).sum() for j in (4, 5))
+    books = np.array([np.where(sector < 4, 1.0, 0.0) / (sector < 4).sum(), first, first - second])
+    expected = [
+        one.volatility(books) / there.volatility(books)
+        for one, there in zip(
+            snapshots(new.exposures, new.returns, FAST, first=CHANGE), always, strict=True
+        )
+    ]
+    without, of_one, bet = np.transpose(expected)
+    np.testing.assert_allclose(without, 1, atol=0.05)
+    np.testing.assert_allclose(of_one, 1, atol=0.2)  # at first it has 20 returns
+    assert bet.mean() == pytest.approx(1, abs=0.15)
 
 
 # ---------------------------------------------------------------------------- validation

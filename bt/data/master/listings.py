@@ -12,6 +12,9 @@
   known by their ISIN alone.
 - A row without an ISIN creates nothing: it attaches by symbol and series or not at all. A
   row whose number is not an ISIN stays unattached.
+- A file without any ISIN, as NSE's first ones, names shares and fund units by their symbol.
+  The ISIN of such a security is the one that the first file after it has for the symbol, and
+  says whether it is a share or a unit. Bonds are left out: nothing tells them apart.
 
 ``keep`` takes one daily list (sectors, price bands, stages of surveillance) into dated
 attributes, ``by_security`` finds the row of each security in such a list.
@@ -37,8 +40,9 @@ from bt.data.master.identifiers import (
 from bt.data.master.security_master import SecurityMaster, SecurityMasterError
 from bt.data.parsers.cm_bhavcopy import EqEodRow, ParseResult
 
-# A new ISIN continues an old one that was last traded at most this many days ago. After a
-# longer break the shares may be new ones, issued under a scheme: another security.
+# A new ISIN continues an old one, or a symbol without any, that was last traded at most this
+# many days ago. After a longer break the shares may be new ones, issued under a scheme:
+# another security.
 MAX_BREAK_DAYS = 10
 OWNS_SYMBOL = frozenset({"EQUITY", "ETF", "REIT", "INVIT", "MF"})
 
@@ -50,6 +54,7 @@ _BY_LETTER = {
     "W": "OTHER", "K": "OTHER",  # warrants
     "E": "OTHER", "X": "OTHER",  # partly paid shares
 }  # fmt: skip
+_BY_SYMBOL = {**dict.fromkeys(_SHARES, "EQUITY"), **_UNITS}  # in a file without ISINs
 # Block deals, buybacks and same-day settlement: more trades in a security of another series.
 _SIDE = frozenset({"BL", "BO", "T0"})
 
@@ -82,7 +87,8 @@ def register(
     source_doc_id: int | None = None,
 ) -> list[Change]:
     """Bring the master up to the session of ``bhavcopy``; every row with an ISIN attaches
-    afterwards. ``series_order`` are the series of shares, the main one first."""
+    afterwards, and of a file without them every share. ``series_order`` are the series of
+    shares, the main one first."""
     session = bhavcopy.trade_date
     securities = master.securities()
     latest = max((last for _, last in securities.values() if last), default=None)
@@ -96,7 +102,8 @@ def register(
         return ranks.get(series, len(ranks) + (series in _SIDE))
 
     main: dict[str, EqEodRow] = {}  # the main row of each ISIN, main series first
-    for row in sorted(bhavcopy.rows, key=lambda r: (rank(r.series), -r.turnover_inr)):
+    ordered = sorted(bhavcopy.rows, key=lambda r: (rank(r.series), -r.turnover_inr))
+    for row in ordered:
         if row.isin and is_valid_isin(row.isin):
             main.setdefault(row.isin, row)
     since = session - dt.timedelta(days=MAX_BREAK_DAYS)
@@ -120,6 +127,18 @@ def register(
             source_doc_id=source_doc_id,
         )
 
+    def new(kind: str, row: EqEodRow, issuer: int | None = None) -> int:
+        security_id = master.create_security(
+            asset_class=kind,
+            issuer_id=issuer,
+            first_trade_date=None if latest is None else session,
+        )
+        securities[security_id] = (kind, None)
+        changes.append(Change("NEW", security_id, kind, None, f"{row.symbol} {row.series}"))
+        return security_id
+
+    nameless = {sid for sid, (_, last) in securities.items() if last is not None and last >= since}
+    nameless -= {fact.security_id for fact in held if fact.attr == Attr.ISIN}
     ids: dict[str, int] = {}
     for isin, row in main.items():
         known = index.lookup(Attr.ISIN, isin, session)
@@ -127,25 +146,33 @@ def register(
         old = gone.get(isin[:ISIN_LINE]) if known is None and kind == "EQUITY" else None
         if known is not None:
             ids[isin] = known
-        elif old is not None:
+            continue
+        if old is not None:
             ids[isin] = old.security_id
-            note(Attr.ISIN, old.security_id, isin)
             changes.append(Change("ISIN", old.security_id, kind, old.value, isin))
         else:
-            ids[isin] = master.create_security(
-                asset_class=kind,
-                issuer_id=_issuer(master, isin),
-                first_trade_date=None if latest is None else session,
-            )
-            securities[ids[isin]] = (kind, None)
-            note(Attr.ISIN, ids[isin], isin)
-            changes.append(Change("NEW", ids[isin], kind, None, f"{row.symbol} {row.series}"))
-    master.traded(ids.values(), session)
+            by_name = index.lookup(Attr.NSE_SYMBOL, row.symbol, session)
+            issuer = _issuer(master, isin)
+            if kind in OWNS_SYMBOL and by_name in nameless:
+                ids[isin] = by_name
+                nameless.remove(by_name)
+                master.identify(by_name, asset_class=kind, issuer_id=issuer)
+                securities[by_name] = (kind, session)
+            else:
+                ids[isin] = new(kind, row, issuer)
+        note(Attr.ISIN, ids[isin], isin)
 
     owners: dict[str, tuple[int, EqEodRow]] = {}
     for isin, row in main.items():
         if securities[ids[isin]][0] in OWNS_SYMBOL:
             owners.setdefault(row.symbol, (ids[isin], row))
+    for row in () if bhavcopy.has_isins else ordered:
+        if row.series in _BY_SYMBOL and row.symbol not in owners:
+            known = index.lookup(Attr.NSE_SYMBOL, row.symbol, session)
+            if known is None:
+                known = new(_BY_SYMBOL[row.series], row)
+            owners[row.symbol] = (known, row)
+    master.traded([*ids.values(), *(security_id for security_id, _ in owners.values())], session)
     before = {
         security_id: index.value_of(security_id, Attr.NSE_SYMBOL, session)
         for security_id, _ in owners.values()

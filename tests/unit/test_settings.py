@@ -68,6 +68,31 @@ def test_docker_and_the_programs_outside_of_it_use_the_same_folder() -> None:
     assert devices == {name: f"${{BT_DATA_DIR:+$BT_DATA_DIR/{name}}}" for name in folders}
 
 
+def test_an_empty_folder_is_given_to_whom_the_programs_run_as() -> None:
+    """Docker gives it the owner that the image has at its place (ADR 0089)."""
+    app = yaml.safe_load(COMPOSE.read_text())["x-app"]
+    assert app["user"] == app["build"]["args"]["OWNER"] == "${BT_USER:-10001:10001}"
+    made = 'RUN mkdir -p /data/lake /data/raw /data/anchors && chown "$OWNER" /data/*\n'
+    assert f"ARG OWNER=10001:10001\n{made}" in (REPO / "docker" / "Dockerfile").read_text()
+
+
+def test_a_service_can_be_named_by_itself() -> None:
+    """``docker compose restart schedule`` turns on the profiles of that service only."""
+    services = yaml.safe_load(COMPOSE.read_text())["services"]
+    for name, service in services.items():
+        for needed in service.get("depends_on", ()):
+            assert {*service["profiles"]} <= {*services[needed]["profiles"]}, (name, needed)
+
+
+def test_the_database_is_not_the_first_process_of_its_container() -> None:
+    """It would be given what is left of a health check that came too late, and end all
+    connections (ADR 0095)."""
+    services = yaml.safe_load(COMPOSE.read_text())["services"]
+    servers = [one for one in services.values() if "pgvector" in one.get("image", "")]
+    assert len(servers) == 4
+    assert all(one["init"] for one in servers)
+
+
 def test_the_folder_of_the_copies_is_a_volume_too() -> None:
     """When its disk is not there, nothing may start. Docker would make a folder that a service
     names, empty (ADR 0089)."""

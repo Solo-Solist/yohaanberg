@@ -11,8 +11,8 @@ import pytest
 from scipy import stats
 
 from bt.common.errors import ConfigError
-from bt.risk.factor_returns import FactorReturns
-from bt.risk.model import Snapshot
+from bt.risk.factor_returns import FactorReturns, factor_returns
+from bt.risk.model import Snapshot, snapshots
 from bt.risk.scenario_config import load_scenarios
 from bt.risk.var import (
     Scenarios,
@@ -25,7 +25,8 @@ from bt.risk.var import (
     value_at_risk,
 )
 from tests.conftest import CONFIG_DIR
-from tests.unit.risk.risk_fixtures import World, make_world
+from tests.unit.risk.risk_fixtures import World, late, make_world
+from tests.unit.risk.test_challenger import FAST
 
 VAR = load_scenarios(CONFIG_DIR).var
 SHORT = VAR.model_copy(update={"window_sessions": 300, "stressed_windows": (), "min_sessions": 50})
@@ -153,6 +154,52 @@ def test_a_new_listing_keeps_its_risk() -> None:
     )
 
 
+def test_an_industry_that_comes_late_or_was_away() -> None:
+    """Two industries got their first shares on day 600, two had none for two years before it, and
+    one gets its first one today. All of them move like an industry, and not like nothing or like
+    a thousand."""
+    world, dates = make_world(900, 0.0), days(900)
+    estimation, sector = world.exposures.estimation.copy(), world.exposures.sector[0]
+    estimation[:600, sector >= 4] = False
+    estimation[100:600, (sector == 2) | (sector == 3)] = False
+    returns = factor_returns(replace(world.exposures, estimation=estimation), 5.0)
+    assert not returns.group[1:600, 4:6].any()
+    assert not returns.group[101:600, 2:4].any()
+
+    config, snap = SHORT.model_copy(update={"window_sessions": 500}), snapshot_of(world, 899)
+    history = filter_history(returns, dates, config)
+    whole = filter_history(world.returns, dates, config)
+    got, always = (scenarios(one, world.exposures, snap, config) for one in (history, whole))
+    assert np.isfinite(got.factor).all()
+    np.testing.assert_allclose(got.factor.std(axis=0), always.factor.std(axis=0), rtol=0.15)
+    known, late = [1, 2, 3, 4, 8, 9], history.factor_volatility  # four industries, their two groups
+    own = ewma_volatility(returns.group[601:, 4:6], config.decay, config.min_observations)
+    np.testing.assert_allclose(late[621:, 5:7], own[20:])
+    np.testing.assert_array_equal(late[620, 5:7], np.full(2, np.median(late[620, known])))
+    book = np.where(sector == 4, 1.0, 0.0) / (sector == 4).sum()
+    a, b = (value_at_risk(one, snap, book, config).var for one in (got, always))
+    assert a == pytest.approx(b, rel=0.1)
+
+    estimation[:899, sector >= 4] = False
+    returns = factor_returns(replace(world.exposures, estimation=estimation), 5.0)
+    new = filter_history(returns, dates, config).factor_volatility[900]
+    assert new[5] == new[6] == np.median(new[known])
+
+
+def test_a_market_of_one_industry() -> None:
+    """It is the market, and moves by nothing against it."""
+    world = late(make_world(600, 0.0), 600, 1, 2, 3, 4, 5)
+    snap = next(snapshots(world.exposures, world.returns, FAST, first=599))
+    assert snap.factors == ("COUNTRY", "SECTOR_0", "A", "B", "C")
+    sample = scenarios(
+        filter_history(world.returns, days(600), SHORT), world.exposures, snap, SHORT
+    )
+    assert not sample.factor[:, 1].any()
+    book = np.full(len(snap.names), 1 / len(snap.names))
+    expected = float(snap.volatility(book)) * stats.norm.ppf(0.99)
+    assert value_at_risk(sample, snap, book, SHORT).var == pytest.approx(expected, rel=0.25)
+
+
 # ------------------------------------------------------------------------------ measures
 
 
@@ -274,7 +321,7 @@ def test_t15_three_years_of_a_book_when_volatility_swings() -> None:
     nothing = np.zeros(sessions)
     returns = FactorReturns(
         factor[:, 0], np.zeros((sessions, 1)) + 1e-9 * shock[0][:, :1], factor[:, 1:],
-        factor[:, 1:], own, nothing, nothing,
+        factor[:, 1:], own, nothing, nothing, np.ones((sessions, 1), dtype=bool),
     )  # fmt: skip
     config = SHORT.model_copy(update={"window_sessions": 500})
     history = filter_history(returns, days(sessions), config)

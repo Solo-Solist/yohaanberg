@@ -62,14 +62,8 @@ TRUTHS = [
 ]
 
 
-def udiff(text: str, day: dt.date = UDIFF_DAY, volume_unit: str = "quantity") -> FoParseResult:
-    assert volume_unit in ("quantity", "contracts")
-    return parse_fo_udiff(
-        text.encode(),
-        day,
-        instrument_types=INSTRUMENT_TYPES,
-        volume_unit=volume_unit,  # type: ignore[arg-type]
-    )
+def udiff(text: str, day: dt.date = UDIFF_DAY) -> FoParseResult:
+    return parse_fo_udiff(text.encode(), day, instrument_types=INSTRUMENT_TYPES)
 
 
 def legacy(text: str, day: dt.date = LEGACY_DAY) -> FoParseResult:
@@ -203,33 +197,22 @@ def test_udiff_header_is_the_34_documented_columns() -> None:
 
 def test_parses_a_udiff_file_from_a_zip() -> None:
     payload = zipped("BhavCopy_NSE_FO_0_0_0_20240708_F_0000.csv", fo_udiff_csv(UDIFF_DAY, TRUTHS))
-    result = parse_fo_udiff(
-        payload, UDIFF_DAY, instrument_types=INSTRUMENT_TYPES, volume_unit="quantity"
-    )
+    result = parse_fo_udiff(payload, UDIFF_DAY, instrument_types=INSTRUMENT_TYPES)
     assert result.source_format is FoFormat.UDIFF
     _check(result, TRUTHS, has_lot=True)
     assert result.stats["fin_instrm_tp"] == {"IDF": 2, "IDO": 2, "STF": 1, "STO": 2}
-    assert result.stats["volume_not_multiple_of_lot"] == 0
     assert result.stats["expiry_shifted"] == 0
 
 
-def test_udiff_volume_as_contracts_gives_the_same_rows() -> None:
-    as_quantity = udiff(fo_udiff_csv(UDIFF_DAY, TRUTHS))
-    as_contracts = udiff(
-        fo_udiff_csv(UDIFF_DAY, TRUTHS, volume_unit="contracts"), volume_unit="contracts"
-    )
-    assert [r.content() for r in as_contracts.rows] == [r.content() for r in as_quantity.rows]
-
-
-def test_udiff_wrong_volume_unit_shows_in_the_stats() -> None:
-    # A file whose volume is a contract count, read as a quantity: most volumes are not
-    # a whole number of lots, which is the evidence that the configured unit is wrong.
-    result = udiff(fo_udiff_csv(UDIFF_DAY, TRUTHS, volume_unit="contracts"))
-    assert result.reconciles
-    assert result.stats["volume_not_multiple_of_lot"] == sum(
-        1 for t in TRUTHS if t.contracts % t.lot
-    )
-    assert any(row.contracts is None for row in result.rows)
+@pytest.mark.parametrize("times", [25, Decimal("0.04")])
+def test_a_udiff_file_in_other_units_is_refused(times: Decimal) -> None:
+    # Volumes in shares, or values in another unit: what futures traded for is not what
+    # their volume is worth. Options say nothing, their value is that of the strike.
+    truths = [replace(t, turnover=t.turnover * times) for t in TRUTHS]
+    with pytest.raises(BhavcopyFormatError, match="a unit has changed"):
+        udiff(fo_udiff_csv(UDIFF_DAY, truths))
+    no_futures = [t for t in truths if t.strike is not None]
+    assert len(udiff(fo_udiff_csv(UDIFF_DAY, no_futures)).rows) == len(no_futures)
 
 
 def test_udiff_actual_expiry_wins_over_the_nominal_one() -> None:
@@ -380,9 +363,7 @@ def test_configured_sources_and_codes() -> None:
     assert udiff_path == "/content/fo/BhavCopy_NSE_FO_0_0_0_20240708_F_0000.csv.zip"
     assert not config.sources[FoFormat.LEGACY.value].covers(UDIFF_DAY)
     assert not config.sources[FoFormat.UDIFF.value].covers(dt.date(2024, 7, 5))
-    fmt = config.formats.fo_udiff
-    assert dict(fmt.instrument_types) == INSTRUMENT_TYPES
-    assert fmt.volume_unit == "quantity"
+    assert dict(config.formats.fo_udiff.instrument_types) == INSTRUMENT_TYPES
 
 
 @pytest.mark.parametrize("value", ["abc", "1.5", "NaN"])

@@ -289,13 +289,115 @@ def test_the_series_is_the_one_of_ordinary_trades(master: SecurityMaster) -> Non
 def test_a_row_without_isin_creates_nothing(master: SecurityMaster) -> None:
     day = dt.date(2015, 6, 30)
     take(master, day - dt.timedelta(days=1), *FIRST)
-    rows = [*FIRST, share("NOBODY", PEER)]
-    result = parse_cm_legacy(legacy_csv(day, rows, isin=False).encode(), day)
+    text = legacy_csv(day, [*FIRST, share("NOBODY", PEER)]).replace(PEER, "").replace(KOTAK, "")
+    result = parse_cm_legacy(text.encode(), day)
     evening = dt.datetime.combine(day, dt.time(18), IST)
     assert register(master, result, series_order=SERIES, published_at=evening) == []
     report = attach_security_ids(result, master.identifier_index())
     assert {a.row.symbol for a in report.attached} == {"KOTAKBANK", "INFY", "ZOMATO"}
     assert report.misses == {"SYMBOL_UNKNOWN": 1}
+
+
+# ---------------------------------------------------------------------- files without ISINs
+
+
+def bare(master: SecurityMaster, day: dt.date, *rows: Truth) -> tuple[list[Change], dict[str, int]]:
+    """A session of 2011 without the column. What changed, and whose each row is."""
+    result = parse_cm_legacy(legacy_csv(day, list(rows), isin=False, trades=False).encode(), day)
+    evening = dt.datetime.combine(day, dt.time(18), IST)
+    changes = register(master, result, series_order=SERIES, published_at=evening)
+    report = attach_security_ids(result, master.identifier_index())
+    return changes, {" ".join(a.row.key): a.security_id for a in report.attached}
+
+
+def full(master: SecurityMaster, day: dt.date, *rows: Truth) -> tuple[list[Change], dict[str, int]]:
+    """The first one with it, or one after that."""
+    result = parse_cm_legacy(legacy_csv(day, list(rows)).encode(), day)
+    evening = dt.datetime.combine(day, dt.time(18), IST)
+    changes = register(master, result, series_order=SERIES, published_at=evening)
+    report = attach_security_ids(result, master.identifier_index())
+    assert report.unattached == ()
+    return changes, {" ".join(a.row.key): a.security_id for a in report.attached}
+
+
+def test_without_isins_a_share_is_its_symbol_until_a_file_has_them(
+    master: SecurityMaster, conn: Connection
+) -> None:
+    friday, monday, tuesday = dt.date(2011, 6, 3), dt.date(2011, 6, 6), dt.date(2011, 6, 7)
+    fund, trust = share("NIFTYBEES", FUND), share("EMBASSY", TRUST, "RR")
+    bonds = share("KOTAKBANK", BOND, "N1"), share("718GS2033", LOAN, "GS")
+    block = share("INFY", INFY, "BL", turnover=10**9)
+    changes, first = bare(master, friday, *FIRST, fund, trust, *bonds, block)
+    assert {(c.kind, c.asset_class, c.before, c.after) for c in changes} == {
+        ("NEW", "EQUITY", None, "KOTAKBANK EQ"),
+        ("NEW", "EQUITY", None, "INFY EQ"),
+        ("NEW", "EQUITY", None, "ZOMATO EQ"),
+        ("NEW", "EQUITY", None, "NIFTYBEES EQ"),  # so far nobody can know better
+        ("NEW", "REIT", None, "EMBASSY RR"),
+    }
+    assert set(first) == {"KOTAKBANK EQ", "INFY EQ", "ZOMATO EQ", "NIFTYBEES EQ", "EMBASSY RR"}
+    assert len(set(first.values())) == 5
+    assert dict(conn.execute("SELECT security_id, first_trade_date FROM ref.security")) == (
+        dict.fromkeys(first.values())  # the history begins with them, not they with it
+    )
+    # One in another series, and a new one.
+    moved = share("ZOMATO", ZOMATO, "BE")
+    changes, second = bare(master, monday, *FIRST[:2], moved, fund, trust, share("PEER", PEER))
+    assert said(changes) == [("NEW", None, "PEER EQ"), ("SERIES", "EQ", "BE")]
+    assert second["ZOMATO BE"] == first["ZOMATO EQ"]
+    assert second["KOTAKBANK EQ"] == first["KOTAKBANK EQ"]
+    # With the ISINs each stays what it is, only the bonds are new.
+    rows = (*FIRST[:2], moved, fund, trust, share("PEER", PEER), *bonds, block)
+    changes, third = full(master, tuesday, *rows)
+    assert said(changes) == [("NEW", None, "718GS2033 GS"), ("NEW", None, "KOTAKBANK N1")]
+    assert {name: third[name] for name in second} == second
+    assert third["INFY BL"] == second["INFY EQ"]
+    held = {row.value: (row.security_id, row.period) for row in master.rows_as_of([Attr.ISIN])}
+    assert {isin: of for isin, (of, _) in held.items()} == {
+        KOTAK: third["KOTAKBANK EQ"], INFY: third["INFY EQ"], ZOMATO: third["ZOMATO BE"],
+        PEER: third["PEER EQ"], FUND: third["NIFTYBEES EQ"], TRUST: third["EMBASSY RR"],
+        BOND: third["KOTAKBANK N1"], LOAN: third["718GS2033 GS"],
+    }  # fmt: skip
+    assert all((period.start, period.end) == (tuesday, None) for _, period in held.values())
+    # That one of them is a fund is known now, and who issued them.
+    kinds = {of: kind for of, (kind, _) in master.securities().items()}
+    assert kinds[third["NIFTYBEES EQ"]] == "ETF"
+    assert kinds[third["EMBASSY RR"]] == "REIT"
+    assert kinds[third["KOTAKBANK EQ"]] == kinds[third["PEER EQ"]] == "EQUITY"
+    issuers = dict(conn.execute("SELECT security_id, issuer_id FROM ref.security").fetchall())
+    assert issuers[third["KOTAKBANK EQ"]] == issuers[third["KOTAKBANK N1"]] is not None
+    assert issuers[third["718GS2033 GS"]] is None
+    # From then on it is as if they had always been there.
+    split = share("KOTAKBANK", KOTAK_NEW)
+    changes, last = full(master, dt.date(2011, 6, 8), split, *FIRST[1:2], moved)
+    assert said(changes) == [("ISIN", KOTAK, KOTAK_NEW)]
+    assert last["KOTAKBANK EQ"] == first["KOTAKBANK EQ"]
+
+
+def test_a_symbol_without_isin_is_another_share_after_a_long_break(master: SecurityMaster) -> None:
+    day = dt.date(2011, 6, 3)
+    _, first = bare(master, day, *FIRST)
+    bare(master, day + dt.timedelta(days=3), *FIRST[:2])
+    # Ten days after its last trade it is the same one still, eleven days after it is not.
+    _, later = full(master, day + dt.timedelta(days=13), *FIRST[:1])
+    assert later["KOTAKBANK EQ"] == first["KOTAKBANK EQ"]
+    changes, last = full(master, day + dt.timedelta(days=14), *FIRST[:2])
+    assert said(changes) == [("NEW", None, "INFY EQ"), ("SYMBOL_LOST", "INFY", None)]
+    assert last["INFY EQ"] not in first.values()
+
+
+def test_a_share_that_had_an_isin_keeps_it_through_a_file_without_them(
+    master: SecurityMaster,
+) -> None:
+    day = dt.date(2011, 6, 3)
+    _, first = full(master, day, *FIRST)
+    changes, second = bare(master, day + dt.timedelta(days=3), *FIRST)
+    assert (changes, second) == ([], first)
+    # Another ISIN for the same symbol is another share: this one has its own.
+    other = share("INFY", PEER)
+    changes, third = full(master, day + dt.timedelta(days=4), FIRST[0], other)
+    assert said(changes) == [("NEW", None, "INFY EQ"), ("SYMBOL_LOST", "INFY", None)]
+    assert third["INFY EQ"] not in first.values()
 
 
 def test_a_number_that_is_not_an_isin_creates_nothing(master: SecurityMaster) -> None:

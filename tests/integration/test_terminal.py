@@ -1015,7 +1015,7 @@ def test_the_jobs_of_the_day(own: str) -> None:
     runs = {
         "Check of the copy": Run(1, clock(5, 20), clock(5, 20), 0, "all rows are in it"),
         "Check before the day": Run(1, clock(5, 30), clock(5, 31), 0, "all is well"),
-        "Lists of the morning": Run(3, clock(8, 22), clock(8, 23), WAIT, "not there yet"),
+        "Files of the night": Run(3, clock(8, 22), clock(8, 23), WAIT, "not there yet"),
         "Comparison before the open, E1": Run(5, clock(8, 40), clock(8, 40), WAIT, "log in"),
         "Targets of the morning": Run(1, clock(8, 43)),
     }
@@ -1033,7 +1033,7 @@ def test_the_jobs_of_the_day(own: str) -> None:
     assert look(clock(8, 44))[:6] == [
         ["05:20", "Check of the copy", "done", "05:20 all rows are in it"],
         ["05:30", "Check before the day", "done", "05:31 all is well"],
-        ["08:10", "Lists of the morning", "now", "08:23 not there yet"],
+        ["08:10", "Files of the night", "now", "08:23 not there yet"],
         ["08:20", "Comparison before the open, E1", "look at it", "08:40 log in"],
         ["08:30", "Targets of the morning", "now", "started at 08:43"],
         ["09:16", "Watch, E1", "later", ""],
